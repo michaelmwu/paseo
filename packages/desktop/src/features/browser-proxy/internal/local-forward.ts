@@ -51,7 +51,8 @@ export async function startLocalForward({
   try {
     port = await listen(server, remotePort);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EADDRINUSE" && code !== "EACCES") throw error;
     port = await listen(server, 0);
   }
   let closing: Promise<void> | undefined;
