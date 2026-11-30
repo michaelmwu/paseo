@@ -5,6 +5,8 @@ export type { SshTunnel } from "./ssh-tunnel.js";
 export { createSshTunnel, resolveSshFailureDetail } from "./ssh-tunnel.js";
 export { createHostTransportFactory, type HostTransportOptions } from "./transport.js";
 export { createLeanHostClient } from "./lean.js";
+export { openHostNetworkTunnel } from "./network-tunnel.js";
+export { TunnelMuxClient } from "./tunnel-mux.js";
 
 import { parseHostTarget } from "@getpaseo/protocol/host-target";
 import { DaemonClient, type DaemonClientConfig } from "../daemon-client.js";
