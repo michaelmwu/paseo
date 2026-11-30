@@ -2243,9 +2243,9 @@ it.each([1, 4, 5, 6])(
   },
 );
 
-it("drains a v6 worker safely while v7 carries creation and live terminal palettes", async () => {
+it("drains a v7 worker safely while v8 carries creation and live terminal palettes", async () => {
   const paseoHome = createTemporaryHome();
-  const draining = await leaveWorkerWithTerminal(paseoHome, 6);
+  const draining = await leaveWorkerWithTerminal(paseoHome, TERMINAL_WORKER_PROTOCOL_VERSION - 1);
   const light = { foreground: "#1a1a1e", background: "#ffffff", cursor: "#1a1a1e" };
   const dark = { foreground: "#fafafa", background: "#181b1a", cursor: "#fafafa" };
 
@@ -2254,12 +2254,12 @@ it("drains a v6 worker safely while v7 carries creation and live terminal palett
   const drainingSession = manager.getTerminal(draining.terminalId);
   expect(drainingSession).toBeDefined();
   expect(drainingSession?.getDefaultColors?.()).toBeUndefined();
-  // v6 draining adapter drops v7 palette sends without erroring or killing the draining worker.
+  // A draining worker from the previous custom build may lack palette support.
   drainingSession?.send({ type: "palette", defaultColors: light });
   expect(drainingSession?.getDefaultColors?.()).toBeUndefined();
   expect(isProcessAlive(draining.programPid)).toBe(true);
 
-  // New terminals land on the v7 worker with creation-time and live palette state.
+  // New terminals land on the v8 worker with creation-time and live palette state.
   const created = await manager.createTerminal({
     workspaceId: "ws-protocol",
     cwd: draining.cwd,
@@ -2271,14 +2271,17 @@ it("drains a v6 worker safely while v7 carries creation and live terminal palett
   created.send({ type: "palette", defaultColors: dark });
   expect(created.getDefaultColors?.()).toEqual(dark);
 
-  // Detach and re-adopt to confirm the v7 worker retains the live palette across daemon restarts.
+  // Detach and re-adopt to confirm the v8 worker retains the live palette across daemon restarts.
   await manager.detach({ afterPendingRequests: true });
   manager = await startRealWorkerManager({ paseoHome });
   expect(manager.getTerminal(created.id)?.getDefaultColors?.()).toEqual(dark);
   expect(manager.getTerminal(draining.terminalId)).toBeDefined();
 
   const workers = await workerRecords(paseoHome);
-  expect(workers.map((record) => record.protocolVersion).sort()).toEqual([6, 7]);
+  expect(workers.map((record) => record.protocolVersion).sort()).toEqual([
+    TERMINAL_WORKER_PROTOCOL_VERSION - 1,
+    TERMINAL_WORKER_PROTOCOL_VERSION,
+  ]);
 }, 30000);
 
 it("leaves a worker from a newer Paseo running, reports it incompatible, and closes it on a kill stop", async () => {
