@@ -29,26 +29,26 @@ describe("classifyTerminalWorkerProtocol", () => {
   });
 });
 
-it("drains v6 terminals while v7 adds terminal palette support", () => {
-  expect(TERMINAL_WORKER_PROTOCOL_VERSION).toBe(7);
-  expect(classifyTerminalWorkerProtocol(6)).toBe("previous");
-  expect(classifyTerminalWorkerProtocol(5)).toBe("obsolete");
+it("drains v7 terminals while v8 adds launch metadata", () => {
+  expect(TERMINAL_WORKER_PROTOCOL_VERSION).toBe(8);
+  expect(classifyTerminalWorkerProtocol(7)).toBe("previous");
+  expect(classifyTerminalWorkerProtocol(6)).toBe("obsolete");
 });
 
-it("drops v7 palette updates for draining v6 workers while keeping other sends", () => {
+it("drops palette updates for draining v7 workers while keeping other sends", () => {
   const palette = {
     type: "palette" as const,
     defaultColors: { foreground: "#1a1a1e", background: "#ffffff" },
   };
-  expect(isUnsupportedForWorkerProtocol({ type: "send", message: palette }, 6)).toBe(true);
-  expect(isUnsupportedForWorkerProtocol({ type: "send", message: palette }, 7)).toBe(false);
+  expect(isUnsupportedForWorkerProtocol({ type: "send", message: palette }, 7)).toBe(true);
+  expect(isUnsupportedForWorkerProtocol({ type: "send", message: palette }, 8)).toBe(false);
   expect(
-    isUnsupportedForWorkerProtocol({ type: "send", message: { type: "input", data: "hi" } }, 6),
+    isUnsupportedForWorkerProtocol({ type: "send", message: { type: "input", data: "hi" } }, 7),
   ).toBe(false);
   expect(
     isUnsupportedForWorkerProtocol(
       { type: "send", message: { type: "resize", rows: 24, cols: 80 } },
-      6,
+      7,
     ),
   ).toBe(false);
 });

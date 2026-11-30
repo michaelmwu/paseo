@@ -1,3 +1,4 @@
+import { messageFingerprint } from "../../message-receipts/fingerprint.js";
 import {
   AgentTurnBusyError,
   AgentTurnChangedError,
@@ -6,7 +7,11 @@ import {
 } from "../agent-prompt.js";
 import { randomUUID } from "node:crypto";
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
-import type { AgentPromptInput, AgentPromptContentBlock } from "../agent-sdk-types.js";
+import type {
+  AgentPromptInput,
+  AgentPromptContentBlock,
+  SubmittedMessageFingerprint,
+} from "../agent-sdk-types.js";
 import { envelopeMessage, prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
 import { describeAgentMessage, type AgentMessageBehavior } from "./guidance.js";
 
@@ -74,6 +79,7 @@ interface Inbox {
 interface DispatchRequest {
   recipientId: string;
   messageIds: readonly string[];
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   activeTurnBehavior: "steer" | "interrupt";
@@ -101,6 +107,7 @@ interface DirectPrompt {
 interface JoinedPrompt {
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   messageId?: string;
   sessionMode?: string;
   unarchive: boolean;
@@ -258,6 +265,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         return true;
       },
       messageIds: messages.map((message) => message.receipt.messageId),
+      submittedMessages: messages.map((message) => ({
+        clientMessageId: message.receipt.messageId,
+        promptFingerprint: messageFingerprint(message.prompt),
+      })),
       prompt: formatBatch(messages),
       uploadedImages: messages.flatMap((message) => message.uploadedImages ?? []),
       // A batch that waited for the turn to end is dispatched idle-only, so it never steers.
@@ -516,11 +527,26 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   }
 
   function join(queued: Admitted[], direct: DirectPrompt): JoinedPrompt {
+    const submittedMessages = queued.map((message) => ({
+      clientMessageId: message.receipt.messageId,
+      promptFingerprint: messageFingerprint(message.prompt),
+    }));
+    const submitted = (messageId: string | undefined) =>
+      messageId
+        ? [
+            ...submittedMessages,
+            {
+              clientMessageId: messageId,
+              promptFingerprint: messageFingerprint(direct.prompt),
+            },
+          ]
+        : submittedMessages;
     if (!queued.length) {
       const own = prepareAgentMessage(direct.prompt, direct.source, direct.messageId);
       return {
         prompt: own.prompt,
         uploadedImages: direct.uploadedImages ?? [],
+        submittedMessages: submitted(own.messageId),
         messageId: own.messageId,
         sessionMode: direct.sessionMode,
         unarchive: direct.unarchive !== false,
@@ -530,6 +556,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     // a separate row with its own identity.
     const own = envelopeMessage(direct.prompt, direct.source ?? null, direct.messageId);
     return {
+      submittedMessages: submitted(own.messageId),
       prompt: combine([...queued.map(envelopeEntry), own.prompt]),
       uploadedImages: [
         ...queued.flatMap((message) => message.uploadedImages ?? []),
