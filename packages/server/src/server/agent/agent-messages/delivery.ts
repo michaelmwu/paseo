@@ -1,3 +1,4 @@
+import { messageFingerprint } from "../../message-receipts/fingerprint.js";
 import {
   AgentTurnBusyError,
   AgentTurnChangedError,
@@ -16,6 +17,7 @@ import type {
   AgentPromptContentBlock,
   AgentPromptInput,
   AgentTimelineItem,
+  SubmittedMessageFingerprint,
 } from "../agent-sdk-types.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
 import { envelopeMessage, prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
@@ -116,6 +118,7 @@ interface Inbox {
 interface DispatchRequest {
   recipientId: string;
   messageIds: readonly string[];
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   activeTurnBehavior: "steer" | "interrupt";
@@ -159,6 +162,7 @@ interface JoinedPrompt {
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   messageId?: string;
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   sessionMode?: string;
   unarchive: boolean;
 }
@@ -560,6 +564,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       messageIds: idsOf(messages),
       prompt: formatBatch(batch),
       uploadedImages: uploadedImagesOf(batch),
+      submittedMessages: batch.map(({ message, resolved }) => ({
+        clientMessageId: message.id,
+        promptFingerprint: messageFingerprint(resolved.prompt),
+      })),
       // A batch that waited for the turn to end is dispatched idle-only, so it never steers.
       activeTurnBehavior:
         activeTurnBehavior ??
@@ -1050,6 +1058,14 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         prompt: own.prompt,
         uploadedImages: direct.uploadedImages ?? [],
         messageId: own.messageId,
+        submittedMessages: own.messageId
+          ? [
+              {
+                clientMessageId: own.messageId,
+                promptFingerprint: messageFingerprint(direct.prompt),
+              },
+            ]
+          : [],
         sessionMode: direct.sessionMode,
         unarchive: direct.unarchive !== false,
       };
@@ -1058,10 +1074,18 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     // a separate row with its own identity.
     const own = envelopeMessage(direct.prompt, direct.source ?? null, direct.messageId);
     const queued = messagesOf(riders);
+    const submittedMessages = [
+      ...riders.map(({ message, resolved }) => ({
+        clientMessageId: message.id,
+        promptFingerprint: messageFingerprint(resolved.prompt),
+      })),
+      { clientMessageId: own.messageId, promptFingerprint: messageFingerprint(direct.prompt) },
+    ];
     return {
       prompt: combine([...riders.map(envelopeEntry), own.prompt]),
       uploadedImages: [...uploadedImagesOf(riders), ...(direct.uploadedImages ?? [])],
       messageId: own.messageId,
+      submittedMessages,
       sessionMode:
         direct.sessionMode ?? queued.findLast((message) => message.sessionMode)?.sessionMode,
       unarchive: direct.unarchive !== false || queued.some((message) => message.unarchive),

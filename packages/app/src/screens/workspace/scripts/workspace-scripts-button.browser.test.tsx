@@ -109,7 +109,12 @@ async function openScriptsMenu(script: WorkspaceScriptPayload): Promise<void> {
   act(() =>
     root?.render(
       <View style={AT_HEADER_RIGHT}>
-        <WorkspaceScriptsButton actions={ACTIONS} scripts={[script]} />
+        <WorkspaceScriptsButton
+          serverId="srv-test"
+          workspaceId="ws-test"
+          actions={ACTIONS}
+          scripts={[script]}
+        />
       </View>,
     ),
   );
