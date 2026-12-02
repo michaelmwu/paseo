@@ -308,6 +308,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   ): Promise<void> {
     const { reason, result } = notice;
     const requests = result?.final?.pendingPermissions ?? [];
+    const sourceServerId = record.serverId ?? deps.serverId;
     for (const id of permissions)
       if (!requests.some((request) => request.id === id)) permissions.delete(id);
     const acknowledgments: Promise<unknown>[] = [];
@@ -322,9 +323,10 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         messageId: noticeId(record, notice, request?.id),
         text: formatFinishNotificationBody({
           childAgentId: record.childAgentId,
-          serverId: record.serverId ?? deps.serverId,
+          serverId: sourceServerId,
           title,
           reason,
+          error: result?.error ?? null,
           lastAssistantMessage: result?.lastMessage ?? null,
           permissionRequest: request,
           pendingWork: notice.pendingWork,
@@ -333,7 +335,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         source: {
           kind: "agent-notification",
           agentId: record.childAgentId,
-          serverId: record.serverId ?? deps.serverId,
+          serverId: sourceServerId,
           title,
           event: finishNotificationEvents[reason],
         },
