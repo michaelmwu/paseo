@@ -1,3 +1,4 @@
+import { navigateAppVisitHistory } from "@/navigation/app-visit-history-navigation";
 import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "expo-router";
 import { useActionHandler, useActionRegistry } from "@/actions";
@@ -59,6 +60,8 @@ export function useAppShellActions({
       navigateToWorkspace(target);
     },
     navigateToLastWorkspace,
+    navigateWorkspaceHistory: (direction) =>
+      navigateAppVisitHistory(direction, pathname, activeWorkspaceSelection),
     cycleWorkspaceSwitcher: (delta) => {
       const currentWorkspace = activeWorkspaceSelection
         ? (getLastWorkspaceSelection() ?? activeWorkspaceSelection)

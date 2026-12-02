@@ -30,6 +30,13 @@ function toQueuedMessageSender(source: PersistedQueuedMessage["source"]): Queued
         ...(source.title ? { title: source.title } : {}),
         event: source.event,
       };
+    case "host-instruction":
+      return {
+        kind: "agent_message",
+        agentId: source.serverId,
+        serverId: source.serverId,
+        title: "Host instruction",
+      };
     case "change-request-update":
       return {
         kind: "change_request_update",

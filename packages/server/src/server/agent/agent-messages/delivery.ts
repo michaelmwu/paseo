@@ -1,3 +1,4 @@
+import { messageFingerprint } from "../../message-receipts/fingerprint.js";
 import {
   AgentTurnBusyError,
   AgentTurnChangedError,
@@ -15,6 +16,7 @@ import type {
   AgentPromptContentBlock,
   AgentPromptInput,
   AgentTimelineItem,
+  SubmittedMessageFingerprint,
 } from "../agent-sdk-types.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
 import { envelopeMessage, prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
@@ -117,6 +119,7 @@ interface Inbox {
 interface DispatchRequest {
   recipientId: string;
   messageIds: readonly string[];
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   activeTurnBehavior: "steer" | "interrupt";
@@ -162,6 +165,7 @@ interface JoinedPrompt {
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   messageId?: string;
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   sessionMode?: string;
   unarchive: boolean;
 }
@@ -552,6 +556,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       messageIds: idsOf(messages),
       prompt: formatBatch(batch),
       uploadedImages: uploadedImagesOf(batch),
+      submittedMessages: batch.map(({ message, resolved }) => ({
+        clientMessageId: message.id,
+        promptFingerprint: messageFingerprint(resolved.prompt),
+      })),
       // A batch that waited for the turn to end is dispatched idle-only, so it never steers.
       activeTurnBehavior: resolvedBehavior,
       replaceRunning: !idleOnly && (resolvedBehavior === "interrupt" || allowReplace),
@@ -1118,6 +1126,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       prompt: own.prompt,
       uploadedImages: direct.uploadedImages ?? [],
       messageId: own.messageId,
+      submittedMessages: own.messageId
+        ? [{ clientMessageId: own.messageId, promptFingerprint: messageFingerprint(direct.prompt) }]
+        : [],
       sessionMode: direct.sessionMode,
       unarchive: direct.unarchive !== false,
     };
