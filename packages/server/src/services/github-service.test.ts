@@ -5009,164 +5009,143 @@ describe("ForgeService", () => {
       }
     },
   );
+});
 
-  it("routes gh calls to the resolved GitHub Enterprise host via GH_HOST", async () => {
-    const runner = createRunner([
-      JSON.stringify({ owner: { login: "acme" }, name: "repo" }),
-      JSON.stringify({
-        url: "https://github.acme.internal/api/v3/repos/acme/repo/pulls/7",
-        html_url: "https://github.acme.internal/acme/repo/pull/7",
-        number: 7,
-      }),
-    ]);
-    const service = createGitHubService({
-      runner: runner.runner,
-      resolveRepoHost: async () => "github.acme.internal",
-    });
-
-    await expect(
-      service.createPullRequest({
-        cwd: "/tmp/repo",
-        title: "Add thing",
-        head: "feature",
-        base: "main",
-      }),
-    ).resolves.toEqual({ url: "https://github.acme.internal/acme/repo/pull/7", number: 7 });
-
-    expect(runner.calls[1]?.args).toEqual([
-      "api",
-      "-X",
-      "POST",
-      "repos/acme/repo/pulls",
-      "-f",
-      "title=Add thing",
-      "-f",
-      "head=feature",
-      "-f",
-      "base=main",
-    ]);
-    // GH_HOST is injected on every gh call (the slug lookup and the POST alike).
-    expect(runner.calls[0]?.envOverlay).toMatchObject({ GH_HOST: "github.acme.internal" });
-    expect(runner.calls[1]?.envOverlay).toMatchObject({ GH_HOST: "github.acme.internal" });
+it("creates a draft pull request when requested", async () => {
+  const runner = createRunner([
+    JSON.stringify({ owner: { login: "acme" }, name: "repo" }),
+    JSON.stringify({ url: "https://github.com/acme/repo/pull/8", number: 8 }),
+  ]);
+  const service = createGitHubService({
+    runner: runner.runner,
+    resolveRepoHost: async () => null,
   });
 
-  it.skipIf(isPlatform("win32"))(
-    "routes default gh calls to GitHub Enterprise only after host auth succeeds",
-    async () => {
-      vi.useRealTimers();
-      const fixture = createFakeGitHubCliFixture({
-        remoteUrl: "https://github.acme.internal/acme/repo.git",
-        authStatusSucceeds: true,
-      });
-      try {
-        const service = createGitHubService();
+  await service.createPullRequest({
+    cwd: "/tmp/repo",
+    title: "Add thing",
+    head: "feature",
+    base: "main",
+    draft: true,
+  });
 
-        await expect(
-          service.createPullRequest({
-            cwd: fixture.cwd,
-            title: "Add thing",
-            head: "feature",
-            base: "main",
-          }),
-        ).resolves.toEqual({ url: "https://github.acme.internal/acme/repo/pull/7", number: 7 });
+  expect(runner.calls[1]?.args).toContain("draft=true");
+  expect(runner.calls[1]?.args).toContain("-F");
+});
 
-        expect(readFakeGitHubCliLog(fixture.logPath)).toEqual(
-          expect.arrayContaining([
-            "auth status --hostname github.acme.internal|",
-            "repo set-default --view|github.acme.internal",
-            "api -X POST repos/acme/repo/pulls -f title=Add thing -f head=feature -f base=main|github.acme.internal",
-          ]),
-        );
-      } finally {
-        fixture.dispose();
-      }
+it("uses the approved repository and host without consulting mutable origin", async () => {
+  const runner = createRunner([
+    JSON.stringify({ url: "https://approved.example/acme/repo/pull/8", number: 8 }),
+  ]);
+  const service = createGitHubService({
+    runner: runner.runner,
+    resolveGhPath: async () => "/usr/bin/gh",
+    resolveRepoHost: async () => {
+      throw new Error("Live origin must not be read");
     },
-  );
+  });
+  await service.createPullRequest({
+    cwd: "/repo",
+    title: "Approved",
+    head: "feature",
+    base: "main",
+    repositoryUrl: "https://approved.example/acme/repo.git",
+  });
+  expect(runner.calls).toHaveLength(1);
+  expect(runner.calls[0]?.args).toContain("repos/acme/repo/pulls");
+  expect(runner.calls[0]?.envOverlay?.GH_HOST).toBe("approved.example");
+});
 
-  it.skipIf(isPlatform("win32"))(
-    "retries GitHub Enterprise host probing after a transient auth-status failure",
-    async () => {
-      vi.useRealTimers();
-      const fixture = createFakeGitHubCliFixture({
-        remoteUrl: "https://github.acme.internal/acme/repo.git",
-        authStatusMode: "transient-once",
-      });
-      try {
-        const service = createGitHubService();
-
-        await expect(
-          service.createPullRequest({
-            cwd: fixture.cwd,
-            title: "Add thing",
-            head: "feature",
-            base: "main",
-          }),
-        ).rejects.toThrow("Unable to verify GitHub Enterprise host github.acme.internal");
-
-        await expect(
-          service.createPullRequest({
-            cwd: fixture.cwd,
-            title: "Add thing",
-            head: "feature",
-            base: "main",
-          }),
-        ).resolves.toEqual({ url: "https://github.acme.internal/acme/repo/pull/7", number: 7 });
-
-        const log = readFakeGitHubCliLog(fixture.logPath);
-        expect(
-          log.filter((line) => line === "auth status --hostname github.acme.internal|"),
-        ).toHaveLength(2);
-        expect(log).toEqual(
-          expect.arrayContaining([
-            "repo set-default --view|github.acme.internal",
-            "api -X POST repos/acme/repo/pulls -f title=Add thing -f head=feature -f base=main|github.acme.internal",
-          ]),
-        );
-      } finally {
-        fixture.dispose();
-      }
+it("normalizes an approved cloud SSH endpoint to the GitHub API host", async () => {
+  const runner = createRunner([
+    JSON.stringify({ url: "https://github.com/acme/repo/pull/8", number: 8 }),
+  ]);
+  const service = createGitHubService({
+    runner: runner.runner,
+    resolveGhPath: async () => "/usr/bin/gh",
+    resolveRepoHost: async () => {
+      throw new Error("Live origin must not be read");
     },
-  );
+  });
+  await service.createPullRequest({
+    cwd: "/repo",
+    title: "Approved",
+    head: "feature",
+    base: "main",
+    repositoryUrl: "ssh://git@ssh.github.com:443/acme/repo.git",
+  });
+  expect(runner.calls[0]?.envOverlay?.GH_HOST).toBe("github.com");
+});
 
-  it.skipIf(isPlatform("win32"))(
-    "fails instead of routing gh calls to github.com for an unauthenticated Enterprise host",
-    async () => {
-      vi.useRealTimers();
-      const fixture = createFakeGitHubCliFixture({
-        remoteUrl: "https://github.acme.internal/acme/repo.git",
-        authStatusSucceeds: false,
-      });
-      try {
-        const service = createGitHubService();
-
-        // An unauthenticated Enterprise host must fail, not silently proceed
-        // against github.com (the default when GH_HOST is unset).
-        await expect(
-          service.createPullRequest({
-            cwd: fixture.cwd,
-            title: "Add thing",
-            head: "feature",
-            base: "main",
-          }),
-        ).rejects.toThrow(/authentication failed/i);
-
-        const log = readFakeGitHubCliLog(fixture.logPath);
-        expect(log).toContain("auth status --hostname github.acme.internal|");
-        // It threw at host resolution, before running any api/graphql call.
-        expect(log.some((line) => line.startsWith("api ") || line.startsWith("graphql"))).toBe(
-          false,
-        );
-      } finally {
-        fixture.dispose();
-      }
+it("uses a captured API host rather than an approved SSH transport alias", async () => {
+  const runner = createRunner([
+    JSON.stringify({ url: "https://api.example/acme/repo/pull/8", number: 8 }),
+  ]);
+  const service = createGitHubService({
+    runner: runner.runner,
+    resolveGhPath: async () => "/usr/bin/gh",
+    resolveRepoHost: async () => {
+      throw new Error("Live origin must not be read");
     },
-  );
+  });
+  await service.createPullRequest({
+    cwd: "/repo",
+    title: "Approved",
+    head: "feature",
+    base: "main",
+    repositoryUrl: "git@work-alias:acme/repo.git",
+    repositoryApiHost: "api.example",
+  });
+  expect(runner.calls[0]?.envOverlay?.GH_HOST).toBe("api.example");
+});
 
-  it.skipIf(isPlatform("win32"))("does not probe or route github.com through GH_HOST", async () => {
+it("routes gh calls to the resolved GitHub Enterprise host via GH_HOST", async () => {
+  const runner = createRunner([
+    JSON.stringify({ owner: { login: "acme" }, name: "repo" }),
+    JSON.stringify({
+      url: "https://github.acme.internal/api/v3/repos/acme/repo/pulls/7",
+      html_url: "https://github.acme.internal/acme/repo/pull/7",
+      number: 7,
+    }),
+  ]);
+  const service = createGitHubService({
+    runner: runner.runner,
+    resolveRepoHost: async () => "github.acme.internal",
+  });
+
+  await expect(
+    service.createPullRequest({
+      cwd: "/tmp/repo",
+      title: "Add thing",
+      head: "feature",
+      base: "main",
+    }),
+  ).resolves.toEqual({ url: "https://github.acme.internal/acme/repo/pull/7", number: 7 });
+
+  expect(runner.calls[1]?.args).toEqual([
+    "api",
+    "-X",
+    "POST",
+    "repos/acme/repo/pulls",
+    "-f",
+    "title=Add thing",
+    "-f",
+    "head=feature",
+    "-f",
+    "base=main",
+  ]);
+  // GH_HOST is injected on every gh call (the slug lookup and the POST alike).
+  expect(runner.calls[0]?.envOverlay).toMatchObject({ GH_HOST: "github.acme.internal" });
+  expect(runner.calls[1]?.envOverlay).toMatchObject({ GH_HOST: "github.acme.internal" });
+});
+
+it.skipIf(isPlatform("win32"))(
+  "routes default gh calls to GitHub Enterprise only after host auth succeeds",
+  async () => {
     vi.useRealTimers();
     const fixture = createFakeGitHubCliFixture({
-      remoteUrl: "https://github.com/acme/repo.git",
-      authStatusSucceeds: false,
+      remoteUrl: "https://github.acme.internal/acme/repo.git",
+      authStatusSucceeds: true,
     });
     try {
       const service = createGitHubService();
@@ -5180,88 +5159,195 @@ describe("ForgeService", () => {
         }),
       ).resolves.toEqual({ url: "https://github.acme.internal/acme/repo/pull/7", number: 7 });
 
-      const log = readFakeGitHubCliLog(fixture.logPath);
-      expect(log.some((line) => line.startsWith("auth status --hostname "))).toBe(false);
-      expect(log.every((line) => line.endsWith("|"))).toBe(true);
+      expect(readFakeGitHubCliLog(fixture.logPath)).toEqual(
+        expect.arrayContaining([
+          "auth status --hostname github.acme.internal|",
+          "repo set-default --view|github.acme.internal",
+          "api -X POST repos/acme/repo/pulls -f title=Add thing -f head=feature -f base=main|github.acme.internal",
+        ]),
+      );
     } finally {
       fixture.dispose();
     }
-  });
+  },
+);
 
-  it("caches definitive null repo host resolutions", async () => {
-    const runner = createRunner(["[]", "[]"]);
-    let hostResolutions = 0;
-    const service = createGitHubService({
-      runner: runner.runner,
-      resolveGhPath: async () => "/usr/bin/gh",
-      resolveRepoHost: async () => {
-        hostResolutions += 1;
-        return null;
-      },
+it.skipIf(isPlatform("win32"))(
+  "retries GitHub Enterprise host probing after a transient auth-status failure",
+  async () => {
+    vi.useRealTimers();
+    const fixture = createFakeGitHubCliFixture({
+      remoteUrl: "https://github.acme.internal/acme/repo.git",
+      authStatusMode: "transient-once",
     });
+    try {
+      const service = createGitHubService();
 
-    await service.listPullRequests({ cwd: "/repo", query: "one", limit: 1 });
-    await service.listPullRequests({ cwd: "/repo", query: "two", limit: 1 });
+      await expect(
+        service.createPullRequest({
+          cwd: fixture.cwd,
+          title: "Add thing",
+          head: "feature",
+          base: "main",
+        }),
+      ).rejects.toThrow("Unable to verify GitHub Enterprise host github.acme.internal");
 
-    expect(hostResolutions).toBe(1);
-    expect(runner.calls.every((call) => call.envOverlay?.GH_HOST === undefined)).toBe(true);
-  });
+      await expect(
+        service.createPullRequest({
+          cwd: fixture.cwd,
+          title: "Add thing",
+          head: "feature",
+          base: "main",
+        }),
+      ).resolves.toEqual({ url: "https://github.acme.internal/acme/repo/pull/7", number: 7 });
 
-  it("re-resolves a null repo host after the TTL expires", async () => {
-    const runner = createRunner(["[]", "[]"]);
-    let hostResolutions = 0;
-    let nowMs = 0;
-    const service = createGitHubService({
-      runner: runner.runner,
-      resolveGhPath: async () => "/usr/bin/gh",
-      now: () => nowMs,
-      resolveRepoHost: async () => {
-        hostResolutions += 1;
-        return hostResolutions === 1 ? null : "ghe.example.com";
-      },
+      const log = readFakeGitHubCliLog(fixture.logPath);
+      expect(
+        log.filter((line) => line === "auth status --hostname github.acme.internal|"),
+      ).toHaveLength(2);
+      expect(log).toEqual(
+        expect.arrayContaining([
+          "repo set-default --view|github.acme.internal",
+          "api -X POST repos/acme/repo/pulls -f title=Add thing -f head=feature -f base=main|github.acme.internal",
+        ]),
+      );
+    } finally {
+      fixture.dispose();
+    }
+  },
+);
+
+it.skipIf(isPlatform("win32"))(
+  "fails instead of routing gh calls to github.com for an unauthenticated Enterprise host",
+  async () => {
+    vi.useRealTimers();
+    const fixture = createFakeGitHubCliFixture({
+      remoteUrl: "https://github.acme.internal/acme/repo.git",
+      authStatusSucceeds: false,
     });
+    try {
+      const service = createGitHubService();
 
-    await service.listPullRequests({ cwd: "/repo", query: "one", limit: 1 });
-    expect(runner.calls[0]?.envOverlay?.GH_HOST).toBeUndefined();
+      // An unauthenticated Enterprise host must fail, not silently proceed
+      // against github.com (the default when GH_HOST is unset).
+      await expect(
+        service.createPullRequest({
+          cwd: fixture.cwd,
+          title: "Add thing",
+          head: "feature",
+          base: "main",
+        }),
+      ).rejects.toThrow(/authentication failed/i);
 
-    nowMs = 60_001;
-    await service.listPullRequests({ cwd: "/repo", query: "two", limit: 1 });
+      const log = readFakeGitHubCliLog(fixture.logPath);
+      expect(log).toContain("auth status --hostname github.acme.internal|");
+      // It threw at host resolution, before running any api/graphql call.
+      expect(log.some((line) => line.startsWith("api ") || line.startsWith("graphql"))).toBe(false);
+    } finally {
+      fixture.dispose();
+    }
+  },
+);
 
-    expect(hostResolutions).toBe(2);
-    expect(runner.calls[1]?.envOverlay).toMatchObject({ GH_HOST: "ghe.example.com" });
+it.skipIf(isPlatform("win32"))("does not probe or route github.com through GH_HOST", async () => {
+  vi.useRealTimers();
+  const fixture = createFakeGitHubCliFixture({
+    remoteUrl: "https://github.com/acme/repo.git",
+    authStatusSucceeds: false,
   });
-
-  it("re-resolves the host after invalidation when the remote changes", async () => {
-    const runner = createRunner([]);
-    let hostCall = 0;
-    const service = createGitHubService({
-      runner: runner.runner,
-      resolveGhPath: async () => "/usr/bin/gh",
-      resolveRepoHost: async () => (hostCall++ === 0 ? "host-a.internal" : "host-b.internal"),
-    });
-
-    await service.listPullRequests({ cwd: "/repo", query: "x", limit: 1 });
-    expect(runner.calls[0]?.envOverlay).toMatchObject({ GH_HOST: "host-a.internal" });
-
-    service.invalidate({ cwd: "/repo" });
-
-    await service.listPullRequests({ cwd: "/repo", query: "x", limit: 1 });
-    expect(runner.calls[1]?.envOverlay).toMatchObject({ GH_HOST: "host-b.internal" });
-  });
-
-  it("throws when the workspace repository cannot be resolved for pull request creation", async () => {
-    const runner = createRunner([JSON.stringify({})]);
-    const service = createGitHubService({ runner: runner.runner });
+  try {
+    const service = createGitHubService();
 
     await expect(
       service.createPullRequest({
-        cwd: "/tmp/repo",
+        cwd: fixture.cwd,
         title: "Add thing",
         head: "feature",
         base: "main",
       }),
-    ).rejects.toThrow("Unable to resolve GitHub repository for pull request creation");
+    ).resolves.toEqual({ url: "https://github.acme.internal/acme/repo/pull/7", number: 7 });
+
+    const log = readFakeGitHubCliLog(fixture.logPath);
+    expect(log.some((line) => line.startsWith("auth status --hostname "))).toBe(false);
+    expect(log.every((line) => line.endsWith("|"))).toBe(true);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+it("caches definitive null repo host resolutions", async () => {
+  const runner = createRunner(["[]", "[]"]);
+  let hostResolutions = 0;
+  const service = createGitHubService({
+    runner: runner.runner,
+    resolveGhPath: async () => "/usr/bin/gh",
+    resolveRepoHost: async () => {
+      hostResolutions += 1;
+      return null;
+    },
   });
+
+  await service.listPullRequests({ cwd: "/repo", query: "one", limit: 1 });
+  await service.listPullRequests({ cwd: "/repo", query: "two", limit: 1 });
+
+  expect(hostResolutions).toBe(1);
+  expect(runner.calls.every((call) => call.envOverlay?.GH_HOST === undefined)).toBe(true);
+});
+
+it("re-resolves a null repo host after the TTL expires", async () => {
+  const runner = createRunner(["[]", "[]"]);
+  let hostResolutions = 0;
+  let nowMs = 0;
+  const service = createGitHubService({
+    runner: runner.runner,
+    resolveGhPath: async () => "/usr/bin/gh",
+    now: () => nowMs,
+    resolveRepoHost: async () => {
+      hostResolutions += 1;
+      return hostResolutions === 1 ? null : "ghe.example.com";
+    },
+  });
+
+  await service.listPullRequests({ cwd: "/repo", query: "one", limit: 1 });
+  expect(runner.calls[0]?.envOverlay?.GH_HOST).toBeUndefined();
+
+  nowMs = 60_001;
+  await service.listPullRequests({ cwd: "/repo", query: "two", limit: 1 });
+
+  expect(hostResolutions).toBe(2);
+  expect(runner.calls[1]?.envOverlay).toMatchObject({ GH_HOST: "ghe.example.com" });
+});
+
+it("re-resolves the host after invalidation when the remote changes", async () => {
+  const runner = createRunner([]);
+  let hostCall = 0;
+  const service = createGitHubService({
+    runner: runner.runner,
+    resolveGhPath: async () => "/usr/bin/gh",
+    resolveRepoHost: async () => (hostCall++ === 0 ? "host-a.internal" : "host-b.internal"),
+  });
+
+  await service.listPullRequests({ cwd: "/repo", query: "x", limit: 1 });
+  expect(runner.calls[0]?.envOverlay).toMatchObject({ GH_HOST: "host-a.internal" });
+
+  service.invalidate({ cwd: "/repo" });
+
+  await service.listPullRequests({ cwd: "/repo", query: "x", limit: 1 });
+  expect(runner.calls[1]?.envOverlay).toMatchObject({ GH_HOST: "host-b.internal" });
+});
+
+it("throws when the workspace repository cannot be resolved for pull request creation", async () => {
+  const runner = createRunner([JSON.stringify({})]);
+  const service = createGitHubService({ runner: runner.runner });
+
+  await expect(
+    service.createPullRequest({
+      cwd: "/tmp/repo",
+      title: "Add thing",
+      head: "feature",
+      base: "main",
+    }),
+  ).rejects.toThrow("Unable to resolve GitHub repository for pull request creation");
 });
 
 describe("exact GitHub pull request observations", () => {

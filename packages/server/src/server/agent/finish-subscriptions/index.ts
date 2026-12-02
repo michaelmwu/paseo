@@ -300,6 +300,25 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     if (permissionId) return `${record.id}:permission:${permissionId}`;
     return notice.pendingWork ? undefined : `${record.id}:final`;
   }
+  function formatNoticeBody(
+    record: FinishSubscription,
+    notice: Notice,
+    title: string,
+    request: Parameters<typeof formatFinishNotificationBody>[0]["permissionRequest"],
+  ): string {
+    const { reason, result } = notice;
+    return formatFinishNotificationBody({
+      childAgentId: record.childAgentId,
+      serverId: record.serverId ?? deps.serverId,
+      title,
+      reason,
+      error: result?.error ?? null,
+      lastAssistantMessage: result?.lastMessage ?? null,
+      permissionRequest: request,
+      pendingWork: notice.pendingWork,
+      followLimit: notice.followLimit,
+    });
+  }
   async function deliver(
     record: FinishSubscription,
     notice: Notice,
@@ -320,16 +339,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         // A restart can observe the same outcome again while its notice is still queued.
         // Naming the notice after the outcome makes that the same message.
         messageId: noticeId(record, notice, request?.id),
-        text: formatFinishNotificationBody({
-          childAgentId: record.childAgentId,
-          serverId: record.serverId ?? deps.serverId,
-          title,
-          reason,
-          lastAssistantMessage: result?.lastMessage ?? null,
-          permissionRequest: request,
-          pendingWork: notice.pendingWork,
-          followLimit: notice.followLimit,
-        }),
+        text: formatNoticeBody(record, notice, title, request),
         source: {
           kind: "agent-notification",
           agentId: record.childAgentId,

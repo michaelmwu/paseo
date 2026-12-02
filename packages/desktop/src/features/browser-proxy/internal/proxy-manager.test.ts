@@ -1,5 +1,13 @@
 import net from "node:net";
+import { once } from "node:events";
 import { afterEach, describe, expect, test } from "vitest";
+import { WebSocketServer } from "ws";
+import {
+  exportPublicKey,
+  generateKeyPair,
+  openDaemonSecureChannel,
+  type Transport,
+} from "@getpaseo/relay/e2ee";
 import {
   decodeNetworkTunnelFrame,
   encodeNetworkTunnelFrame,
@@ -43,11 +51,12 @@ function createFakeSession(resolveProxyResult?: (url: string, proxyRules: string
   return sessionObj;
 }
 
-function createEchoTunnelWire() {
+function createEchoTunnelWire(replyAfterEof = false) {
   const binaryListeners = new Set<(bytes: Uint8Array) => void>();
   const closeListeners = new Set<(error?: Error) => void>();
   const openedTargets: Array<{ host: string; port: number }> = [];
   let closed = false;
+  const uploaded = new Map<number, Buffer[]>();
 
   const emit = (frame: NetworkTunnelFrame) => {
     const encoded = encodeNetworkTunnelFrame(frame);
@@ -69,6 +78,12 @@ function createEchoTunnelWire() {
           emit({ type: "opened", streamId: frame.streamId, initialWindowBytes: 512 * 1024 });
         });
       } else if (frame.type === "data") {
+        if (replyAfterEof) {
+          const chunks = uploaded.get(frame.streamId) ?? [];
+          chunks.push(Buffer.from(frame.data));
+          uploaded.set(frame.streamId, chunks);
+          return;
+        }
         queueMicrotask(() => {
           emit({
             type: "data",
@@ -78,6 +93,14 @@ function createEchoTunnelWire() {
         });
       } else if (frame.type === "half_close") {
         queueMicrotask(() => {
+          if (replyAfterEof) {
+            emit({
+              type: "data",
+              streamId: frame.streamId,
+              data: Buffer.concat(uploaded.get(frame.streamId) ?? []),
+            });
+            uploaded.delete(frame.streamId);
+          }
           emit({ type: "half_close", streamId: frame.streamId });
         });
       }
@@ -171,6 +194,48 @@ describe("BrowserProxyManager", () => {
     while (managers.length > 0) {
       await managers.pop()!.disposeAll();
     }
+  });
+
+  test("forwards local TCP through the existing tunnel without a browser session", async () => {
+    const tunnel = createEchoTunnelWire(true);
+    let allowSocket = false;
+    const manager = createBrowserProxyManager({
+      verifySocketOwner: async () => allowSocket,
+      requestTicket: async () => "ticket",
+      openTunnelWire: async () => tunnel.wire,
+      getSessionForPartition: () => {
+        throw new Error("Forwarding must not create a browser session");
+      },
+    });
+    managers.push(manager);
+    const scope = { serverId: "test-host", workspaceId: "ws", terminalId: "terminal", port: 43127 };
+    const port = await manager.workspacePortForward(1, {
+      ...scope,
+      action: "start",
+      target: { type: "directTcp", endpoint: "remote.test:6767" },
+    });
+    if (!port) throw new Error("Expected a forwarding port");
+    await expect(manager.workspacePortForward(2, { ...scope, action: "get" })).resolves.toBeNull();
+    const denied = net.createConnection({ host: "127.0.0.1", port });
+    await new Promise<void>((resolve) => {
+      denied.once("error", () => {});
+      denied.once("close", () => resolve());
+    });
+    expect(tunnel.openedTargets).toEqual([]);
+    allowSocket = true;
+    const reply = await new Promise<string>((resolve, reject) => {
+      const client = net.createConnection({ host: "127.0.0.1", port });
+      const chunks: Buffer[] = [];
+      client.on("data", (chunk) => chunks.push(chunk));
+      client.once("error", reject);
+      client.once("end", () => resolve(Buffer.concat(chunks).toString()));
+      client.end("request up to EOF");
+    });
+    expect(reply).toBe("request up to EOF");
+    expect(tunnel.openedTargets).toEqual([{ host: "localhost", port: scope.port }]);
+
+    tunnel.drop();
+    await expect(manager.workspacePortForward(1, { ...scope, action: "get" })).resolves.toBeNull();
   });
 
   test("configures fixed-port SOCKS5 + session proxy, verifies resolveProxy, and keeps the same port across tunnel reconnect", async () => {
@@ -451,4 +516,115 @@ describe("BrowserProxyManager", () => {
       }),
     ).rejects.toThrow(/profile/i);
   });
+});
+
+test("encrypts a learned direct browser tunnel with the pinned daemon key", async () => {
+  const keyPair = generateKeyPair();
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0, path: "/ws" });
+  await once(server, "listening");
+  const bound = server.address();
+  if (!bound || typeof bound === "string") throw new Error("Expected TCP listener");
+
+  const ticket = "ticket-must-remain-private";
+  const request = "request-must-remain-private";
+  const response = "response-must-remain-private";
+  const rawFrames: string[] = [];
+  let requestPath: string | undefined;
+  let receivedTicket: string | undefined;
+  let receivedRequest: string | undefined;
+  let resolveTicket!: () => void;
+  let resolveRequest!: () => void;
+  const ticketReceived = new Promise<void>((resolve) => {
+    resolveTicket = resolve;
+  });
+  const requestReceived = new Promise<void>((resolve) => {
+    resolveRequest = resolve;
+  });
+  let serverWork: Promise<void> | null = null;
+  let wire: TunnelWireConnection | null = null;
+
+  server.on("connection", (socket, upgrade) => {
+    requestPath = upgrade.url;
+    const transport: Transport = {
+      send: (data) =>
+        new Promise<void>((resolve, reject) => {
+          socket.send(data, (error) => {
+            if (error) {
+              reject(error);
+              return;
+            }
+            resolve();
+          });
+        }),
+      close: (code, reason) => socket.close(code, reason),
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+    };
+    socket.on("message", (data, isBinary) => {
+      const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+      rawFrames.push(bytes.toString("utf8"));
+      const copy = new Uint8Array(bytes);
+      transport.onmessage?.({ data: isBinary ? copy.buffer : bytes.toString("utf8"), isBinary });
+    });
+    socket.on("close", (code, reason) => transport.onclose?.(code, reason.toString("utf8")));
+    socket.on("error", (error) => transport.onerror?.(error));
+    serverWork = (async () => {
+      const channel = await openDaemonSecureChannel(transport, {
+        daemonKeyPair: keyPair,
+        minimumMode: "protected",
+        events: {
+          onmessage: (data) => {
+            if (typeof data === "string") {
+              receivedTicket = (JSON.parse(data) as { ticket: string }).ticket;
+              resolveTicket();
+            } else {
+              receivedRequest = Buffer.from(data).toString("utf8");
+              resolveRequest();
+            }
+          },
+        },
+      });
+      await ticketReceived;
+      await channel.send(
+        JSON.stringify({
+          type: "tunnel_ready",
+          maxFramePayloadBytes: 65536,
+          initialStreamWindowBytes: 65536,
+          initialConnectionWindowBytes: 65536,
+        }),
+      );
+      await requestReceived;
+      await channel.send(Uint8Array.from(Buffer.from(response)).buffer);
+    })();
+  });
+
+  try {
+    wire = await openTunnelWireConnection({
+      target: {
+        type: "directTcp",
+        endpoint: `127.0.0.1:${bound.port}`,
+        daemonPublicKeyB64: exportPublicKey(keyPair.publicKey),
+      },
+      ticket,
+      timeoutMs: 5_000,
+    });
+    const receivedResponse = new Promise<string>((resolve) => {
+      wire!.onBinary((bytes) => resolve(Buffer.from(bytes).toString("utf8")));
+    });
+    await wire.sendBinary(Buffer.from(request));
+    await serverWork;
+    expect(await receivedResponse).toBe(response);
+    expect(requestPath).toBe("/ws?secure=1");
+    expect(receivedTicket).toBe(ticket);
+    expect(receivedRequest).toBe(request);
+    expect(
+      rawFrames.every(
+        (frame) => !frame.includes(ticket) && !frame.includes(request) && !frame.includes(response),
+      ),
+    ).toBe(true);
+  } finally {
+    wire?.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

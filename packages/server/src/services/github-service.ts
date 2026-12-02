@@ -1379,7 +1379,10 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
     // otherwise default to github.com regardless of the resolved repository,
     // which silently queries the wrong server on GitHub Enterprise. GH_HOST is
     // safe even for auto-routing subcommands because it matches the repo's host.
-    const host = explicitHost ?? (await resolveRepoHostCached(runOptions.cwd));
+    const host =
+      explicitHost ??
+      runOptions.envOverlay?.GH_HOST ??
+      (await resolveRepoHostCached(runOptions.cwd));
     const baseOptions: GitHubCommandRunnerOptions = host
       ? { ...runOptions, envOverlay: { ...runOptions.envOverlay, GH_HOST: host } }
       : runOptions;
@@ -2309,6 +2312,42 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
     target.errorCallbacks.clear();
   }
 
+  async function resolvePullRequestCreationRepository(
+    input: Parameters<GitHubService["createPullRequest"]>[0],
+  ) {
+    // Resolve the owner/name slug offline from the origin remote first so a
+    // transient `gh repo view` failure can't block PR creation on github.com.
+    // `gh repo view` is the fallback: it auto-routes to the cwd remote's host
+    // (covering GitHub Enterprise Server) and survives a renamed repo.
+    if (input.repositoryUrl) {
+      const approved = parseGitRemoteLocation(input.repositoryUrl);
+      const slug = approved && parseGitHubRemoteIdentity(approved.path)?.repo;
+      if (!slug) throw new Error("Invalid approved GitHub repository URL");
+      const approvedHost =
+        input.repositoryApiHost ?? (await resolveGitHubApiHost(input.repositoryUrl));
+      return { slug, origin: slug, approvedHost };
+    }
+    const origin = await deps.resolveOriginRepository(input.cwd);
+    let slug = origin;
+    if (origin) {
+      // Only a configured default overrides origin. gh repo view also
+      // selects remotes by name, even when the user has set no default.
+      try {
+        const selected = await run(["repo", "set-default", "--view"], { cwd: input.cwd });
+        slug = parseGitHubRemoteIdentity(selected)?.repo ?? origin;
+      } catch (error) {
+        if (!(error instanceof GitHubCommandError)) throw error;
+      }
+    } else {
+      const repo = await getGitHubRepoView({ cwd: input.cwd, run });
+      slug = repo?.owner?.login && repo.name ? `${repo.owner.login}/${repo.name}` : null;
+    }
+    if (!slug) {
+      throw new Error("Unable to resolve GitHub repository for pull request creation");
+    }
+    return { slug, origin, approvedHost: input.repositoryApiHost };
+  }
+
   api = {
     authProbeCanThrow: true,
 
@@ -2775,24 +2814,7 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
     },
 
     async createPullRequest(input) {
-      const origin = await deps.resolveOriginRepository(input.cwd);
-      let slug = origin;
-      if (origin) {
-        // Only a configured default overrides origin. gh repo view also
-        // selects remotes by name, even when the user has set no default.
-        try {
-          const selected = await run(["repo", "set-default", "--view"], { cwd: input.cwd });
-          slug = parseGitHubRemoteIdentity(selected)?.repo ?? origin;
-        } catch (error) {
-          if (!(error instanceof GitHubCommandError)) throw error;
-        }
-      } else {
-        const repo = await getGitHubRepoView({ cwd: input.cwd, run });
-        slug = repo?.owner?.login && repo.name ? `${repo.owner.login}/${repo.name}` : null;
-      }
-      if (!slug) {
-        throw new Error("Unable to resolve GitHub repository for pull request creation");
-      }
+      const { slug, origin, approvedHost } = await resolvePullRequestCreationRepository(input);
       const args = ["api", "-X", "POST", `repos/${slug}/pulls`, "-f", `title=${input.title}`];
       let head = input.head;
       if (origin && origin.toLowerCase() !== slug.toLowerCase() && !head.includes(":")) {
@@ -2806,12 +2828,15 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
       }
       args.push("-f", `head=${head}`);
       args.push("-f", `base=${input.base}`);
+      if (input.draft) {
+        args.push("-F", "draft=true");
+      }
       if (input.body) {
         args.push("-f", `body=${input.body}`);
       }
       const parsed = await runGhJson(
         args,
-        { cwd: input.cwd },
+        { cwd: input.cwd, ...(approvedHost ? { envOverlay: { GH_HOST: approvedHost } } : {}) },
         z.object({
           html_url: z.string(),
           number: z.number(),
@@ -3483,6 +3508,7 @@ async function addCurrentPullRequestGithubFacts(options: {
   if (!facts) {
     return status;
   }
+
   return {
     ...status,
     forgeSpecific: { forge: "github", ...facts },
@@ -4440,7 +4466,16 @@ async function resolveGitHubEnterpriseHost(cwd: string): Promise<string | null> 
     return null;
   }
 
-  const location = parseGitRemoteLocation(stdout.trim());
+  const host = await resolveGitHubApiHost(stdout.trim());
+  if (!host || host === "github.com") return null;
+  if (await probeGitHubAuthStatusForRouting(host)) return host;
+  throw new GitHubAuthenticationError({
+    stderr: `GitHub CLI is not authenticated for host ${host}`,
+  });
+}
+
+export async function resolveGitHubApiHost(remoteUrl: string): Promise<string | null> {
+  const location = parseGitRemoteLocation(remoteUrl);
   if (!location) {
     return null;
   }
@@ -4450,21 +4485,11 @@ async function resolveGitHubEnterpriseHost(cwd: string): Promise<string | null> 
     // before probing/routing, or gh would be pointed at the alias name.
     host = (await resolveSshHostname(host)) ?? host;
   }
-  // github.com (including via ssh alias) needs no GH_HOST — gh defaults there.
-  // Only a self-hosted/Enterprise host must be passed explicitly.
+  // Cloud SSH endpoints and aliases are transport names, not API hosts.
   if (isGitHubHost(host)) {
-    return null;
+    return "github.com";
   }
-  if (await probeGitHubAuthStatusForRouting(host)) {
-    return host;
-  }
-  // A non-cloud (Enterprise) host that isn't authenticated must NOT resolve to
-  // "no host": that would let gh default to github.com and silently query the
-  // wrong server for a GHES workspace. Surface the auth gap instead, so read
-  // paths (and authState) report unauthenticated rather than hitting github.com.
-  throw new GitHubAuthenticationError({
-    stderr: `GitHub CLI is not authenticated for host ${host}`,
-  });
+  return host;
 }
 
 function parseGitHubPullRequestRepo(url: string): { owner: string; name: string } | null {
