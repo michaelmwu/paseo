@@ -384,6 +384,49 @@ describe("script-status-projection", () => {
     }
   });
 
+  it("hides a legacy script that a project launch supersedes", async () => {
+    const workspaceId = "workspace-superseded-service";
+    const workspace = createWorkspaceRepo({
+      paseoConfig: {
+        scripts: {
+          dev: { type: "service", command: "./bin/legacy-dev" },
+        },
+      },
+    });
+    const routeStore = new ScriptRouteStore();
+    routeStore.registerRoute({
+      hostname: "dev--repo.localhost",
+      port: 33269,
+      workspaceId,
+      projectSlug: "repo",
+      scriptName: "dev",
+    });
+    const runtimeStore = new WorkspaceScriptRuntimeStore();
+    runtimeStore.set({
+      workspaceId,
+      scriptName: "dev",
+      type: "service",
+      lifecycle: "running",
+      terminalId: "term-dev",
+      exitCode: null,
+    });
+
+    try {
+      expect(
+        await buildPayloads({
+          workspaceId,
+          workspaceDirectory: workspace.repoDir,
+          routeStore,
+          runtimeStore,
+          daemonPort: 6767,
+          suppressedScriptNames: new Set(["dev"]),
+        }),
+      ).toEqual([]);
+    } finally {
+      workspace.cleanup();
+    }
+  });
+
   it("projects orphaned plain scripts as scripts instead of services", async () => {
     const workspaceId = "workspace-orphaned-script";
     const workspace = createWorkspaceRepo();
@@ -679,6 +722,72 @@ describe("script-status-projection", () => {
     } finally {
       await tunnelManager.closeAll();
       workspace.cleanup();
+    }
+  });
+
+  it("does not re-emit a superseded service on health changes", async () => {
+    const workspaceId = "workspace-emitter-superseded";
+    const workspace = createWorkspaceRepo({
+      paseoConfig: {
+        scripts: {
+          dev: { type: "service", command: "./bin/legacy-dev" },
+        },
+      },
+    });
+    const projectDirectory = mkdtempSync(path.join(tmpdir(), "launch-project-config-"));
+    writeFileSync(
+      path.join(projectDirectory, "paseo.json"),
+      JSON.stringify({ launches: { dev: { command: "./bin/project-dev" } } }),
+    );
+    const routeStore = new ScriptRouteStore();
+    routeStore.registerRoute({
+      hostname: "dev--repo.localhost",
+      port: 33269,
+      workspaceId,
+      projectSlug: "repo",
+      scriptName: "dev",
+    });
+    const runtimeStore = new WorkspaceScriptRuntimeStore();
+    runtimeStore.set({
+      workspaceId,
+      scriptName: "dev",
+      type: "service",
+      lifecycle: "running",
+      terminalId: "term-dev",
+      exitCode: null,
+    });
+    const session = { emit: vi.fn() };
+    const emitUpdate = createScriptStatusEmitter({
+      sessions: () => [session],
+      serviceProxy: routeStore,
+      runtimeStore,
+      daemonPort: 6767,
+      resolveWorkspaceConfig: async (requestedWorkspaceId) =>
+        requestedWorkspaceId === workspaceId
+          ? {
+              workspaceDirectory: workspace.repoDir,
+              projectConfigDirectory: projectDirectory,
+            }
+          : null,
+      logger: createTestLogger(),
+    });
+
+    try {
+      await emitUpdate(workspaceId, [
+        {
+          scriptName: "dev",
+          hostname: "dev--repo.localhost",
+          port: 33269,
+          health: "healthy",
+        },
+      ]);
+      expect(session.emit).toHaveBeenCalledWith({
+        type: "script_status_update",
+        payload: { workspaceId, scripts: [] },
+      });
+    } finally {
+      workspace.cleanup();
+      rmSync(projectDirectory, { recursive: true, force: true });
     }
   });
 });
