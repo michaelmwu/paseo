@@ -135,6 +135,20 @@ export const fr: TranslationResources = {
     },
   },
   composer: {
+    outbox: {
+      pending: "Enregistré sur cet appareil. En attente de l’hôte ou de l’agent.",
+      sending: "Envoi en cours…",
+      needsReview: "Livraison non confirmée. Vérifiez son état avant toute autre action.",
+      retry: "Réessayer l’envoi",
+      discard: "Supprimer le message enregistré",
+      attachmentMessage: "Message avec pièces jointes",
+
+      failed: "Non livré. Réessayez ce message enregistré.",
+      inFlight: "L’hôte traite encore ce message. Vérification automatique…",
+      checking: "Vérification de la livraison…",
+      check: "Vérifier la livraison",
+    },
+    viewMessage: "Rechercher le message",
     placeholders: {
       desktop: "Écrivez à l’agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
       mobile: "Message, @fichiers, /commandes",
@@ -217,6 +231,10 @@ export const fr: TranslationResources = {
     },
     errors: {
       removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
+      messageLookupFailed:
+        "Impossible d’actualiser la conversation. La livraison reste incertaine. Reconnectez-vous et recherchez le message à nouveau.",
+      messageNotFound:
+        "Ce message est introuvable dans l’historique disponible. Sa livraison reste incertaine.",
       failedToSend: "Impossible d’envoyer le message",
       failedToCreateAgent: "Impossible de créer l’agent",
       noHostSelected: "Aucun hôte sélectionné",
@@ -912,7 +930,7 @@ export const fr: TranslationResources = {
         view: "Voir le terminal",
       },
       accessibility: {
-        trigger: "Scripts de l’espace de travail",
+        trigger: "Exécuter les commandes de l’espace de travail",
         openService: "Voir le service {{scriptName}}",
         viewTerminal: "Voir le terminal de {{scriptName}}",
         runScript: "Lancer le script {{scriptName}}",
@@ -948,6 +966,34 @@ export const fr: TranslationResources = {
         stopFailed: "Impossible d’arrêter {{scriptName}}",
         running: "En cours",
         runningCount: "{{count}} en cours",
+      },
+    },
+    launches: {
+      title: "Lancements",
+      actions: {
+        switch: "Basculer",
+        start: "Démarrer",
+        stop: "Arrêter",
+        view: "Sortie",
+        openService: "Voir le service",
+      },
+      accessibility: {
+        switchLaunch: "Arrêter {{activeLaunchName}} et démarrer {{launchName}}",
+        trigger: "Lancements de l’espace de travail",
+        launch: "Lancement {{launchName}}",
+        startLaunch: "Démarrer {{launchName}}",
+        stopLaunch: "Arrêter {{launchName}}",
+        viewTerminal: "Voir le terminal de {{launchName}}",
+        openService: "Voir le service {{hostname}}",
+      },
+      states: {
+        running: "En cours",
+        stopped: "Arrêté",
+        stopping: "Arrêt en cours…",
+        noListeners: "Aucun port en écoute détecté pour le moment",
+        startFailed: "Échec du démarrage de {{launchName}}",
+        stopFailed: "Échec de l’arrêt de {{launchName}}",
+        portRange: "ports {{base}}–{{end}}",
       },
     },
     tree: {
@@ -3804,6 +3850,28 @@ export const fr: TranslationResources = {
           edit: "Modifier",
           remove: "Supprimer",
         },
+      },
+      launches: {
+        title: "Lancements",
+        info: "Configurations de développement que vous pouvez démarrer depuis n’importe quel espace de travail de ce projet",
+        empty: "Aucun lancement pour le moment.",
+        untitled: "Lancement sans titre",
+        menuAccessibility: "Ouvrir le menu de lancement",
+        removeTitle: "Supprimer le lancement ?",
+        removeMessage: "Supprimer {{name}} ?",
+        removeFallbackName: "ce lancement",
+        name: "Nom",
+        command: "Commande",
+        nameAccessibility: "Nom du lancement",
+        commandAccessibility: "Commande du lancement",
+        nameRequired: "Le nom est requis",
+        nameDuplicate: "Chaque lancement doit avoir un nom unique",
+        commandRequired: "La commande est requise",
+        newLaunch: "Nouveau lancement",
+        editLaunch: "Modifier {{name}}",
+        commandHint:
+          "Paseo exécute cette commande avec le bloc de ports de l’espace de travail et le nom du projet Compose dans son environnement.",
+        actions: { add: "Ajouter un lancement", edit: "Modifier", remove: "Supprimer" },
       },
       metadata: {
         title: "Génération des métadonnées",

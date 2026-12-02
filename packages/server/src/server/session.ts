@@ -31,6 +31,7 @@ import type {
   CreationSnapshot,
   AgentCreateRequest,
 } from "@getpaseo/protocol/messages";
+import { MessageDeliveryError, deliveryFailureOutcome } from "./message-receipts/outcome.js";
 import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
 import { startProviderSwitchTurn } from "./agent/provider-switch-turn.js";
 import { writeUploadedImage } from "./file-upload/index.js";
@@ -70,6 +71,9 @@ import {
   type WorkspaceScriptStopRequest,
   type WorkspaceScriptTunnelCloseRequest,
   type WorkspaceScriptTunnelOpenRequest,
+  type WorkspaceLaunchListRequest,
+  type WorkspaceLaunchStartRequest,
+  type WorkspaceLaunchStopRequest,
   type CloseItemsRequest,
   type DirectorySuggestionsRequest,
   type ProjectPlacementPayload,
@@ -119,12 +123,15 @@ import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
 import type { ScriptHealthState } from "./script-health-monitor.js";
 import { spawnWorkspaceScript } from "./worktree-bootstrap.js";
 import type { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
+import type { WorkspaceRuntimeEnvironmentService } from "./workspace-runtime-environment.js";
+import type { WorkspaceLaunchContext, WorkspaceLaunchService } from "./workspace-launch-manager.js";
 import {
   createWorkspaceScriptsService,
   type WorkspaceScriptsService,
 } from "./session/workspace-scripts/workspace-scripts-service.js";
 import { toWireDaemonConfig, type DaemonConfigStore } from "./daemon-config-store.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
+import { deriveProjectServiceSlug, deriveProjectSlug } from "./workspace-git-metadata.js";
 import { getErrorMessage, getErrorMessageOr } from "@getpaseo/protocol/error-utils";
 import { getAgentStatusPriority } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
@@ -563,6 +570,7 @@ export interface SessionOptions {
   onLifecycleIntent?: (intent: SessionLifecycleIntent) => void;
   publishWorkspaceArchiveUpdates?: (workspaceIds: Iterable<string>) => Promise<void>;
   onWorkspaceRecovered?: (workspace: PersistedWorkspaceRecord) => Promise<void>;
+  emitWorkspaceUpdatesForExternalWorkspaceIds?: (workspaceIds: Iterable<string>) => Promise<void>;
   publishScriptStatusUpdate?: (message: ScriptStatusUpdateMessage) => void;
   logger: pino.Logger;
   downloadTokenStore: DownloadTokenStore;
@@ -575,7 +583,7 @@ export interface SessionOptions {
   worktreesRoot?: string;
   agentManager: AgentManager;
   agentStorage: AgentStorage;
-  messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  messageReceipts: Pick<MessageReceipts, "send" | "accept" | "getStatus">;
   agentMessages: AgentMessageDelivery;
   agentQueue?: AgentQueueBackend;
   creationService: Pick<CreationService, "create" | "subscribe">;
@@ -666,6 +674,8 @@ export interface SessionOptions {
   hubExecutionAgents?: HubExecutionAgents;
   hubRelationships?: HubRelationshipManagement;
   scriptRuntimeStore?: WorkspaceScriptRuntimeStore;
+  workspaceRuntimeEnvironment?: WorkspaceRuntimeEnvironmentService;
+  workspaceLaunchManager?: WorkspaceLaunchService;
   workspaceSetupObservation?: WorkspaceSetupObservation;
   workspaceSetupRuntime?: WorkspaceSetupRuntime;
   /** Shared by every session so an undo from any connection reaches the archive it cancels. */
@@ -966,6 +976,8 @@ export class Session {
   private readonly providerSnapshotManager: ProviderSnapshotManager;
   private readonly tunnelManager: TunnelManager | null;
   private readonly scriptRuntimeStore: WorkspaceScriptRuntimeStore | null;
+  private workspaceRuntimeEnvironment: WorkspaceRuntimeEnvironmentService | null = null;
+  private workspaceLaunches: WorkspaceLaunchService | null = null;
   private readonly getDaemonTcpPort: (() => number | null) | null;
   private readonly getDaemonTcpHost: (() => string | null) | null;
   private readonly resolveScriptHealth:
@@ -994,7 +1006,7 @@ export class Session {
   private readonly getSourceLocalEndpoint?: (source: object) => string | undefined;
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
-  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept" | "getStatus">;
   private readonly agentMessages: AgentMessageDelivery;
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
@@ -1314,6 +1326,16 @@ export class Session {
         emit: (msg) => this.emit(msg),
       },
       projectRegistry: this.projectRegistry,
+      onProjectConfigWritten: async (projectId) => {
+        const workspaceIds = (await this.workspaceRegistry.listAll())
+          .filter((workspace) => workspace.projectId === projectId && !workspace.archivedAt)
+          .map((workspace) => workspace.workspaceId);
+        if (options.emitWorkspaceUpdatesForExternalWorkspaceIds) {
+          await options.emitWorkspaceUpdatesForExternalWorkspaceIds(workspaceIds);
+          return;
+        }
+        await this.emitWorkspaceUpdatesForWorkspaceIds(workspaceIds);
+      },
       logger: this.sessionLogger,
     });
     this.getSourceLocalEndpoint = options.getSourceLocalEndpoint;
@@ -1453,6 +1475,7 @@ export class Session {
     this.providerSnapshotManager = providerSnapshotManager;
     this.tunnelManager = tunnelManager ?? null;
     this.scriptRuntimeStore = scriptRuntimeStore ?? null;
+    this.initializeWorkspaceLaunchServices(options);
     this.workspaceSetupObservation = workspaceSetupObservation ?? new WorkspaceSetupObservation();
     this.unsubscribeSetupObservation = this.workspaceSetupObservation.subscribe(
       (workspaceId, snapshot, statusChanged) => {
@@ -1471,6 +1494,7 @@ export class Session {
     this.getDaemonTcpHost = getDaemonTcpHost ?? null;
     this.resolveScriptHealth = resolveScriptHealth ?? null;
     this.workspaceScripts = createWorkspaceScriptsService({
+      projectRegistry: this.projectRegistry,
       scriptRuntimeStore: this.scriptRuntimeStore,
       terminalManager: this.terminalManager,
       tunnelManager: this.tunnelManager,
@@ -1485,9 +1509,12 @@ export class Session {
         else this.emit(message);
       },
       spawnWorkspaceScript,
+      runWorkspaceOperation: (workspaceId, operation) =>
+        this.workspaceLaunches?.runWorkspaceOperation(workspaceId, operation) ?? operation(),
       assertAutomationAllowed: (workspaceId) =>
         assertWorkspaceAutomationAllowedForWorkspace(this.workspaceRegistry, workspaceId),
       getGlobalServicePorts: () => this.daemonConfigStore.readServicePorts(),
+      workspaceRuntimeEnvironment: this.workspaceRuntimeEnvironment,
     });
     this.workspaceDirectory = new WorkspaceDirectory({
       getArchivingAt: (workspaceId) => this.workspaceArchiveOperations.getArchivingAt(workspaceId),
@@ -1546,6 +1573,13 @@ export class Session {
     );
 
     this.sessionLogger.trace({}, "agent.session.lifecycle.created");
+  }
+
+  private initializeWorkspaceLaunchServices(
+    options: Pick<SessionOptions, "workspaceRuntimeEnvironment" | "workspaceLaunchManager">,
+  ): void {
+    this.workspaceRuntimeEnvironment = options.workspaceRuntimeEnvironment ?? null;
+    this.workspaceLaunches = options.workspaceLaunchManager ?? null;
   }
 
   updateAppVersion(appVersion: string | null): void {
@@ -2999,6 +3033,8 @@ export class Session {
 
   private dispatchMetadataMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
+      case "agent.message.get_delivery_status.request":
+        return this.handleGetMessageDeliveryStatus(msg);
       case "agent.metadata.update.request":
         return this.handleAgentMetadataUpdateRequest(msg);
       case "workspace.metadata.update.request":
@@ -3891,6 +3927,12 @@ export class Session {
         return this.handleWorkspaceScriptTunnelOpenRequest(msg);
       case "workspace.script.tunnel.close.request":
         return this.handleWorkspaceScriptTunnelCloseRequest(msg);
+      case "workspace.launch.list.request":
+        return this.handleWorkspaceLaunchListRequest(msg);
+      case "workspace.launch.start.request":
+        return this.handleWorkspaceLaunchStartRequest(msg);
+      case "workspace.launch.stop.request":
+        return this.handleWorkspaceLaunchStopRequest(msg);
       default:
         return this.terminalController.dispatch(msg, this.delivery);
     }
@@ -6725,6 +6767,7 @@ export class Session {
       createdAt: workspace.createdAt,
       diffStat,
       scripts: await this.buildWorkspaceScriptPayloadSnapshot(workspace, resolvedProjectRecord),
+      launches: await this.buildWorkspaceLaunchPayloadSnapshot(workspace, resolvedProjectRecord),
       ...(resolvedProjectRecord
         ? {
             project: await this.buildProjectPlacementForWorkspace(workspace, resolvedProjectRecord),
@@ -6823,6 +6866,7 @@ export class Session {
       lastUserMessageAt: null,
       diffStat: { additions: 0, deletions: 0 },
       scripts: [],
+      launches: [],
       gitRuntime: {
         currentBranch: result.worktree.branchName || null,
         remoteUrl: null,
@@ -7259,6 +7303,7 @@ export class Session {
     this.workspaceGitObserver.removeForWorkspaceId(workspaceId);
     await closeWorkspaceServiceTunnels(this.tunnelManager, workspaceId);
     this.scriptRuntimeStore?.removeForWorkspace(workspaceId);
+    await this.workspaceLaunches?.disposeWorkspace(workspaceId);
     releaseWorkspaceServicePortPlan(workspaceId);
   }
 
@@ -8659,6 +8704,46 @@ export class Session {
     return this.workspaceScripts.buildSnapshot(workspace, project);
   }
 
+  private buildWorkspaceLaunchPayloadSnapshot(
+    workspace: PersistedWorkspaceRecord,
+    project: PersistedProjectRecord | null,
+  ): Promise<WorkspaceDescriptorPayload["launches"]> {
+    if (!this.workspaceLaunches) {
+      return Promise.resolve([]);
+    }
+    return this.workspaceLaunches.buildSnapshot(
+      this.resolveWorkspaceLaunchContext(workspace, project),
+    );
+  }
+
+  private resolveWorkspaceLaunchContext(
+    workspace: PersistedWorkspaceRecord,
+    project: PersistedProjectRecord | null,
+  ): WorkspaceLaunchContext {
+    const snapshot = this.workspaceGitService.peekSnapshot(workspace.cwd);
+    const branchName = snapshot?.git.currentBranch ?? workspace.branch ?? null;
+    return {
+      workspaceId: workspace.workspaceId,
+      workspaceDirectory: workspace.cwd,
+      projectConfigDirectory: project?.rootPath ?? workspace.cwd,
+      projectSlug: project
+        ? deriveProjectServiceSlug(project)
+        : deriveProjectSlug(workspace.cwd, snapshot?.git.isGit ? snapshot.git.remoteUrl : null),
+      branchName,
+    };
+  }
+
+  private async resolveWorkspaceLaunchContextById(
+    workspaceId: string,
+  ): Promise<WorkspaceLaunchContext> {
+    const workspace = await this.workspaceRegistry.get(workspaceId);
+    if (!workspace || workspace.archivedAt) {
+      throw new Error(`Workspace not found: ${workspaceId}`);
+    }
+    const project = await this.projectRegistry.get(workspace.projectId);
+    return this.resolveWorkspaceLaunchContext(workspace, project);
+  }
+
   private handleStartWorkspaceScriptRequest(request: StartWorkspaceScriptRequest): Promise<void> {
     return this.workspaceScripts.start(request);
   }
@@ -8747,6 +8832,108 @@ export class Session {
       });
     }
   }
+
+  private async handleWorkspaceLaunchListRequest(
+    request: WorkspaceLaunchListRequest,
+  ): Promise<void> {
+    try {
+      if (!this.workspaceLaunches) {
+        throw new Error("Workspace launches are not available on this daemon");
+      }
+      const context = await this.resolveWorkspaceLaunchContextById(request.workspaceId);
+      this.emit({
+        type: "workspace.launch.list.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          launches: await this.workspaceLaunches.buildSnapshot(context),
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.launch.list.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          launches: [],
+          error: error instanceof Error ? error.message : "Failed to list workspace launches",
+        },
+      });
+    }
+  }
+
+  private async handleWorkspaceLaunchStartRequest(
+    request: WorkspaceLaunchStartRequest,
+  ): Promise<void> {
+    try {
+      if (!this.workspaceLaunches) {
+        throw new Error("Workspace launches are not available on this daemon");
+      }
+      const context = await this.resolveWorkspaceLaunchContextById(request.workspaceId);
+      await assertWorkspaceAutomationAllowedForWorkspace(
+        this.workspaceRegistry,
+        request.workspaceId,
+      );
+      const launch = await this.workspaceLaunches.start(context, request.launchName);
+      this.emit({
+        type: "workspace.launch.start.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          launchName: request.launchName,
+          launch,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.launch.start.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          launchName: request.launchName,
+          launch: null,
+          error: error instanceof Error ? error.message : "Failed to start workspace launch",
+        },
+      });
+    }
+  }
+
+  private async handleWorkspaceLaunchStopRequest(
+    request: WorkspaceLaunchStopRequest,
+  ): Promise<void> {
+    try {
+      if (!this.workspaceLaunches) {
+        throw new Error("Workspace launches are not available on this daemon");
+      }
+      const context = await this.resolveWorkspaceLaunchContextById(request.workspaceId);
+      const launch = await this.workspaceLaunches.stop(context, request.launchName);
+      this.emit({
+        type: "workspace.launch.stop.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          launchName: request.launchName,
+          launch,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.launch.stop.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          launchName: request.launchName,
+          launch: null,
+          error: error instanceof Error ? error.message : "Failed to stop workspace launch",
+        },
+      });
+    }
+  }
+
+  // COMPAT(desktopEditorBridge): added in v0.1.88, remove after 2026-12-03 once old clients no longer call daemon editor RPCs.
 
   private async handleWorkspaceScriptTunnelOpenRequest(
     request: WorkspaceScriptTunnelOpenRequest,
@@ -10211,6 +10398,62 @@ export class Session {
     return [...images, ...(msg.attachments ?? [])];
   }
 
+  private async resolveMessageReceiptRequest(
+    msg: Omit<Extract<SessionInboundMessage, { type: "send_agent_message_request" }>, "type">,
+  ) {
+    const { prompt, uploadedImages } = await resolveAgentPrompt({
+      paseoHome: this.paseoHome,
+      text: msg.text,
+      images: msg.images,
+      attachments: msg.attachments,
+      logger: this.sessionLogger,
+    });
+    const request = {
+      prompt,
+      ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
+      sourceAgentId: msg.sourceAgentId,
+      sourceAgentServerId: msg.sourceAgentServerId,
+      sessionMode: msg.sessionMode,
+      activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
+    };
+    return { prompt, uploadedImages, request };
+  }
+
+  private async handleGetMessageDeliveryStatus(
+    msg: Extract<SessionInboundMessage, { type: "agent.message.get_delivery_status.request" }>,
+  ): Promise<void> {
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    const base = { requestId: msg.requestId, agentId: msg.agentId, messageId: msg.messageId };
+    if (!resolved.ok) {
+      this.emit({
+        type: "agent.message.get_delivery_status.response",
+        payload: { ...base, status: null, error: resolved.error },
+      });
+      return;
+    }
+    try {
+      const { request } = await this.resolveMessageReceiptRequest(msg);
+      const agentId = resolved.agentId;
+      const status = await this.messageReceipts.getStatus({
+        agentId,
+        messageId: msg.messageId,
+        request,
+        queuedFingerprint: async () =>
+          (await this.agentMessages.list(agentId)).items.find((item) => item.id === msg.messageId)
+            ?.fingerprint,
+      });
+      this.emit({
+        type: "agent.message.get_delivery_status.response",
+        payload: { ...base, agentId: resolved.agentId, ...status, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.message.get_delivery_status.response",
+        payload: { ...base, status: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -10222,6 +10465,7 @@ export class Session {
           requestId: msg.requestId,
           agentId: msg.agentId,
           accepted: false,
+          deliveryOutcome: "not_submitted",
           error: resolved.error,
         },
       });
@@ -10231,13 +10475,7 @@ export class Session {
     try {
       const agentId = resolved.agentId;
 
-      const { prompt, uploadedImages } = await resolveAgentPrompt({
-        paseoHome: this.paseoHome,
-        text: msg.text,
-        images: msg.images,
-        attachments: msg.attachments,
-        logger: this.sessionLogger,
-      });
+      const { prompt, uploadedImages, request } = await this.resolveMessageReceiptRequest(msg);
       this.sessionLogger.trace(
         {
           agentId,
@@ -10248,14 +10486,6 @@ export class Session {
         "agent.session.send_agent_message",
       );
       const requested = msg.activeTurnBehavior;
-      const request = {
-        prompt,
-        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
-        sourceAgentId: msg.sourceAgentId,
-        sourceAgentServerId: msg.sourceAgentServerId,
-        sessionMode: msg.sessionMode,
-        activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
-      };
       const fingerprint = msg.messageId ? fingerprintRequest(request) : undefined;
       let queuedReceipt:
         | { messageId: string; activeTurnBehavior: AgentMessageBehavior; guidance: string }
@@ -10291,7 +10521,10 @@ export class Session {
         });
       };
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
+        if (!msg.sourceAgentId)
+          await this.prepareAgentMessage(agentId, msg.text).catch((cause: unknown) => {
+            throw new MessageDeliveryError({ outcome: "not_submitted", cause });
+          });
         const result = await sendPromptToAgent({
           agentMessages: this.agentMessages,
           agentManager: this.agentManager,
@@ -10371,6 +10604,7 @@ export class Session {
           requestId: msg.requestId,
           agentId: resolved.agentId,
           accepted: false,
+          deliveryOutcome: deliveryFailureOutcome(error, "unknown"),
           error: errorToFriendlyMessage(error),
         },
       });

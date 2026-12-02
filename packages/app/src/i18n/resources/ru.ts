@@ -134,6 +134,20 @@ export const ru: TranslationResources = {
     },
   },
   composer: {
+    outbox: {
+      pending: "Сохранено на устройстве. Ожидание готовности хоста или агента.",
+      sending: "Отправка…",
+      needsReview: "Доставка не подтверждена. Сначала проверьте статус.",
+      retry: "Повторить отправку",
+      discard: "Удалить сохранённое сообщение",
+      attachmentMessage: "Сообщение с вложениями",
+
+      failed: "Не доставлено. Повторите отправку сохранённого сообщения.",
+      inFlight: "Хост ещё обрабатывает сообщение. Автоматическая проверка…",
+      checking: "Проверка доставки…",
+      check: "Проверить доставку",
+    },
+    viewMessage: "Найти сообщение",
     placeholders: {
       desktop: "Напишите агенту сообщение, отметьте @files или используйте /commands и /skills.",
       mobile: "Сообщение,@files,/commands",
@@ -216,6 +230,10 @@ export const ru: TranslationResources = {
     },
     errors: {
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
+      messageLookupFailed:
+        "Не удалось обновить разговор. Доставка ещё не подтверждена. Подключитесь снова и повторите поиск сообщения.",
+      messageNotFound:
+        "Не удалось найти сообщение в доступной истории. Доставка ещё не подтверждена.",
       failedToSend: "Не удалось отправить сообщение",
       failedToCreateAgent: "Не удалось создать агента.",
       noHostSelected: "Хост не выбран",
@@ -912,7 +930,7 @@ export const ru: TranslationResources = {
         view: "Открыть терминал",
       },
       accessibility: {
-        trigger: "Скрипты рабочего пространства",
+        trigger: "Запустить команды рабочего пространства",
         openService: "Открыть сервис {{scriptName}}",
         viewTerminal: "Открыть терминал скрипта {{scriptName}}",
         runScript: "Запустить скрипт {{scriptName}}",
@@ -948,6 +966,34 @@ export const ru: TranslationResources = {
         stopFailed: "Не удалось остановить скрипт {{scriptName}}",
         running: "Запущен",
         runningCount: "Запущено: {{count}}",
+      },
+    },
+    launches: {
+      title: "Запуски",
+      actions: {
+        switch: "Переключить",
+        start: "Запустить",
+        stop: "Остановить",
+        view: "Вывод",
+        openService: "Открыть сервис",
+      },
+      accessibility: {
+        switchLaunch: "Остановить {{activeLaunchName}} и запустить {{launchName}}",
+        trigger: "Запуски рабочего пространства",
+        launch: "Запуск {{launchName}}",
+        startLaunch: "Запустить {{launchName}}",
+        stopLaunch: "Остановить {{launchName}}",
+        viewTerminal: "Открыть терминал {{launchName}}",
+        openService: "Открыть сервис {{hostname}}",
+      },
+      states: {
+        running: "Выполняется",
+        stopped: "Остановлено",
+        stopping: "Остановка…",
+        noListeners: "Прослушиваемые порты пока не обнаружены",
+        startFailed: "Не удалось запустить {{launchName}}",
+        stopFailed: "Не удалось остановить {{launchName}}",
+        portRange: "порты {{base}}–{{end}}",
       },
     },
     tree: {
@@ -3787,6 +3833,28 @@ export const ru: TranslationResources = {
           edit: "Редактировать",
           remove: "Удалить",
         },
+      },
+      launches: {
+        title: "Запуски",
+        info: "Конфигурации разработки, которые можно запустить из любого рабочего пространства этого проекта",
+        empty: "Запусков пока нет.",
+        untitled: "Запуск без названия",
+        menuAccessibility: "Открыть меню запуска",
+        removeTitle: "Удалить запуск?",
+        removeMessage: "Удалить {{name}}?",
+        removeFallbackName: "этот запуск",
+        name: "Имя",
+        command: "Команда",
+        nameAccessibility: "Имя запуска",
+        commandAccessibility: "Команда запуска",
+        nameRequired: "Укажите имя",
+        nameDuplicate: "У каждого запуска должно быть уникальное имя",
+        commandRequired: "Укажите команду",
+        newLaunch: "Новый запуск",
+        editLaunch: "Изменить {{name}}",
+        commandHint:
+          "Paseo запускает эту команду с блоком портов рабочего пространства и именем проекта Compose в окружении.",
+        actions: { add: "Добавить запуск", edit: "Изменить", remove: "Удалить" },
       },
       metadata: {
         title: "Генерация метаданных",

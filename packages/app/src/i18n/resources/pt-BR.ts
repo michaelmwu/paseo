@@ -134,6 +134,20 @@ export const ptBR: TranslationResources = {
     },
   },
   composer: {
+    outbox: {
+      pending: "Salvo neste dispositivo. Aguardando o host ou agente.",
+      sending: "Enviando…",
+      needsReview: "Entrega não confirmada. Verifique o status antes de outra ação.",
+      retry: "Tentar enviar novamente",
+      discard: "Descartar mensagem salva",
+      attachmentMessage: "Mensagem com anexos",
+
+      failed: "Não entregue. Tente enviar esta mensagem salva novamente.",
+      inFlight: "O host ainda está processando. Verificando automaticamente…",
+      checking: "Verificando a entrega…",
+      check: "Verificar a entrega",
+    },
+    viewMessage: "Buscar mensagem",
     placeholders: {
       desktop: "Envie uma mensagem ao agente, marque @files ou use /commands e /skills",
       mobile: "Mensagem, @files, /commands",
@@ -216,6 +230,10 @@ export const ptBR: TranslationResources = {
     },
     errors: {
       removePluginCommandAttachments: "Remova os anexos para executar /{{command}}.",
+      messageLookupFailed:
+        "Não foi possível atualizar a conversa. A entrega ainda não foi confirmada. Reconecte e tente buscar a mensagem novamente.",
+      messageNotFound:
+        "Não foi possível encontrar esta mensagem no histórico disponível. A entrega ainda não foi confirmada.",
       failedToSend: "Falha ao enviar mensagem",
       failedToCreateAgent: "Falha ao criar agente",
       noHostSelected: "Nenhum host selecionado",
@@ -907,7 +925,7 @@ export const ptBR: TranslationResources = {
         view: "Ver terminal",
       },
       accessibility: {
-        trigger: "Scripts do workspace",
+        trigger: "Executar comandos do espaço de trabalho",
         openService: "Ver serviço {{scriptName}}",
         viewTerminal: "Ver terminal de {{scriptName}}",
         runScript: "Executar script {{scriptName}}",
@@ -943,6 +961,34 @@ export const ptBR: TranslationResources = {
         stopFailed: "Falha ao parar {{scriptName}}",
         running: "Em execução",
         runningCount: "{{count}} em execução",
+      },
+    },
+    launches: {
+      title: "Inicializações",
+      actions: {
+        switch: "Alternar",
+        start: "Iniciar",
+        stop: "Parar",
+        view: "Saída",
+        openService: "Ver serviço",
+      },
+      accessibility: {
+        switchLaunch: "Parar {{activeLaunchName}} e iniciar {{launchName}}",
+        trigger: "Inicializações do espaço de trabalho",
+        launch: "Inicialização {{launchName}}",
+        startLaunch: "Iniciar {{launchName}}",
+        stopLaunch: "Parar {{launchName}}",
+        viewTerminal: "Ver terminal de {{launchName}}",
+        openService: "Ver serviço {{hostname}}",
+      },
+      states: {
+        running: "Em execução",
+        stopped: "Parado",
+        stopping: "Parando…",
+        noListeners: "Nenhuma porta em escuta detectada ainda",
+        startFailed: "Não foi possível iniciar {{launchName}}",
+        stopFailed: "Não foi possível parar {{launchName}}",
+        portRange: "portas {{base}}–{{end}}",
       },
     },
     tree: {
@@ -3775,6 +3821,28 @@ export const ptBR: TranslationResources = {
           edit: "Editar",
           remove: "Remover",
         },
+      },
+      launches: {
+        title: "Inicializações",
+        info: "Configurações de desenvolvimento que você pode iniciar de qualquer espaço de trabalho deste projeto",
+        empty: "Ainda não há inicializações.",
+        untitled: "Inicialização sem título",
+        menuAccessibility: "Abrir menu de inicialização",
+        removeTitle: "Remover inicialização?",
+        removeMessage: "Remover {{name}}?",
+        removeFallbackName: "esta inicialização",
+        name: "Nome",
+        command: "Comando",
+        nameAccessibility: "Nome da inicialização",
+        commandAccessibility: "Comando da inicialização",
+        nameRequired: "O nome é obrigatório",
+        nameDuplicate: "Cada inicialização precisa de um nome exclusivo",
+        commandRequired: "O comando é obrigatório",
+        newLaunch: "Nova inicialização",
+        editLaunch: "Editar {{name}}",
+        commandHint:
+          "O Paseo executa este comando com o bloco de portas do espaço de trabalho e o nome do projeto Compose no ambiente.",
+        actions: { add: "Adicionar inicialização", edit: "Editar", remove: "Remover" },
       },
       metadata: {
         title: "Geração de metadados",

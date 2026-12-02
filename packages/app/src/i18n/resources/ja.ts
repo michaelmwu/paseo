@@ -134,6 +134,20 @@ export const ja: TranslationResources = {
     },
   },
   composer: {
+    outbox: {
+      pending: "この端末に保存済みです。ホストまたはエージェントの準備を待っています。",
+      sending: "送信中…",
+      needsReview: "配信は未確認です。操作する前に状態を確認してください。",
+      retry: "送信を再試行",
+      discard: "保存したメッセージを破棄",
+      attachmentMessage: "添付ファイル付きメッセージ",
+
+      failed: "未配信です。このメッセージを再試行できます。",
+      inFlight: "ホストが処理中です。自動確認しています…",
+      checking: "配信を確認中…",
+      check: "配信状態を確認",
+    },
+    viewMessage: "メッセージを探す",
     placeholders: {
       desktop: "エージェントにメッセージ、@ファイル、/コマンドや/スキルを入力",
       mobile: "メッセージ、@ファイル、/コマンド",
@@ -216,6 +230,10 @@ export const ja: TranslationResources = {
     },
     errors: {
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
+      messageLookupFailed:
+        "会話を更新できませんでした。配信はまだ確認できていません。再接続してメッセージをもう一度探してください。",
+      messageNotFound:
+        "利用可能な履歴でこのメッセージを見つけられませんでした。配信はまだ確認できていません。",
       failedToSend: "メッセージの送信に失敗しました",
       failedToCreateAgent: "エージェントの作成に失敗しました",
       noHostSelected: "ホストが選択されていません",
@@ -907,7 +925,7 @@ export const ja: TranslationResources = {
         view: "ターミナルを表示",
       },
       accessibility: {
-        trigger: "ワークスペーススクリプト",
+        trigger: "ワークスペースのコマンドを実行",
         openService: "{{scriptName}}サービスを表示",
         viewTerminal: "{{scriptName}}ターミナルを表示",
         runScript: "{{scriptName}}スクリプトを実行",
@@ -943,6 +961,34 @@ export const ja: TranslationResources = {
         stopFailed: "{{scriptName}}の停止に失敗しました",
         running: "実行中",
         runningCount: "{{count}} 件実行中",
+      },
+    },
+    launches: {
+      title: "起動",
+      actions: {
+        switch: "切り替え",
+        start: "起動",
+        stop: "停止",
+        view: "出力",
+        openService: "サービスを表示",
+      },
+      accessibility: {
+        switchLaunch: "{{activeLaunchName}} を停止して {{launchName}} を起動",
+        trigger: "ワークスペースの起動",
+        launch: "{{launchName}} 起動",
+        startLaunch: "{{launchName}} を起動",
+        stopLaunch: "{{launchName}} を停止",
+        viewTerminal: "{{launchName}} のターミナルを表示",
+        openService: "{{hostname}} サービスを表示",
+      },
+      states: {
+        running: "実行中",
+        stopped: "停止中",
+        stopping: "停止しています…",
+        noListeners: "待ち受けポートはまだ検出されていません",
+        startFailed: "{{launchName}} の起動に失敗しました",
+        stopFailed: "{{launchName}} の停止に失敗しました",
+        portRange: "ポート {{base}}–{{end}}",
       },
     },
     tree: {
@@ -3756,6 +3802,28 @@ export const ja: TranslationResources = {
           edit: "編集",
           remove: "削除",
         },
+      },
+      launches: {
+        title: "起動",
+        info: "このプロジェクトの任意のワークスペースから開始できる開発構成",
+        empty: "起動構成がまだありません。",
+        untitled: "無題の起動",
+        menuAccessibility: "起動メニューを開く",
+        removeTitle: "起動を削除しますか？",
+        removeMessage: "{{name}}を削除しますか？",
+        removeFallbackName: "この起動",
+        name: "名前",
+        command: "コマンド",
+        nameAccessibility: "起動名",
+        commandAccessibility: "起動コマンド",
+        nameRequired: "名前は必須です",
+        nameDuplicate: "各起動には一意の名前が必要です",
+        commandRequired: "コマンドは必須です",
+        newLaunch: "新しい起動",
+        editLaunch: "{{name}}を編集",
+        commandHint:
+          "Paseoは、ワークスペースのポートブロックとComposeプロジェクト名を環境変数としてこのコマンドを実行します。",
+        actions: { add: "起動を追加", edit: "編集", remove: "削除" },
       },
       metadata: {
         title: "メタデータ生成",

@@ -16,18 +16,21 @@ of the beta tag.
   Workspaces header from `8e9daba8e`.
 - #9820 readable Codex exits, #10971 plan feedback, and #10615 latest-turn Changes.
 
+- [#9332](https://github.com/getpaseo/paseo/pull/9332) at `72cf6d021`: device offline outbox and read-only reconciliation against the host queue and receipts.
+- [#4525](https://github.com/getpaseo/paseo/pull/4525) at `402f3befe`: workspace launches on the service-tunnel runtime.
+- [#9334](https://github.com/getpaseo/paseo/pull/9334) at `9cc4e1517`: named CLI forwarding over the upstream network tunnel.
+
 ## Differences from the v0.18.2 local bundle
 
 Keep main's [durable message queues](https://github.com/getpaseo/paseo/pull/11424)
 and [SQLite storage](https://github.com/getpaseo/paseo/pull/11740). The old
-offline outbox (#9332) and provider/admission patches (#9550, #9946, #10083, #5777)
+provider/admission patches (#9550, #9946, #10083, #5777)
 are not reapplied. They overlap newer queue, Stop, or question handling and
 need separate compatibility work where functionality still differs.
 
 The following local patches were also left out: uncertain-start deduplication
 (#9713), native Watch PR setup (#10736), project PR instructions (#7684),
-cross-host instruction grants (#10320), workspace launches (#4525), fork #14
-desktop service forwarding, and #9334 named CLI forwarding. Their v0.18.2
+cross-host instruction grants (#10320), and fork #14 desktop service forwarding. Their v0.18.2
 build is retained. This is not a feature-for-feature upgrade.
 
 ## Replace the daemon
