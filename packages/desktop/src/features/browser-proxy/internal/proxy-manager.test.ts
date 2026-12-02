@@ -21,7 +21,7 @@ import {
   type BrowserProxySessionLike,
   type BrowserProxyStatusSnapshot,
 } from "./proxy-manager.js";
-import type { TunnelWireConnection } from "./tunnel-transport.js";
+import { openTunnelWireConnection, type TunnelWireConnection } from "./tunnel-transport.js";
 
 function createFakeSession(resolveProxyResult?: (url: string, proxyRules: string) => string) {
   const sessionObj: BrowserProxySessionLike & {
@@ -212,7 +212,7 @@ describe("BrowserProxyManager", () => {
     const port = await manager.workspacePortForward(1, {
       ...scope,
       action: "start",
-      target: { type: "directTcp", endpoint: "remote.test:6767" },
+      target: "tcp://remote.test:6767",
     });
     if (!port) throw new Error("Expected a forwarding port");
     await expect(manager.workspacePortForward(2, { ...scope, action: "get" })).resolves.toBeNull();
@@ -511,12 +511,11 @@ test("encrypts a learned direct browser tunnel with the pinned daemon key", asyn
   });
 
   try {
+    const target = new URL(`tcp://127.0.0.1:${bound.port}`);
+    target.searchParams.set("key", exportPublicKey(keyPair.publicKey));
+    target.searchParams.set("security", "protected");
     wire = await openTunnelWireConnection({
-      target: {
-        type: "directTcp",
-        endpoint: `127.0.0.1:${bound.port}`,
-        daemonPublicKeyB64: exportPublicKey(keyPair.publicKey),
-      },
+      target: target.toString(),
       ticket,
       timeoutMs: 5_000,
     });
