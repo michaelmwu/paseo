@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import * as Clipboard from "expo-clipboard";
 import { MoreVertical, Pencil, Plus } from "lucide-react-native";
 import { ProjectIconView } from "@/components/project-icon-view";
+import { ProjectLinksEntry } from "@/components/project-links-entry";
 import type {
   PaseoConfigRaw,
   PaseoConfigRevision,
@@ -31,16 +33,27 @@ import { SettingsGroup } from "@/components/settings/headings/settings-group";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import type { PageTitleParent } from "@/components/page-layout";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { SettingsDetailHeader } from "@/components/settings";
+import {
+  SettingsCard,
+  SettingsDetailHeader,
+  SettingsDetailRow,
+  SettingsRow,
+} from "@/components/settings";
 import { settingsStyles } from "@/styles/settings";
-import { useProjects } from "@/hooks/use-projects";
+import { useProjects, type UseProjectsResult } from "@/hooks/use-projects";
+import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
 import { useProjectIcons } from "@/projects/icons";
 import { createProjectIconTarget } from "@/projects/icon-target";
 import { useHostRuntimeClient, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useHostFeature } from "@/runtime/host-features";
 import { useToast } from "@/contexts/toast-context";
+import { forgeFromRemoteUrl } from "@/git/forge";
+import { buildForgeRepositoryUrl } from "@/git/forge-url";
+import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import { openExternalUrl } from "@/utils/open-external-url";
+import { openDesktopTarget, useDesktopOpenTargets } from "@/workspace/desktop-open-targets";
 import {
   applyDraftToConfig,
   configToDraft,
@@ -104,7 +117,7 @@ export default function ProjectSettingsScreen({
   projectId,
   onBackToProjects,
 }: ProjectSettingsScreenProps) {
-  const { projects } = useProjects();
+  const { projects, projectLinkPlacements, projectLinkSuggestions } = useProjects();
   const project = useMemo(
     () => getProjectSummaryForHostProject(projects, serverId, projectId),
     [projectId, projects, serverId],
@@ -133,6 +146,8 @@ export default function ProjectSettingsScreen({
       client={client}
       isHostGone={isHostGone}
       onBackToProjects={onBackToProjects}
+      projectLinkPlacements={projectLinkPlacements}
+      projectLinkSuggestions={projectLinkSuggestions}
     />
   );
 }
@@ -182,7 +197,10 @@ function useProjectsParent(onPress: () => void): PageTitleParent {
   );
 }
 
-interface ProjectSettingsBodyProps {
+interface ProjectSettingsBodyProps extends Pick<
+  UseProjectsResult,
+  "projectLinkPlacements" | "projectLinkSuggestions"
+> {
   project: ProjectSummary;
   selectedHost: ProjectHostEntry;
   client: DaemonClient;
@@ -196,6 +214,8 @@ function ProjectSettingsBody({
   client,
   isHostGone,
   onBackToProjects,
+  projectLinkPlacements,
+  projectLinkSuggestions,
 }: ProjectSettingsBodyProps) {
   const { t } = useTranslation();
   const [isEditSheetOpen, setIsEditSheetOpen] = useState(false);
@@ -284,6 +304,29 @@ function ProjectSettingsBody({
     [openEditSheet, t],
   );
 
+  const renderProjectSettings = (entry: ReactNode) =>
+    renderContent({
+      readQuery,
+      loadedConfig,
+      loadedRevision,
+      hasUncommittedWorktreeSetupChanges,
+      readError,
+      selectedHost,
+      queryKey,
+      client,
+      onReload: handleReload,
+      isHostGone,
+      onBackToProjects,
+      projectLinks: (
+        <SettingsGroup
+          title={t("settings.projectLinks.entry.sectionTitle")}
+          testID="project-links-group"
+        >
+          {entry}
+        </SettingsGroup>
+      ),
+    });
+
   return (
     <View role="main">
       <SettingsDetailHeader
@@ -292,6 +335,8 @@ function ProjectSettingsBody({
         title={selectedHost.projectName}
         trailing={editButton}
       />
+
+      <ProjectDetailsGroup selectedHost={selectedHost} />
 
       <ProjectEditSheet
         // A new instance per open seeds the form from the project as it stands now.
@@ -306,20 +351,105 @@ function ProjectSettingsBody({
         snapshot={editSnapshot}
       />
 
-      {renderContent({
-        readQuery,
-        loadedConfig,
-        loadedRevision,
-        hasUncommittedWorktreeSetupChanges,
-        readError,
-        selectedHost,
-        queryKey,
-        client,
-        onReload: handleReload,
-        isHostGone,
-        onBackToProjects,
-      })}
+      {/* The entry can move as config loads without remounting the dialog or its pending save. */}
+      <ProjectLinksEntry
+        key={JSON.stringify([selectedHost.serverId, selectedHost.projectId])}
+        serverId={selectedHost.serverId}
+        projectId={selectedHost.projectId}
+        placements={projectLinkPlacements}
+        suggestions={projectLinkSuggestions}
+      >
+        {renderProjectSettings}
+      </ProjectLinksEntry>
     </View>
+  );
+}
+
+function ProjectDetailsGroup({ selectedHost }: { selectedHost: ProjectHostEntry }) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const { serverId, serverName, repoRoot } = selectedHost;
+  const isLocalExecution = useIsLocalDaemon(serverId);
+  const { targets } = useDesktopOpenTargets({ isLocalExecution });
+  const fileManager = targets.find((target) => target.kind === "file-manager");
+  const { status, refetch: refetchCheckoutStatus } = useCheckoutStatusQuery({
+    serverId,
+    cwd: repoRoot,
+  });
+  // Project roots without an active workspace do not receive checkout status pushes.
+  useFocusEffect(
+    useCallback(() => {
+      void refetchCheckoutStatus({ cancelRefetch: false });
+    }, [refetchCheckoutStatus]),
+  );
+  const repositoryUrl = status?.isGit
+    ? buildForgeRepositoryUrl(forgeFromRemoteUrl(status.remoteUrl), status)
+    : null;
+  const { mutate: openFileManager, isPending: isOpeningSourceDirectory } = useMutation({
+    mutationFn: (editorId: string) => openDesktopTarget({ editorId, workspacePath: repoRoot }),
+    onError: () => toast.error(t("sidebar.project.actions.openFolderFailed")),
+  });
+
+  const copySourceDirectory = useCallback(async () => {
+    try {
+      if (await Clipboard.setStringAsync(repoRoot)) {
+        toast.copied(t("common.states.copied"));
+        return;
+      }
+    } catch {
+      // Some platforms throw on clipboard failure, others return false.
+    }
+    toast.error(t("common.errors.unableToCopy"));
+  }, [repoRoot, t, toast]);
+
+  const openSourceDirectory = useCallback(() => {
+    if (fileManager) {
+      openFileManager(fileManager.id);
+    }
+  }, [fileManager, openFileManager]);
+
+  const openRepository = useCallback(() => {
+    if (repositoryUrl) {
+      void openExternalUrl(repositoryUrl).catch(() =>
+        toast.error(t("settings.project.details.openRepositoryFailed")),
+      );
+    }
+  }, [repositoryUrl, t, toast]);
+
+  return (
+    <SettingsGroup title={t("settings.project.details.title")} testID="project-details-section">
+      <SettingsCard>
+        <SettingsRow label={t("settings.groups.host")} hint={serverName} />
+        <SettingsRow label={t("settings.project.details.sourceDirectory")} hint={repoRoot}>
+          <View style={styles.sourceDirectoryActions}>
+            <Button
+              variant="outline"
+              accessibilityLabel={t("settings.project.details.copySourceDirectory")}
+              onPress={copySourceDirectory}
+            >
+              {t("common.actions.copy")}
+            </Button>
+            {fileManager ? (
+              <Button
+                variant="outline"
+                loading={isOpeningSourceDirectory}
+                onPress={openSourceDirectory}
+              >
+                {t("workspace.fileActions.openIn", { target: fileManager.label })}
+              </Button>
+            ) : null}
+          </View>
+        </SettingsRow>
+        {repositoryUrl ? (
+          <SettingsDetailRow
+            label={t("settings.project.details.repository")}
+            hint={repositoryUrl}
+            external
+            onPress={openRepository}
+          />
+        ) : null}
+      </SettingsCard>
+    </SettingsGroup>
   );
 }
 
@@ -335,6 +465,7 @@ interface RenderContentInput {
   onReload: () => void;
   isHostGone: boolean;
   onBackToProjects: () => void;
+  projectLinks: ReactNode;
 }
 
 function renderContent({
@@ -349,32 +480,44 @@ function renderContent({
   onReload,
   isHostGone,
   onBackToProjects,
+  projectLinks,
 }: RenderContentInput) {
+  const withProjectLinks = (status: ReactNode) => (
+    <>
+      {status}
+      {projectLinks}
+    </>
+  );
+
   if (readQuery.isLoading) {
-    return (
+    return withProjectLinks(
       <View style={styles.centered}>
         <LoadingSpinner color={ResolveSpinnerColor()} />
-      </View>
+      </View>,
     );
   }
 
   if (readQuery.isError) {
-    return <ReadFailureCallout kind="transport" error={readQuery.error} onReload={onReload} />;
+    return withProjectLinks(
+      <ReadFailureCallout kind="transport" error={readQuery.error} onReload={onReload} />,
+    );
   }
 
   if (readError) {
-    return <ReadFailureCallout kind={readError.code} error={null} onReload={onReload} />;
+    return withProjectLinks(
+      <ReadFailureCallout kind={readError.code} error={null} onReload={onReload} />,
+    );
   }
 
   if (isHostGone) {
-    return <NoEditableTarget onBackToProjects={onBackToProjects} />;
+    return withProjectLinks(<NoEditableTarget onBackToProjects={onBackToProjects} />);
   }
 
   if (!loadedConfig) {
-    return (
+    return withProjectLinks(
       <View style={styles.centered}>
         <LoadingSpinner color={ResolveSpinnerColor()} />
-      </View>
+      </View>,
     );
   }
 
@@ -389,7 +532,9 @@ function renderContent({
       queryKey={queryKey}
       client={client}
       onReload={onReload}
-    />
+    >
+      {projectLinks}
+    </ProjectConfigForm>
   );
 }
 
@@ -463,6 +608,7 @@ function errorToDetail(error: unknown): string | null {
 }
 
 interface ProjectConfigFormProps {
+  children: ReactNode;
   baseConfig: PaseoConfigRaw;
   revision: PaseoConfigRevision | null;
   hasUncommittedWorktreeSetupChanges: boolean;
@@ -473,6 +619,7 @@ interface ProjectConfigFormProps {
 }
 
 function ProjectConfigForm({
+  children,
   baseConfig,
   revision,
   hasUncommittedWorktreeSetupChanges,
@@ -747,6 +894,8 @@ function ProjectConfigForm({
           )}
         </View>
       </SettingsGroup>
+
+      {children}
 
       <SettingsGroup
         title={t("settings.project.metadata.title")}
@@ -1092,6 +1241,11 @@ function ScriptEditModal({ script, onChange, onCancel, onSave }: ScriptEditModal
 }
 
 const styles = StyleSheet.create((theme) => ({
+  sourceDirectoryActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: theme.spacing[2],
+  },
   noTargetContainer: {
     padding: theme.spacing[4],
     alignItems: "flex-start",

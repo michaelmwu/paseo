@@ -265,6 +265,7 @@ import {
   unarchiveWorkspaceAgents,
 } from "./workspace-archive-service.js";
 import { renameCurrentBranch as renameCurrentBranchDefault } from "../utils/checkout-git.js";
+import { runWithRepositoryRoot } from "../utils/git-repository-discovery.js";
 import {
   createGitMutationService,
   type GitMutationService,
@@ -354,6 +355,7 @@ function resolveWorkspaceArchiveOperations(
 import { WorktreeRequestError, toWorktreeWireError } from "./worktree-errors.js";
 import { parseGitRemoteLocation } from "@getpaseo/protocol/git-remote";
 import {
+  validateDirectoryName,
   createProjectDirectory,
   ProjectDirectoryRequestError,
 } from "./project-directory-service.js";
@@ -2574,6 +2576,11 @@ export class Session {
     const storedRecord = await this.agentStorage.get(payload.id);
     payload.title = storedRecord?.title ?? null;
     payload.archivedAt = storedRecord?.archivedAt ?? null;
+    if (this.agentManager.latestTurnChangesEnabled) {
+      payload.latestTurnChanges ??= null;
+    } else {
+      delete payload.latestTurnChanges;
+    }
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
     }
@@ -2601,12 +2608,16 @@ export class Session {
     record: StoredAgentRecord,
     registeredProviderIds = new Set(this.providerSnapshotManager.listRegisteredProviderIds()),
   ): AgentSnapshotPayload {
-    return buildStoredAgentPayload(
+    const payload = buildStoredAgentPayload(
       record,
       registeredProviderIds,
       (provider, own) => this.agentManager.effectiveOptionsFor(provider, own),
       this.agentManager.getAgentBackgroundWorkSummary(record.id),
     );
+    if (this.agentManager.latestTurnChangesEnabled) {
+      payload.latestTurnChanges = record.latestTurnChanges ?? null;
+    }
+    return payload;
   }
 
   private isProviderVisibleToClient(provider: string): boolean {
@@ -3539,10 +3550,19 @@ export class Session {
         return this.handleRefreshAgentRequest(msg);
       case "cancel_agent_request":
         return this.handleCancelAgentRequest(msg.agentId, msg.requestId);
-      case "agent_permission_response":
-        return this.handleAgentPermissionResponse(msg.agentId, msg.requestId, msg.response);
       case "clear_agent_attention":
         return this.handleClearAgentAttention(msg.agentId, msg.requestId);
+      default:
+        return this.dispatchAgentPermissionMessage(msg);
+    }
+  }
+
+  private dispatchAgentPermissionMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent_permission_response":
+        return this.handleAgentPermissionResponse(msg.agentId, msg.requestId, msg.response);
+      case "agent.plan.review.request":
+        return this.handleAgentPlanReviewRequest(msg);
       default:
         return undefined;
     }
@@ -4049,6 +4069,32 @@ export class Session {
     }
   }
 
+  private async deleteAgentState(
+    agentId: string,
+    agent: Pick<ManagedAgent, "cwd" | "workspaceId" | "latestTurnChanges"> | null,
+  ): Promise<void> {
+    if (!agent || !(agent.latestTurnChanges || this.agentManager.latestTurnChangesEnabled)) {
+      return this.agentManager.deleteAgentState(agentId);
+    }
+    if (agent.workspaceId) {
+      const checkoutExists = await stat(agent.cwd).then(
+        () => true,
+        () => false,
+      );
+      if (!checkoutExists) {
+        // An archived linked worktree's private refs live in the recorded common repository.
+        const workspace = await this.workspaceRegistry.get(agent.workspaceId);
+        const root = workspace?.mainRepoRoot;
+        if (root) {
+          return runWithRepositoryRoot(root, () =>
+            this.agentManager.deleteAgentState(agentId, root),
+          );
+        }
+      }
+    }
+    return this.agentManager.deleteAgentState(agentId, agent.cwd);
+  }
+
   private async handleDeleteAgentRequest(agentId: string, requestId: string): Promise<void> {
     this.sessionLogger.info({ agentId }, `Deleting agent ${agentId} from registry`);
 
@@ -4074,7 +4120,7 @@ export class Session {
     // History goes before the record: if it cannot be removed, the request fails and the record
     // stays, so the user still sees the agent, can keep using it, and can delete it again.
     try {
-      await this.agentManager.deleteAgentState(agentId);
+      await this.deleteAgentState(agentId, knownAgent);
     } catch (error) {
       abandonAgentDeleteIfSupported(this.agentStorage, agentId);
       throw error;
@@ -6104,6 +6150,21 @@ export class Session {
       });
       throw error;
     }
+  }
+
+  private async handleAgentPlanReviewRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.plan.review.request" }>,
+  ): Promise<void> {
+    let error: string | null = null;
+    try {
+      await this.agentManager.reviewPlan(msg);
+    } catch (failure) {
+      error = getErrorMessage(failure);
+    }
+    this.emit({
+      type: "agent.plan.review.response",
+      payload: { requestId: msg.requestId, agentId: msg.agentId, error },
+    });
   }
 
   private async handleDirectorySuggestionsRequest(msg: DirectorySuggestionsRequest): Promise<void> {
@@ -8202,6 +8263,7 @@ export class Session {
         worktreeSlug: source.worktreeSlug,
         action: source.action,
         refName: source.refName,
+        refMode: source.refMode,
         branchName: source.branchName,
         checkoutSource: source.checkoutSource,
         githubPrNumber: source.githubPrNumber,
@@ -8520,7 +8582,9 @@ export class Session {
       });
       normalizedRepo = repo.displayName;
       const targetParent = resolve(expandTilde(request.targetDirectory.trim()));
-      checkoutPath = resolve(targetParent, repo.name);
+      const folderName = request.folderName ?? repo.name;
+      validateDirectoryName(folderName);
+      checkoutPath = resolve(targetParent, folderName);
       if (!this.isPathWithinRoot(targetParent, checkoutPath)) {
         throw new Error("Resolved checkout path must stay inside the target directory");
       }

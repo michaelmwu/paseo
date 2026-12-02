@@ -42,6 +42,7 @@ import { join } from "path";
 import { getCachedHostMachineKind } from "./host-machine-kind.js";
 import { getHostName } from "./host-name.js";
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { AgentManager, AgentMetricsSnapshot } from "./agent/agent-manager.js";
 import type { AgentStorage } from "./agent/agent-storage.js";
@@ -156,8 +157,10 @@ import {
   normalizeClientRestartRpcReason,
 } from "./lifecycle-reasons.js";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
+import { reachableDirectEndpoints } from "./direct-endpoints.js";
+import { admitSecuredRelaySocket } from "./websocket/secure-relay-ingress.js";
 
-import type { SecurityMode } from "@getpaseo/relay/e2ee";
+import type { KeyPair, SecurityMode } from "@getpaseo/relay/e2ee";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
 import type { DaemonRuntimeConfig } from "./session/daemon/daemon-session.js";
 import { DirectorySyncService } from "./directory-sync/index.js";
@@ -218,6 +221,8 @@ interface WebSocketConnectionIdentity {
 }
 
 interface WebSocketServerConfig {
+  daemonKeyPair?: KeyPair;
+  getBoundTcpAddresses?: () => readonly (AddressInfo | string | null)[];
   allowedOrigins?: Set<string>;
   hostnames?: HostnamesConfig;
   getAllowedOrigins?: () => Set<string>;
@@ -225,6 +230,13 @@ interface WebSocketServerConfig {
   daemonStatusRpc?: boolean;
   relayConfig?: boolean;
   startPaused?: boolean;
+}
+
+function boundTcpAddressesGetter(input: {
+  server: HTTPServer;
+  config: WebSocketServerConfig;
+}): () => readonly (AddressInfo | string | null)[] {
+  return input.config.getBoundTcpAddresses ?? (() => [input.server.address()]);
 }
 
 type WebSocketRuntimeMetrics = SessionRuntimeMetrics & CheckoutDiffMetrics;
@@ -660,6 +672,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly downloadTokenStore: DownloadTokenStore;
   private readonly paseoHome: string;
   private readonly connectedHosts: ConnectedHosts;
+  private readonly getBoundTcpAddresses: () => readonly (AddressInfo | string | null)[];
   private readonly connectedClientsNotifier = createConnectedClientsNotifier();
 
   toolHosts() {
@@ -707,6 +720,8 @@ export class VoiceAssistantWebSocketServer {
   private unsubscribeSpeechReadiness: (() => void) | null = null;
   private unsubscribeDaemonConfigChange: (() => void) | null = null;
   private unsubscribeTerminalActivity: (() => void) | null = null;
+  private directEndpointsInterval: ReturnType<typeof setInterval> | null = null;
+  private lastDirectEndpoints = "";
   private readonly browserToolsBroker: BrowserToolsBroker | null;
   private readonly hubRelationships: HubRelationshipManagement | null;
   private connectionLifecycle: "starting" | "accepting" | "stopping" = "accepting";
@@ -931,6 +946,7 @@ export class VoiceAssistantWebSocketServer {
       label: getHostName(),
       version: this.daemonVersion,
     });
+    this.getBoundTcpAddresses = boundTcpAddressesGetter({ server, config: wsConfig });
     this.passwordHash = auth?.password;
     this.daemonConfigStore = daemonConfigStore;
     this.mcpBaseUrl = mcpBaseUrl;
@@ -985,6 +1001,7 @@ export class VoiceAssistantWebSocketServer {
     });
 
     this.wss = this.createWebSocketServer(server, wsConfig, auth);
+    this.startDirectEndpointsInterval();
     this.startRuntimeMetricsInterval();
     this.startApplicationSocketLeaseInterval();
 
@@ -1063,6 +1080,22 @@ export class VoiceAssistantWebSocketServer {
     });
     wss.on("connection", (ws, request) => {
       const socket = Object.assign(ws, { maxFrameBytes: DIRECT_WEBSOCKET_FRAME_BYTES });
+      if (new URL(request.url ?? "/ws", "http://localhost").searchParams.get("secure") === "1") {
+        if (!wsConfig.daemonKeyPair) {
+          socket.close(1011, "Secure direct transport unavailable");
+          return;
+        }
+        void admitSecuredRelaySocket(
+          socket,
+          {
+            daemonKeyPair: wsConfig.daemonKeyPair,
+            logger: this.logger,
+            requireProtectedMode: () => true,
+          },
+          async ({ socket: securedSocket }) => this.attachSocket(securedSocket, request),
+        );
+        return;
+      }
       void this.attachAuthenticatedSocket(socket, request, password);
     });
     return wss;
@@ -1089,6 +1122,23 @@ export class VoiceAssistantWebSocketServer {
     }, APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS);
     this.applicationSocketLeaseInterval = interval;
     (interval as unknown as { unref?: () => void }).unref?.();
+  }
+
+  private getDirectEndpoints(): string[] {
+    return reachableDirectEndpoints({
+      boundAddresses: this.getBoundTcpAddresses(),
+    });
+  }
+
+  private startDirectEndpointsInterval(): void {
+    this.lastDirectEndpoints = JSON.stringify(this.getDirectEndpoints());
+    this.directEndpointsInterval = setInterval(() => {
+      const current = JSON.stringify(this.getDirectEndpoints());
+      if (current === this.lastDirectEndpoints) return;
+      this.lastDirectEndpoints = current;
+      this.broadcastServerInfoUpdate();
+    }, 15_000);
+    this.directEndpointsInterval.unref?.();
   }
 
   // Main-loop stall visibility: terminal frames and agent traffic share one event
@@ -1244,7 +1294,7 @@ export class VoiceAssistantWebSocketServer {
       return;
     }
     this.serverCapabilities = next;
-    this.broadcastCapabilitiesUpdate();
+    this.broadcastServerInfoUpdate();
   }
 
   public async attachExternalSocket(
@@ -1342,6 +1392,10 @@ export class VoiceAssistantWebSocketServer {
     if (this.applicationSocketLeaseInterval) {
       clearInterval(this.applicationSocketLeaseInterval);
       this.applicationSocketLeaseInterval = null;
+    }
+    if (this.directEndpointsInterval) {
+      clearInterval(this.directEndpointsInterval);
+      this.directEndpointsInterval = null;
     }
     this.applicationSocketLease.clear();
     this.flushRuntimeMetrics({ final: true });
@@ -2289,6 +2343,7 @@ export class VoiceAssistantWebSocketServer {
       version: this.daemonVersion,
       ...(machineKind ? { machineKind } : {}),
       sourceId: session.getHostSourceId(),
+      directEndpoints: this.getDirectEndpoints(),
       permissions: session.getPermissions(),
       // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.
       desktopManaged: this.daemonRuntimeConfig?.desktopManaged === true,
@@ -2296,6 +2351,7 @@ export class VoiceAssistantWebSocketServer {
       features: {
         connectedHosts: true,
         hostMultiplexing: true,
+        learnedDirectEndpoints: true,
         // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.
         relayProtectedSecurity: true,
         usageSetting: true,
@@ -2307,6 +2363,7 @@ export class VoiceAssistantWebSocketServer {
         providerOptionControls: true,
         entityMetadata: true,
         diffSubscription: true,
+        latestTurnChanges: this.agentManager.latestTurnChangesEnabled,
         binaryChunkingV1: true,
         agentRequestReceipts: true,
         workspaceRequestReceipts: true,
@@ -2320,6 +2377,7 @@ export class VoiceAssistantWebSocketServer {
         checkoutWorktreeList: true,
         // COMPAT(worktreeRefActions): added after v0.16.2, remove gate after 2027-11-19.
         worktreeRefActions: true,
+        worktreeExactCheckoutRefs: true,
         // COMPAT(directorySync): added in v0.3.x, remove gate after 2027-02-12.
         directorySync: true,
         // COMPAT(workspaceLabels): added in v0.5.0, remove after 2027-08-14.
@@ -2481,6 +2539,7 @@ export class VoiceAssistantWebSocketServer {
         hubRelationship: true,
         // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
         projectGithubClone: true,
+        projectGithubCloneFolderName: true,
         // COMPAT(workspaceGithubRepositorySearch): added in v0.1.108, remove gate after 2027-01-15.
         workspaceGithubRepositorySearch: true,
         // COMPAT(projectCreateDirectory): added in v0.1.108, remove gate after 2027-01-15.
@@ -2545,6 +2604,7 @@ export class VoiceAssistantWebSocketServer {
         providerShownModels: true,
         // COMPAT(uploadedImageAttachments): added in v0.18.2, remove gate after 2027-06-01.
         uploadedImageAttachments: true,
+        planReview: true,
       },
     };
   }
@@ -2569,7 +2629,7 @@ export class VoiceAssistantWebSocketServer {
     });
   }
 
-  private broadcastCapabilitiesUpdate(): void {
+  private broadcastServerInfoUpdate(): void {
     for (const connection of new Set(this.sessions.values())) {
       if (
         ![...connection.sockets].some((socket) =>
