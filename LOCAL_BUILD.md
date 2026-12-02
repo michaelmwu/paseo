@@ -16,7 +16,7 @@ of the beta tag.
   Workspaces header from `8e9daba8e`.
 - #9820 readable Codex exits, #10971 plan feedback, and #10615 latest-turn Changes.
 
-- [#9332](https://github.com/getpaseo/paseo/pull/9332) at `72cf6d021`: device offline outbox and read-only reconciliation against the host queue and receipts.
+- [#9332](https://github.com/getpaseo/paseo/pull/9332) at `98979145b`: device offline outbox and read-only reconciliation against the host queue and receipts.
 - [#4525](https://github.com/getpaseo/paseo/pull/4525) at `402f3befe`: workspace launches on the service-tunnel runtime.
 - [#9334](https://github.com/getpaseo/paseo/pull/9334) at `9cc4e1517`: named CLI forwarding over the upstream network tunnel.
 
