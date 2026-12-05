@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { expect, test } from "../support/fixtures";
 import { clickNewChat } from "../support/helpers/launcher";
 import { expectComposerVisible } from "../support/helpers/composer";
@@ -12,18 +13,23 @@ import {
   openImageLightbox,
   closeImageLightbox,
   pressInterruptShortcut,
+  blurComposerInput,
   expectComposerDraft,
   expectComposerDisabled,
   expectComposerEditable,
+  expectComposerFocused,
+  expectComposerNotFocused,
   expectAttachButtonDisabled,
   fillComposerDraft,
   dropFileOnComposer,
+  pasteFilesIntoComposer,
   sendDraftToQueue,
   expectQueuedMessageButton,
   startRunningMockAgent,
   selectGithubOption,
   expectGithubAttachmentPill,
   openGithubWorkspace,
+  submitMessage,
 } from "../support/helpers/composer";
 import {
   delayBrowserAgentCreatedStatus,
@@ -39,8 +45,15 @@ import { hasGithubAuth, createTempGithubRepo } from "../support/helpers/github-f
 import { getServerId } from "../support/helpers/server-id";
 import { openFileExplorer } from "../support/helpers/file-explorer";
 import { attachFileFromMenu, controlFileUploadCompletion } from "../support/helpers/composer";
-import { withAttachmentSourceFixture } from "../support/helpers/attachment-source";
+import {
+  observeCrossHostAttachmentTraffic,
+  withAttachmentSourceFixture,
+} from "../support/helpers/attachment-source";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
+import { copyPluginFixture } from "../support/helpers/plugin-fixture";
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
+import { addConnectedHostAndReload } from "../support/helpers/hosts";
 
 const MINIMAL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -66,6 +79,130 @@ test.describe("Composer attachments", () => {
     });
   });
 
+  test("cross-host attachment asks before searching and retains the source host", async ({
+    page,
+  }, info) => {
+    info.setTimeout(120_000);
+    const cleanup: Array<() => Promise<unknown>> = [];
+    let journeyFailed = false;
+    let journeyError: unknown;
+    try {
+      const workspace = await seedWorkspace({ repoPrefix: "cross-host-attachment-" });
+      cleanup.push(() => workspace.cleanup());
+      const sourceHost = await startIsolatedHostDaemon("cross-host-attachment-source");
+      cleanup.push(() => sourceHost.close());
+      const sourceClient = await connectNewWorkspaceDaemonClient({
+        port: sourceHost.port,
+        ownProjects: false,
+      });
+      cleanup.push(() => sourceClient.close());
+      const destinationClient = await connectNewWorkspaceDaemonClient({ ownProjects: false });
+      cleanup.push(() => destinationClient.close());
+      const plugin = await copyPluginFixture("attachment-source");
+      cleanup.push(() => plugin.cleanup());
+      const traffic = await observeCrossHostAttachmentTraffic(page, sourceHost.port);
+      const previousDestinationConfig = await destinationClient.getDaemonConfig();
+      cleanup.push(() =>
+        destinationClient.patchDaemonConfig({
+          pluginsEnabled: previousDestinationConfig.config.pluginsEnabled ?? false,
+        }),
+      );
+      cleanup.push(async () => {
+        const installed = (await destinationClient.getDaemonConfig()).config.plugins?.[
+          "test-attachment-source"
+        ];
+        if (installed?.path === plugin.directory)
+          await destinationClient.removePlugin("test-attachment-source");
+      });
+      await sourceClient.patchDaemonConfig({ pluginsEnabled: true });
+      await sourceClient.installDirectoryPlugin(plugin.directory);
+      await destinationClient.patchDaemonConfig({ pluginsEnabled: true });
+      await destinationClient.installDirectoryPlugin(plugin.directory);
+      await gotoAppShell(page);
+      await addConnectedHostAndReload(page, {
+        serverId: sourceHost.serverId,
+        label: "Secondary",
+        port: sourceHost.port,
+        primaryLabel: "Primary",
+      });
+      await approveClientPluginsInUi(page, ["test-attachment-source", "test-attachment-source"]);
+      await waitForSidebarHydration(page);
+      await switchWorkspaceViaSidebar({
+        page,
+        serverId: getServerId(),
+        workspaceId: workspace.workspaceId,
+      });
+      await clickNewChat(page);
+      await expectComposerVisible(page);
+
+      await expect(
+        page.getByRole("button", { name: "Attach Conversation context", exact: true }),
+      ).toHaveCount(1);
+      await expect(
+        page.getByRole("button", { name: "Attach Conversation context from Secondary" }),
+      ).toHaveCount(0);
+      await openAttachmentMenu(page);
+      await page
+        .getByRole("menuitem", { name: "Attach Conversation context from Secondary" })
+        .click();
+      const approveRemoteSearch = page.getByRole("button", {
+        name: "Search Conversation context on Secondary",
+      });
+      await expect(approveRemoteSearch).toBeVisible();
+      const disclosure = page.getByText(
+        "Readable results will be copied to this app. Your selected snapshot goes to the destination host when you send.",
+        { exact: true },
+      );
+      await expect(disclosure).toBeVisible();
+      await expect(approveRemoteSearch).not.toContainText("Readable results");
+      const disclosureLineCount = await disclosure.evaluate((element) => {
+        const range = element.ownerDocument.createRange();
+        range.selectNodeContents(element);
+        const lineTops = new Set<number>();
+        for (const rect of range.getClientRects()) lineTops.add(rect.top);
+        return lineTops.size;
+      });
+      expect(disclosureLineCount).toBeGreaterThan(1);
+      await expect(page.getByText("Example conversation")).toHaveCount(0);
+      traffic.expectSearchNotStarted();
+
+      await approveRemoteSearch.click();
+      await expect(page.getByPlaceholder("Search conversations")).toBeVisible();
+      await expect(disclosure).toHaveCount(0);
+      const result = page.getByRole("button", { name: /^Example conversation/ });
+      await expect(result).toBeVisible({ timeout: 30_000 });
+      await expect(result).toContainText("Example workspace");
+      await expect(page.getByTestId("plugin-attachment-source-host")).toHaveText("Secondary");
+      await traffic.expectSearchStarted();
+      await result.click();
+      await expect(page.getByTestId("composer-plugin-resource-attachment-pill")).toContainText(
+        "Secondary",
+      );
+      await expect(page.getByTestId("composer-plugin-resource-attachment-pill")).toContainText(
+        "Example conversation",
+      );
+      await submitMessage(page, "Use the attached conversation.");
+      await traffic.expectSnapshotSubmittedToDestination();
+    } catch (error) {
+      journeyFailed = true;
+      journeyError = error;
+    }
+    const errors: unknown[] = [];
+    for (const release of cleanup.toReversed()) {
+      try {
+        await release();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (journeyFailed) {
+      if (errors.length)
+        console.error(new AggregateError(errors, "Cross-host attachment cleanup failed"));
+      throw journeyError;
+    }
+    if (errors.length) throw new AggregateError(errors, "Cross-host attachment cleanup failed");
+  });
+
   test("compact agent attachment picker keeps the workspace and source host visible", async ({
     page,
   }, info) => {
@@ -78,11 +215,24 @@ test.describe("Composer attachments", () => {
   });
 
   test("failed attachment source setup releases its workspace", async ({ page }, info) => {
-    await expect(
-      withAttachmentSourceFixture(page, info, async () => {}, {
-        fixtureName: "missing-attachment-source",
-      }),
-    ).rejects.toThrow();
+    const observer = await connectNewWorkspaceDaemonClient({ ownProjects: false });
+    let seeded: { workspaceId: string; repoPath: string } | undefined;
+    try {
+      await expect(
+        withAttachmentSourceFixture(page, info, async () => {}, {
+          fixtureName: "missing-attachment-source",
+          onWorkspaceCreated(workspace) {
+            seeded = workspace;
+          },
+        }),
+      ).rejects.toThrow();
+      expect(seeded).toBeDefined();
+      expect(existsSync(seeded!.repoPath)).toBe(false);
+      const remaining = await observer.fetchWorkspaces();
+      expect(remaining.entries.some((entry) => entry.id === seeded!.workspaceId)).toBe(false);
+    } finally {
+      await observer.close();
+    }
   });
 
   test("failed attachment source startup removes its configured plugin", async ({ page }, info) => {
@@ -198,7 +348,7 @@ test.describe("Composer attachments", () => {
     // needed before this can be exercised end-to-end.
   });
 
-  test("attaches, previews, and removes an image before dropping a file", async ({
+  test("attaches files from the menu, clipboard, and drag and drop", async ({
     page,
     withWorkspace,
   }) => {
@@ -224,8 +374,41 @@ test.describe("Composer attachments", () => {
     await test.step("remove the image and attach a dropped file", async () => {
       await removeAttachmentPill(page, "composer-image-attachment-pill", "Remove image attachment");
       await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
+      await blurComposerInput(page);
+      await expectComposerNotFocused(page);
       await dropFileOnComposer(page, TEST_JSON);
       await expectAttachmentPill(page, "composer-file-attachment-pill");
+      await expectComposerFocused(page);
+    });
+
+    await test.step("paste a Markdown file into the composer", async () => {
+      const file = {
+        name: "notes.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from("# Clipboard notes"),
+      };
+      const handled = await pasteFilesIntoComposer(page, [file]);
+      await expect(page.getByText(file.name, { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: file.name, exact: true })).toBeVisible();
+      expect(handled).toBe(true);
+      await expectComposerDraft(page, "");
+    });
+
+    await test.step("dropping an image focuses the composer", async () => {
+      await blurComposerInput(page);
+      await expectComposerNotFocused(page);
+      await dropFileOnComposer(page, TEST_IMAGE);
+      await expectAttachmentPill(page, "composer-image-attachment-pill");
+      await expectComposerFocused(page);
+    });
+
+    await test.step("paste a file and an image together", async () => {
+      await removeAttachmentPill(page, "composer-image-attachment-pill", "Remove image attachment");
+      await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
+      const file = { ...TEST_JSON, name: "clipboard.json" };
+      await pasteFilesIntoComposer(page, [file, TEST_IMAGE]);
+      await expect(page.getByRole("button", { name: file.name, exact: true })).toBeVisible();
+      await expectAttachmentPill(page, "composer-image-attachment-pill");
     });
   });
 
@@ -247,9 +430,12 @@ test.describe("Composer attachments", () => {
         projectDisplayName: workspace.projectDisplayName,
       });
 
+      await blurComposerInput(page);
+      await expectComposerNotFocused(page);
       await dropFileOnComposer(page, TEST_JSON);
 
       await expectAttachmentPill(page, "composer-file-attachment-pill");
+      await expectComposerFocused(page);
     } finally {
       await workspace.cleanup();
     }
