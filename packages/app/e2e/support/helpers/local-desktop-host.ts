@@ -7,9 +7,11 @@ export async function installLocalDesktopHost(
   page: Page,
   directory: string,
   // `fileManager` adds the editor bridge: a file manager of that name, and the default-app opener.
-  { fileManager = null }: { fileManager?: string | null } = {},
+  {
+    fileManager = null,
+    serverId = process.env.E2E_SERVER_ID,
+  }: { fileManager?: string | null; serverId?: string } = {},
 ): Promise<void> {
-  const serverId = process.env.E2E_SERVER_ID;
   if (!serverId) {
     throw new Error("E2E_SERVER_ID is not set");
   }
