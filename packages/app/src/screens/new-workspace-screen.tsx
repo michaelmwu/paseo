@@ -87,6 +87,7 @@ import { isEmptyWorkspaceSubmission, runCreateEmptyWorkspace } from "./new-works
 import {
   getWorkspaceNamingAttachments,
   remapDraftCwdToWorkspace,
+  resolveNewWorkspaceBaseContext,
 } from "./new-workspace-fork-context";
 import {
   buildPickerOptionData,
@@ -1083,6 +1084,14 @@ export function NewWorkspaceScreen({
   });
   const draftKey = buildNewWorkspaceDraftKey(draftId);
   const forkDraftSetup = usePendingWorkspaceDraftSetup(draftId);
+  const { checkoutSourceDirectory, forkFromCurrentBranch } = resolveNewWorkspaceBaseContext({
+    forkSetup: forkDraftSetup,
+    selectedServerId,
+    sourceServerId: serverId,
+    selectedProject,
+    sourceProject: routeProject,
+    sourceDirectory: selectedSourceDirectory,
+  });
   const draftContextScopeKey = useDraftWorkspaceAttachmentScopeKey(draftId);
   const visibleDraftContextScopeKeys = useMemo(
     () => resolveVisibleDraftContextScopeKeys({ isDraftHandoffActive, draftContextScopeKey }),
@@ -1155,7 +1164,7 @@ export function NewWorkspaceScreen({
 
   const { status: checkoutStatus } = useCheckoutStatusQuery({
     serverId: selectedServerId,
-    cwd: selectedSourceDirectory ?? "",
+    cwd: checkoutSourceDirectory ?? "",
   });
 
   const {
@@ -1195,8 +1204,10 @@ export function NewWorkspaceScreen({
   });
 
   const baseItem = useMemo(
-    () => selectedItem ?? (checkoutStatus ? defaultBasePickerItem(checkoutStatus) : null),
-    [checkoutStatus, selectedItem],
+    () =>
+      selectedItem ??
+      (checkoutStatus ? defaultBasePickerItem(checkoutStatus, { forkFromCurrentBranch }) : null),
+    [checkoutStatus, selectedItem, forkFromCurrentBranch],
   );
   const { options, itemById, selectedOptionId }: PickerOptionData = useMemo(
     () =>
@@ -1209,8 +1220,8 @@ export function NewWorkspaceScreen({
   );
   const triggerLabel = useMemo(() => {
     const displayItem = itemById.get(selectedOptionId);
-    return displayItem ? pickerItemLabel(displayItem) : "main";
-  }, [itemById, selectedOptionId]);
+    return displayItem ? pickerItemLabel(displayItem) : t("newWorkspace.tooltips.startingRef");
+  }, [itemById, selectedOptionId, t]);
   const selectPickerItem = useCallback(
     (item: PickerItem) => {
       setup.chooseRef(item);
@@ -1345,18 +1356,24 @@ export function NewWorkspaceScreen({
             queryClient,
             client: connectedClient,
             serverId: selectedServerId,
-            cwd: selectedSourceDirectory,
+            cwd: checkoutSourceDirectory ?? selectedSourceDirectory,
           })
         : null;
       const checkoutRequest = checkoutStatusForCreate
         ? checkoutRequestOrExplain(
             () =>
               setup.checkoutRequestFor(
-                selectedItem ?? defaultBasePickerItem(checkoutStatusForCreate),
+                selectedItem ??
+                  defaultBasePickerItem(checkoutStatusForCreate, { forkFromCurrentBranch }),
               ),
             t,
           )
         : undefined;
+      const requiresStartingRef =
+        createsWorktree &&
+        (forkFromCurrentBranch || checkoutStatusForCreate?.defaultBranchRef === null) &&
+        !checkoutRequest;
+      if (requiresStartingRef) throw new Error(t("newWorkspace.tooltips.startingRef"));
       const normalizedWorkspace = await createMultiplicityWorkspace({
         idempotencyKey: creationIdentity.draftId,
         launchTarget,
@@ -1383,7 +1400,9 @@ export function NewWorkspaceScreen({
     [
       creationIdentity,
       creationResult,
+      checkoutSourceDirectory,
       effectiveIsolation,
+      forkFromCurrentBranch,
       launchTarget,
       mergeWorkspaces,
       queryClient,
@@ -1945,11 +1964,33 @@ function useRefPickerQueries(input: {
         throw new Error("Choose a project");
       }
       const connectedClient = withConnectedClient();
-      return connectedClient.getBranchSuggestions({
+      const request = {
         cwd: sourceDirectory,
         query: debouncedSearchQuery || undefined,
-        limit: 20,
-      });
+      };
+      const [suggestions, exactRefs] = await Promise.all([
+        connectedClient.getBranchSuggestions({ ...request, limit: 20 }),
+        connectedClient.getBranchSuggestions({ ...request, refMode: "exact", limit: 200 }),
+      ]);
+      return {
+        ...suggestions,
+        branchDetails: [
+          ...normalizeBranchDetails(suggestions),
+          ...normalizeBranchDetails(exactRefs)
+            .filter(
+              (detail) =>
+                detail.name.startsWith("refs/remotes/") &&
+                !detail.name.startsWith("refs/remotes/origin/"),
+            )
+            .map(({ name, committerDate, branchName, remoteName }) => ({
+              name,
+              refName: name,
+              committerDate,
+              branchName,
+              remoteName,
+            })),
+        ],
+      };
     },
     // Keep the previous result while typing a search query in the same project so rows do not
     // blank out mid-search, without carrying branches across project or host switches.
