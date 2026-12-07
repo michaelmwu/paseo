@@ -1,5 +1,5 @@
 import ArrowUp from "lucide-react-native/icons/arrow-up";
-import Trash2 from "lucide-react-native/icons/trash-2";
+import Trash2 from "lucide-react-native/icons/trash";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { Button } from "@/components/ui/button";
 import { useMutation } from "@tanstack/react-query";
