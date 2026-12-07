@@ -126,6 +126,7 @@ import {
 
 import {
   getAgentStreamEventTurnId,
+  AgentTurnStartCanceledError,
   type AgentPermissionAction,
   type AgentCapabilityFlags,
   type AgentClient,
@@ -140,6 +141,7 @@ import {
   type AgentPermissionRequest,
   type AgentPermissionRequestKind,
   type AgentPermissionResponse,
+  type AgentPermissionResolutionOptions,
   type AgentPermissionUpdate,
   type AgentPersistenceHandle,
   type AgentProviderNotice,
@@ -2697,7 +2699,7 @@ class ClaudeAgentSession implements AgentSession {
   private turnState: TurnState = "idle";
   private readonly turnNamespace = randomUUID();
   private nextTurnOrdinal = 1;
-  private cancelCurrentTurn: (() => void) | null = null;
+  private cancelCurrentTurn: (() => Promise<void>) | null = null;
   private cachedRuntimeInfo: AgentRuntimeInfo | null = null;
   private lastOptionsModel: string | null = null;
   private lastRuntimeModel: string | null = null;
@@ -2710,6 +2712,13 @@ class ClaudeAgentSession implements AgentSession {
   /** The launch in flight, shared by every caller that asks for a query meanwhile. */
   private queryStart: Promise<Query> | null = null;
   private pendingInterruptAbort = false;
+  private nativeStop: { query: Query; turnId: string | undefined; confirm: () => void } | null =
+    null;
+  private readonly stopPendingSteers = new Set<string>();
+
+  hasPendingInterruptRecovery(): boolean {
+    return this.stopPendingSteers.size > 0;
+  }
   /**
    * Whether Claude's main session is inside one of its own turns: set by system/init and by a
    * pushed message's command_lifecycle "started" (/compact works for seconds before its init),
@@ -2868,6 +2877,8 @@ class ClaudeAgentSession implements AgentSession {
       throw new Error("A foreground turn is already active");
     }
 
+    if (this.hasPendingInterruptRecovery())
+      throw new Error("Retry Stop before sending another message");
     const slashCommand = this.resolveSlashCommandInvocation(prompt);
     if (slashCommand?.commandName === REWIND_COMMAND_NAME) {
       const turnId = this.createTurnId("foreground");
@@ -2897,30 +2908,32 @@ class ClaudeAgentSession implements AgentSession {
     if (sdkUserMessageId) this.unstartedMessages.set(sdkUserMessageId, "prompt");
 
     let cancelIssued = false;
-    const requestCancel = () => {
-      if (cancelIssued) {
-        return;
-      }
-      cancelIssued = true;
-      if (this.cancelCurrentTurn === requestCancel) {
-        this.cancelCurrentTurn = null;
-      }
-      // Whether Claude has this message in hand. A late idle from the previous turn can clear
-      // mainTurnInFlight after Claude started it, so the message's own lifecycle counts too.
-      const claudeStartedTurn =
-        this.mainTurnInFlight ||
-        (sdkUserMessageId !== null && !this.unstartedMessages.has(sdkUserMessageId));
-      this.rejectAllPendingPermissions(new Error("Permission request canceled"));
-      this.finishForegroundTurn({
-        type: "turn_canceled",
-        provider: "claude",
-        reason: "Interrupted",
+    let submitted = false;
+    let cancellation: Promise<void> | undefined;
+    this.cancelCurrentTurn = () => {
+      cancellation ??= (async () => {
+        if (submitted) {
+          // Claude can dequeue the prompt before it announces a turn.
+          const started =
+            this.mainTurnInFlight ||
+            (sdkUserMessageId !== null && !this.unstartedMessages.has(sdkUserMessageId));
+          await this.interruptActiveTurn(started, sdkUserMessageId);
+        } else {
+          cancelIssued = true;
+          if (sdkUserMessageId) this.unstartedMessages.delete(sdkUserMessageId);
+        }
+        if (this.activeForegroundTurnId !== turnId) return;
+        this.rejectAllPendingPermissions(new Error("Permission request canceled"));
+        this.finishForegroundTurn({
+          type: "turn_canceled",
+          provider: "claude",
+          reason: "Interrupted",
+        });
+      })().finally(() => {
+        cancellation = undefined;
       });
-      void this.interruptActiveTurn(claudeStartedTurn).catch((error) => {
-        this.logger.warn({ err: error }, "Failed to interrupt during cancel");
-      });
+      return cancellation;
     };
-    this.cancelCurrentTurn = requestCancel;
 
     this.notifySubscribers({ type: "turn_started", provider: "claude" });
 
@@ -2929,7 +2942,7 @@ class ClaudeAgentSession implements AgentSession {
       if (cancelIssued) {
         // Stopped while Claude was still starting up: withdrawn by never sending it.
         if (sdkUserMessageId) this.unstartedMessages.delete(sdkUserMessageId);
-        return { turnId };
+        throw new AgentTurnStartCanceledError();
       }
       if (!this.input) {
         throw new Error("Claude session input stream not initialized");
@@ -2938,6 +2951,7 @@ class ClaudeAgentSession implements AgentSession {
       this.activeForegroundInput = this.input;
       this.runtimeSafety.notePromptSent();
       this.input.push(sdkMessage);
+      submitted = true;
       setTimeout(() => {
         if (this.activeForegroundTurnId === turnId) {
           void this.emitSubmittedUserMessage(sdkMessage, turnId, options?.clientMessageId).catch(
@@ -2949,8 +2963,13 @@ class ClaudeAgentSession implements AgentSession {
       }, 0);
     } catch (error) {
       if (sdkUserMessageId) this.unstartedMessages.delete(sdkUserMessageId);
+      if (error instanceof AgentTurnStartCanceledError) throw error;
       this.finishForegroundTurn(
         this.buildTurnFailedEvent(error instanceof Error ? error.message : "Claude stream failed"),
+      );
+      throw Object.assign(
+        new Error(error instanceof Error ? error.message : String(error), { cause: error }),
+        { deliveryOutcome: "not_submitted" as const },
       );
     }
 
@@ -2968,7 +2987,7 @@ class ClaudeAgentSession implements AgentSession {
     // A compacting turn still takes a steer: Claude Code holds a `next` message until the
     // compaction finishes. Refusing it makes the manager replace the turn, and that interrupt
     // cancels the compaction.
-    if (activeTurnId !== options.expectedTurnId) {
+    if (this.hasPendingInterruptRecovery() || activeTurnId !== options.expectedTurnId) {
       return { status: "unavailable" };
     }
 
@@ -3054,17 +3073,17 @@ class ClaudeAgentSession implements AgentSession {
 
   async interrupt(): Promise<void> {
     if (this.cancelCurrentTurn) {
-      this.cancelCurrentTurn();
+      await this.cancelCurrentTurn();
       return;
     }
 
-    // Withdraw queued steers before announcing that the autonomous turn settled.
-    const interrupt = this.interruptActiveTurn();
-    if (this.autonomousTurn) {
+    const autonomousTurn = this.autonomousTurn;
+    await this.interruptActiveTurn();
+    if (autonomousTurn && this.autonomousTurn === autonomousTurn) {
+      this.rejectAllPendingPermissions(new Error("Permission request canceled"));
       this.flushPendingToolCalls();
-      this.completeAutonomousTurn();
+      this.dispatchEvents([{ type: "turn_canceled", provider: "claude", reason: "Interrupted" }]);
     }
-    await interrupt;
   }
 
   async *streamHistory(): AsyncGenerator<AgentStreamEvent> {
@@ -3354,16 +3373,34 @@ class ClaudeAgentSession implements AgentSession {
       : request.id;
   }
 
+  private recordApprovedPlan(request: AgentPermissionRequest, actionId: string): void {
+    this.pushToolCall(
+      mapClaudeCompletedToolCall({
+        name: "ExitPlanMode",
+        callId: this.planToolCallId(request),
+        input: request.input ?? null,
+        output: { approved: true, actionId },
+        metadata: { actionId },
+      }),
+    );
+  }
+
   private resolveDeniedPermission(
     request: AgentPermissionRequest,
     response: Extract<AgentPermissionResponse, { behavior: "deny" }>,
+    options?: AgentPermissionResolutionOptions,
   ): PermissionResult {
-    this.recordDeniedPermissionTimeline(request, response);
+    const planApproval = request.kind === "plan" ? options?.planApproval : undefined;
+    if (planApproval) {
+      this.recordApprovedPlan(request, planApproval);
+    } else {
+      this.recordDeniedPermissionTimeline(request, response);
+    }
     this.pushEvent({
       type: "permission_resolved",
       provider: "claude",
       requestId: request.id,
-      resolution: response,
+      resolution: planApproval ? { behavior: "allow", selectedActionId: planApproval } : response,
     });
     return {
       behavior: "deny",
@@ -3385,7 +3422,11 @@ class ClaudeAgentSession implements AgentSession {
     }
   }
 
-  async respondToPermission(requestId: string, response: AgentPermissionResponse): Promise<void> {
+  async respondToPermission(
+    requestId: string,
+    response: AgentPermissionResponse,
+    options?: AgentPermissionResolutionOptions,
+  ): Promise<void> {
     const pending = this.pendingPermissions.get(requestId);
     if (!pending) {
       throw new Error(`No pending permission request with id '${requestId}'`);
@@ -3408,17 +3449,7 @@ class ClaudeAgentSession implements AgentSession {
           (resumeMode === "bypassPermissions" || resumeMode === "auto");
         const targetMode: PermissionMode = shouldResumePriorMode ? resumeMode : "acceptEdits";
         await this.setMode(targetMode);
-        this.pushToolCall(
-          mapClaudeCompletedToolCall({
-            name: "ExitPlanMode",
-            callId: this.planToolCallId(pending.request),
-            input: pending.request.input ?? null,
-            output: {
-              approved: true,
-              actionId: selectedActionId ?? "implement",
-            },
-          }),
-        );
+        this.recordApprovedPlan(pending.request, selectedActionId ?? "implement");
       }
       const updatedInput =
         pending.request.kind === "question"
@@ -3434,7 +3465,7 @@ class ClaudeAgentSession implements AgentSession {
       };
       pending.resolve(result);
     } else {
-      pending.resolve(this.resolveDeniedPermission(pending.request, response));
+      pending.resolve(this.resolveDeniedPermission(pending.request, response, options));
       return;
     }
 
@@ -3486,6 +3517,7 @@ class ClaudeAgentSession implements AgentSession {
       !this.activeForegroundTurnId &&
       !this.autonomousTurn &&
       !this.mainTurnInFlight &&
+      !this.hasPendingInterruptRecovery() &&
       this.unstartedMessages.size === 0 &&
       this.pendingPermissions.size === 0 &&
       this.processingSdkMessages === 0 &&
@@ -3509,6 +3541,9 @@ class ClaudeAgentSession implements AgentSession {
     );
     this.closed = true;
     await this.historyReady?.catch(() => {});
+    this.nativeStop = null;
+    this.stopPendingSteers.clear();
+    await this.ensureHistoryReady();
     this.rejectAllPendingPermissions(new Error("Claude session closed"));
     // AgentManager settles the run after runtime release. Preserve cleanup records
     // without reporting this closure as an explicit turn cancellation.
@@ -4016,7 +4051,7 @@ class ClaudeAgentSession implements AgentSession {
     // A steer belongs to the query that accepted it. A foreground prompt can
     // already be waiting for a replacement query in startTurn().
     for (const [uuid, kind] of this.unstartedMessages) {
-      if (kind === "steer") this.unstartedMessages.delete(uuid);
+      if (kind === "steer") this.forgetUnstartedMessage(uuid);
     }
     this.permissionClearingSteerUuids.clear();
   }
@@ -4877,8 +4912,34 @@ class ClaudeAgentSession implements AgentSession {
     } finally {
       if (this.query === activeQuery) {
         this.detachQuery();
+        this.nativeStop = null;
+        this.stopPendingSteers.clear();
       }
     }
+  }
+
+  private consumeStopResult(message: SDKMessage): boolean {
+    // Until the replacement opens a native turn, an abort can still belong to its predecessor.
+    const stop = this.nativeStop;
+    if (
+      !this.pendingInterruptAbort &&
+      stop &&
+      stop.query === this.query &&
+      stop.turnId !== undefined &&
+      stop.turnId === (this.activeForegroundTurnId ?? this.autonomousTurn?.id) &&
+      message.type === "result" &&
+      message.subtype !== "success" &&
+      this.isAbortError(message) &&
+      !readClaudeParentToolUseId(message)
+    ) {
+      stop.confirm();
+      this.nativeStop = null;
+      this.rejectAllPendingPermissions(new Error("Permission request canceled"));
+      this.flushPendingToolCalls();
+      this.dispatchEvents([{ type: "turn_canceled", provider: "claude", reason: "Interrupted" }]);
+      return true;
+    }
+    return this.shouldSuppressStaleResult(message);
   }
 
   private shouldSuppressStaleResult(message: SDKMessage): boolean {
@@ -4992,7 +5053,7 @@ class ClaudeAgentSession implements AgentSession {
     }
     this.observeMainTurnBracket(message);
     this.observeNotificationTurn(message);
-    if (this.shouldSuppressStaleResult(message)) {
+    if (this.consumeStopResult(message)) {
       return;
     }
 
@@ -5166,89 +5227,121 @@ class ClaudeAgentSession implements AgentSession {
    * would reach only background helpers (and kill them on a CLI that ignores
    * perTaskStopAffordance), and no result would follow to consume pendingInterruptAbort.
    */
-  private async interruptActiveTurn(claudeStartedTurn = this.mainTurnInFlight): Promise<void> {
-    const queryToInterrupt = this.query;
-    if (!queryToInterrupt || typeof queryToInterrupt.interrupt !== "function") {
-      this.logger.trace(
-        {
-          agentId: this.agentId,
-          provider: "claude",
-          sessionId: this.claudeSessionId,
-          turnId: this.activeForegroundTurnId ?? this.autonomousTurn?.id ?? undefined,
-        },
-        "provider.claude.interrupt.no_query",
-      );
+  private async interruptActiveTurn(
+    claudeStartedTurn = this.mainTurnInFlight,
+    foregroundUuid: string | null = null,
+  ): Promise<void> {
+    const query = this.query;
+    if (!query) return;
+    const turnId = this.activeForegroundTurnId ?? this.autonomousTurn?.id;
+    const ownsTurn = () =>
+      this.query === query && (this.activeForegroundTurnId ?? this.autonomousTurn?.id) === turnId;
+    const queued = [...this.unstartedMessages.keys()];
+    for (const uuid of queued) {
+      if (uuid !== foregroundUuid) this.stopPendingSteers.add(uuid);
+    }
+    const capturedSteers = [...this.stopPendingSteers];
+    const withdrawal = await this.withdrawUnstartedMessages(query, queued);
+    const hasUnconfirmedSteer = () =>
+      capturedSteers.some((uuid) => this.stopPendingSteers.has(uuid));
+    const assertSteersSettled = () => {
+      if (hasUnconfirmedSteer()) {
+        throw new Error("Claude did not confirm the queued message stopped. Try Stop again.");
+      }
+    };
+    if (!ownsTurn() || !turnId || withdrawal === "unknown") assertSteersSettled();
+    if (!ownsTurn()) return;
+    if (!claudeStartedTurn && withdrawal === "withdrawn" && !hasUnconfirmedSteer()) {
+      this.noteWithdrawnPrompt(queued.length);
       return;
     }
-    if (claudeStartedTurn) {
-      this.pendingInterruptAbort = true;
-      await this.withdrawUnstartedMessages(queryToInterrupt);
-    } else {
-      // Claude can dequeue a message for its next turn before announcing it started; withdrawing
-      // it is then a no-op, and only an interrupt stops it. Withdraw once: a prompt sent while
-      // this withdrawal was in flight belongs to the next turn.
-      const withdrawal = await this.withdrawUnstartedMessages(queryToInterrupt);
-      if (withdrawal.withdrewAll) {
-        // Claude took none of the queued prompts, so the turn this process was sent a prompt
-        // for never started. Clear turnSeen only if at least one prompt was actually withdrawn
-        // and no newer turn/prompt started on this process while withdrawing.
-        if (
-          withdrawal.withdrewCount > 0 &&
-          this.query === queryToInterrupt &&
-          !this.mainTurnInFlight &&
-          this.unstartedMessages.size === 0
-        ) {
-          this.runtimeSafety.notePromptWithdrawn();
-        }
-        return;
-      }
-      this.pendingInterruptAbort = true;
-    }
+
+    const releaseSteers = () => {
+      for (const uuid of capturedSteers) this.stopPendingSteers.delete(uuid);
+    };
     try {
-      await this.awaitWithTimeout(
-        queryToInterrupt.interrupt(),
-        "interruptActiveTurn query.interrupt()",
-      );
+      await this.requestNativeStop(query, turnId, releaseSteers);
     } catch (error) {
-      this.logger.warn({ err: error }, "Failed to interrupt active turn");
+      if (ownsTurn() || hasUnconfirmedSteer()) throw error;
+      return;
+    }
+    if (!ownsTurn()) {
+      assertSteersSettled();
+      return;
+    }
+    releaseSteers();
+    this.nativeStop = null;
+    this.pendingInterruptAbort = true;
+    for (const uuid of queued) this.forgetUnstartedMessage(uuid);
+  }
+
+  private noteWithdrawnPrompt(count: number): void {
+    if (count > 0 && !this.mainTurnInFlight && this.unstartedMessages.size === 0) {
+      this.runtimeSafety.notePromptWithdrawn();
     }
   }
 
-  /**
-   * Interrupt means interrupt: a message Claude never started dies with the turn instead of
-   * resuming it. One already dequeued cannot be recalled, and does not need to be, since the
-   * interrupt kills it. Returns whether Claude confirmed every message withdrawn and how many.
-   */
+  private async requestNativeStop(
+    query: Query,
+    turnId: string | undefined,
+    releaseSteers: () => void,
+  ): Promise<void> {
+    if (typeof query.interrupt !== "function") {
+      throw new Error("Claude does not support interrupting this turn");
+    }
+    const aborted = new Promise<void>((resolve) => {
+      this.nativeStop = {
+        query,
+        turnId,
+        confirm: () => {
+          releaseSteers();
+          resolve();
+        },
+      };
+    });
+    await withTimeout(
+      Promise.race([query.interrupt(), aborted]),
+      3_000,
+      "Claude did not acknowledge Stop",
+    );
+  }
+
+  private forgetUnstartedMessage(uuid: string): void {
+    this.stopPendingSteers.delete(uuid);
+    this.unstartedMessages.delete(uuid);
+    this.permissionClearingSteerUuids.delete(uuid);
+  }
+
+  /** Retain unconfirmed withdrawals so another Stop can try them again. */
   private async withdrawUnstartedMessages(
     query: Query,
-  ): Promise<{ withdrewAll: boolean; withdrewCount: number }> {
-    const uuids = [...this.unstartedMessages.keys()];
-    this.unstartedMessages.clear();
-    this.permissionClearingSteerUuids.clear();
-    if (uuids.length === 0) return { withdrewAll: true, withdrewCount: 0 };
-    // The SDK runtime supports this, but its public Query type has not caught up. Keep the
-    // compatibility escape hatch inside the Claude adapter.
+    uuids: readonly string[],
+  ): Promise<"withdrawn" | "dequeued" | "unknown"> {
+    if (uuids.length === 0) return "withdrawn";
+    // The SDK runtime supports this, but its public Query type has not caught up.
     const cancelAsyncMessage = (
       query as Query & {
         cancelAsyncMessage?: (uuid: string) => Promise<boolean>;
       }
     ).cancelAsyncMessage;
-    if (!cancelAsyncMessage) return { withdrewAll: false, withdrewCount: 0 };
-    let withdrewAll = true;
-    let withdrewCount = 0;
-    for (const uuid of uuids) {
-      try {
-        if (await cancelAsyncMessage.call(query, uuid)) {
-          withdrewCount += 1;
-        } else {
-          withdrewAll = false;
-        }
-      } catch (error) {
-        withdrewAll = false;
-        this.logger.warn({ err: error }, "Failed to withdraw a queued Claude message");
-      }
+    if (!cancelAsyncMessage) return "unknown";
+    try {
+      const withdrawn = await withTimeout(
+        Promise.all(
+          uuids.map(async (uuid) => {
+            const canceled = await cancelAsyncMessage.call(query, uuid);
+            if (canceled && this.query === query) this.forgetUnstartedMessage(uuid);
+            return canceled;
+          }),
+        ),
+        3_000,
+        "Claude did not acknowledge prompt withdrawal",
+      );
+      return withdrawn.every(Boolean) ? "withdrawn" : "dequeued";
+    } catch (error) {
+      this.logger.warn({ err: error }, "Failed to withdraw a queued Claude message");
+      return "unknown";
     }
-    return { withdrewAll, withdrewCount };
   }
 
   private async translateMessageToEvents(
@@ -5339,6 +5432,7 @@ class ClaudeAgentSession implements AgentSession {
   private forgetStartedMessage(message: unknown): void {
     const lifecycle = readClaudeCommandLifecycle(message);
     if (!lifecycle || lifecycle.state === "queued") return;
+    if (lifecycle.state !== "started") this.stopPendingSteers.delete(lifecycle.commandUuid);
     this.unstartedMessages.delete(lifecycle.commandUuid);
     this.permissionClearingSteerUuids.delete(lifecycle.commandUuid);
   }
