@@ -118,7 +118,7 @@ function WorkspaceHeaderWorkspaceActionItems({
   // The global WorkspaceRenameHost owns the dialog for the active workspace, the same one the
   // command center opens, so the header and the sidebar row share one rename flow.
   const handleRename = useCallback(() => {
-    actions.dispatch("paseo/workspace.rename");
+    actions.dispatch("paseo/workspace.rename", { beneath: "paseo/menu" });
   }, [actions]);
   return (
     <>
