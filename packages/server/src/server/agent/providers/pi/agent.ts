@@ -2765,6 +2765,8 @@ export class PiRpcAgentSession implements AgentSession {
 }
 
 export class PiRpcAgentClient implements AgentClient {
+  // Audited: a history resume replays the stored conversation and releases what it started.
+  readonly readsHistoryWithoutSideEffects = true;
   readonly provider: AgentProvider;
   readonly capabilities: AgentCapabilityFlags;
   readonly installation: AgentClientInstallation;

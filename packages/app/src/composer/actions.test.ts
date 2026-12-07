@@ -504,7 +504,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission: stream,
       }),
-    ).rejects.toBe(rejection);
+    ).rejects.toMatchObject({
+      cause: rejection,
+      message: rejection.message,
+      clientMessageId: expect.any(String),
+    });
 
     expect(stream.head.get("agent")).toEqual([]);
     expect(stream.tail.get("agent") ?? []).toEqual([]);
@@ -524,7 +528,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission: stream,
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
 
     expect(stream.tail.get("agent") ?? []).toEqual([]);
   });
@@ -547,7 +555,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission,
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
   });
 
   it("surfaces an ambiguous failure even when a concurrent canonical echo was observed", async () => {
@@ -569,7 +581,11 @@ describe("dispatchComposerAgentMessage", () => {
         submission,
         activeTurnBehavior: "steer",
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
   });
 
   it("sends text + uploaded images + structured attachments without inlining base64 and appends user_message to the tail when head is empty", async () => {
