@@ -501,7 +501,8 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     getCurrentMode: () => inner.getCurrentMode(),
     setMode: (modeId) => inner.setMode(modeId),
     getPendingPermissions: () => inner.getPendingPermissions(),
-    respondToPermission: (requestId, response) => inner.respondToPermission(requestId, response),
+    respondToPermission: (requestId, response, options) =>
+      inner.respondToPermission(requestId, response, options),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),
     interrupt: () => inner.interrupt(),
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
@@ -567,6 +568,7 @@ function wrapClientProvider(
       return inner.capabilities;
     },
     catalogRefresh: inner.catalogRefresh,
+    readsHistoryWithoutSideEffects: inner.readsHistoryWithoutSideEffects,
     supportsLaunchWrap,
     createSession: async (config, launchContext, options) =>
       wrapSessionProvider(

@@ -1,8 +1,8 @@
 /**
- * The command center's tabs, in the order Tab walks them. All shows every kind of result; each
+ * The command center's tabs, in the order Tab walks them. Messages searches transcripts separately; each
  * other tab shows one kind.
  */
-const COMMAND_CENTER_TABS = ["all", "workspaces", "files", "actions"] as const;
+const COMMAND_CENTER_TABS = ["all", "workspaces", "files", "messages", "actions"] as const;
 
 export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
 

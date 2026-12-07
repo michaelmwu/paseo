@@ -19,10 +19,18 @@ function walk(available: readonly CommandCenterTab[], direction: "next" | "previ
 
 describe("command center tabs", () => {
   it("walks All, Workspaces, Files, Actions in a workspace and wraps", () => {
-    expect(walk(IN_WORKSPACE, "next")).toEqual(["all", "workspaces", "files", "actions", "all"]);
+    expect(walk(IN_WORKSPACE, "next")).toEqual([
+      "all",
+      "workspaces",
+      "files",
+      "messages",
+      "actions",
+      "all",
+    ]);
     expect(walk(IN_WORKSPACE, "previous")).toEqual([
       "all",
       "actions",
+      "messages",
       "files",
       "workspaces",
       "all",
@@ -30,9 +38,15 @@ describe("command center tabs", () => {
   });
 
   it("offers no Files tab outside a workspace, and Tab skips it", () => {
-    expect(NO_WORKSPACE).toEqual(["all", "workspaces", "actions"]);
-    expect(walk(NO_WORKSPACE, "next")).toEqual(["all", "workspaces", "actions", "all"]);
-    expect(walk(NO_WORKSPACE, "previous")).toEqual(["all", "actions", "workspaces", "all"]);
+    expect(NO_WORKSPACE).toEqual(["all", "workspaces", "messages", "actions"]);
+    expect(walk(NO_WORKSPACE, "next")).toEqual(["all", "workspaces", "messages", "actions", "all"]);
+    expect(walk(NO_WORKSPACE, "previous")).toEqual([
+      "all",
+      "actions",
+      "messages",
+      "workspaces",
+      "all",
+    ]);
   });
 
   it("opens a requested tab only when it is on offer", () => {

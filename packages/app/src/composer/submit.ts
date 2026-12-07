@@ -1,4 +1,5 @@
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
+import { ComposerMessageSubmissionError } from "@/composer/submission/error";
 import { i18n } from "@/i18n/i18next";
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
@@ -53,10 +54,23 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   setUserInput: (text: string) => void;
   setAttachments: (attachments: TAttachment[]) => void;
   getDraftRevision: () => number;
-  setSendError: (message: string | null) => void;
+  setSendError: (message: string | null, clientMessageId?: string) => void;
   setIsProcessing: (isProcessing: boolean) => void;
   onSubmitError?: (error: unknown) => void;
   failedToSendMessage?: string;
+}
+
+function reportSubmissionError(
+  input: Pick<AgentInputSubmitActionInput<unknown>, "failedToSendMessage" | "setSendError">,
+  error: unknown,
+): void {
+  const errorMessage =
+    error instanceof Error
+      ? error.message
+      : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend"));
+  if (error instanceof ComposerMessageSubmissionError)
+    input.setSendError(errorMessage, error.clientMessageId);
+  else input.setSendError(errorMessage);
 }
 
 export async function submitAgentInput<TAttachment>(
@@ -112,11 +126,7 @@ export async function submitAgentInput<TAttachment>(
         input.setUserInput(trimmedMessage);
         input.setAttachments(attachments);
       }
-      input.setSendError(
-        error instanceof Error
-          ? error.message
-          : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
-      );
+      reportSubmissionError(input, error);
       input.setIsProcessing(false);
       return "failed";
     }

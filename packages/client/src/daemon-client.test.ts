@@ -5317,6 +5317,87 @@ test("sends project.remove.request", async () => {
   await expect(removePromise).resolves.toEqual({ removedWorkspaceIds: ["ws-main"] });
 });
 
+for (const route of ["direct", "legacy-workspace", "modern-workspace"] as const) {
+  for (const exactRefs of [undefined, false, true]) {
+    test.each([
+      { refName: "refs/heads/topic", refMode: "exact" as const, legacyRef: "topic" },
+      {
+        refName: "refs/heads/refs/remotes/company/topic",
+        refMode: "exact" as const,
+        legacyRef: "refs/remotes/company/topic",
+      },
+      { refName: "refs/remotes/origin/topic", refMode: "exact" as const, legacyRef: "topic" },
+      { refName: "refs/remotes/company/topic", refMode: "exact" as const, legacyRef: null },
+      { refName: "refs/remotes/upstream/topic", refMode: "exact" as const, legacyRef: null },
+      { refName: "refs/heads/topic", refMode: undefined, legacyRef: "refs/heads/topic" },
+      {
+        refName: "refs/remotes/company/topic",
+        refMode: undefined,
+        legacyRef: "refs/remotes/company/topic",
+      },
+    ])(
+      `negotiates exact checkout refs via ${route} (capability: ${exactRefs}): $refMode $refName`,
+      async ({ refName, refMode, legacyRef }) => {
+        const mock = createMockTransport();
+        const client = new DaemonClient({
+          url: "ws://test",
+          clientId: "checkout-capability",
+          logger: createMockLogger(),
+          reconnect: { enabled: false },
+          transportFactory: () => mock.transport,
+        });
+        clients.push(client);
+        const connecting = client.connect();
+        mock.triggerOpen({
+          features: {
+            worktreeRefActions: true,
+            creationLifecycle: route === "modern-workspace",
+            ...(exactRefs === undefined ? {} : { worktreeExactCheckoutRefs: exactRefs }),
+          },
+        });
+        await connecting;
+        const creating =
+          route === "direct"
+            ? client.createPaseoWorktree({ cwd: "/repo", action: "checkout", refName, refMode })
+            : client.createWorkspace({
+                source: { kind: "worktree", cwd: "/repo", action: "checkout", refName, refMode },
+              });
+        void creating.catch(() => {});
+        if (exactRefs !== true && legacyRef === null) {
+          await expect(creating).rejects.toThrow(/Update.*host/);
+          expect(mock.sent).toHaveLength(0);
+          return;
+        }
+        await vi.waitFor(() => expect(mock.sent).toHaveLength(1));
+        const request = parseSentFrame(mock.sent[0]);
+        const sentRef =
+          route === "direct"
+            ? request.refName
+            : z.object({ refName: z.string() }).parse(request.source).refName;
+        expect(sentRef).toBe(exactRefs ? refName : legacyRef);
+        expect(
+          route === "direct"
+            ? request.refMode
+            : z.object({ refMode: z.literal("exact").optional() }).parse(request.source).refMode,
+        ).toBe(exactRefs === true ? refMode : undefined);
+        mock.triggerMessage(
+          wrapSessionMessage({
+            type:
+              route === "direct" ? "create_paseo_worktree_response" : "workspace.create.response",
+            payload: {
+              requestId: request.requestId,
+              workspace: null,
+              setupTerminalId: null,
+              error: "checkout capability sentinel",
+            },
+          }),
+        );
+        await expect(creating).resolves.toMatchObject({ error: "checkout capability sentinel" });
+      },
+    );
+  }
+}
+
 test("sends worktree base-ref fields in create_paseo_worktree_request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
@@ -11713,4 +11794,94 @@ describe("agent queue RPCs and observation", () => {
       }),
     );
   });
+});
+
+test("message delivery checks require host support and never submit a message", async () => {
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "delivery-status",
+    transportFactory: () => transport.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  transport.triggerOpen({ features: { messageDeliveryStatus: true } });
+  await connecting;
+  const checking = client.getAgentMessageDeliveryStatus({
+    agentId: "agent",
+    messageId: "stable",
+    text: "hello",
+  });
+  const request = parseSentFrame(transport.sent[0]);
+  expect(request).toMatchObject({
+    type: "agent.message.get_delivery_status.request",
+    messageId: "stable",
+    text: "hello",
+  });
+  transport.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.message.get_delivery_status.response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent",
+        messageId: "stable",
+        status: "unknown",
+        error: null,
+      },
+    }),
+  );
+  await expect(checking).resolves.toEqual({ status: "unknown", failure: undefined });
+  expect(transport.sent).toHaveLength(1);
+});
+
+test("an old host rejects a delivery status check before any wire request", async () => {
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "legacy-delivery-status",
+    transportFactory: () => transport.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  transport.triggerOpen({ features: {} });
+  await connecting;
+  await expect(
+    client.getAgentMessageDeliveryStatus({ agentId: "agent", messageId: "stable", text: "hello" }),
+  ).rejects.toThrow("Update the Paseo host");
+  expect(transport.sent).toHaveLength(0);
+});
+
+test("message rejections retain the daemon's machine-readable outcome", async () => {
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "delivery-outcome",
+    transportFactory: () => transport.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  transport.triggerOpen();
+  await connecting;
+  const send = client.sendAgentMessage("agent", "hello", { messageId: "stable" });
+  const rejected = expect(send).rejects.toMatchObject({
+    deliveryOutcome: "not_submitted",
+    message: "Could not load agent",
+  });
+  const request = parseSentFrame(transport.sent[0]);
+  transport.triggerMessage(
+    wrapSessionMessage({
+      type: "send_agent_message_response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent",
+        accepted: false,
+        error: "Could not load agent",
+        deliveryOutcome: "not_submitted",
+      },
+    }),
+  );
+  await rejected;
 });
