@@ -135,6 +135,8 @@ test("command center tabs rotate with Tab and never move the header", async ({ p
       await page.keyboard.press("Tab");
       await expectCommandCenterTab(panel, "Files");
       await page.keyboard.press("Tab");
+      await expectCommandCenterTab(panel, "Messages");
+      await page.keyboard.press("Tab");
       await expectCommandCenterTab(panel, "Actions");
       expect(await header.boundingBox()).toEqual(headerOnAll);
       expect((await results.boundingBox())?.y).toBe(resultsTopOnAll);
@@ -143,11 +145,15 @@ test("command center tabs rotate with Tab and never move the header", async ({ p
       await page.keyboard.press("Shift+Tab");
       await expectCommandCenterTab(panel, "Actions");
       await page.keyboard.press("Shift+Tab");
+      await expectCommandCenterTab(panel, "Messages");
+      await page.keyboard.press("Shift+Tab");
       await expectCommandCenterTab(panel, "Files");
     });
 
     await test.step("rotating keeps the query", async () => {
       await input.fill("tab rot");
+      await page.keyboard.press("Tab");
+      await expectCommandCenterTab(panel, "Messages");
       await page.keyboard.press("Tab");
       await expectCommandCenterTab(panel, "Actions");
       await expect(input).toHaveValue("tab rot");
@@ -170,7 +176,7 @@ test("command center tabs rotate with Tab and never move the header", async ({ p
     });
 
     await test.step("in a workspace every tab is offered", async () => {
-      await expectCommandCenterTabs(panel, ["All", "Workspaces", "Files", "Actions"]);
+      await expectCommandCenterTabs(panel, ["All", "Workspaces", "Files", "Messages", "Actions"]);
     });
 
     await test.step("outside a workspace there is no Files tab, and Tab skips it", async () => {
@@ -179,9 +185,11 @@ test("command center tabs rotate with Tab and never move the header", async ({ p
       await openSettings(page);
       await page.keyboard.press("Meta+K");
       await expectCommandCenterTab(panel, "All", outside);
-      await expectCommandCenterTabs(panel, ["All", "Workspaces", "Actions"]);
+      await expectCommandCenterTabs(panel, ["All", "Workspaces", "Messages", "Actions"]);
       await page.keyboard.press("Tab");
       await expectCommandCenterTab(panel, "Workspaces", outside);
+      await page.keyboard.press("Tab");
+      await expectCommandCenterTab(panel, "Messages");
       await page.keyboard.press("Tab");
       await expectCommandCenterTab(panel, "Actions", outside);
       await page.keyboard.press("Tab");
@@ -281,6 +289,25 @@ test("manual scrolling cancels a pending file-search reveal and query editing re
 
 test.describe("Compact file search context", () => {
   test.use({ viewport: { width: 390, height: 844 } });
+  test("Messages and Files are both reachable in the compact workspace menu", async ({ page }) => {
+    const seeded = await seedWorkspace({
+      repoPrefix: "compact-messages-",
+      title: "Compact message lookup",
+    });
+    try {
+      await page.goto(`/h/${process.env.E2E_SERVER_ID}/workspace/${seeded.workspaceId}`);
+      await page.getByRole("button", { name: "Open menu", exact: true }).click();
+      const panel = await openCommandCenter(page);
+      for (const name of ["Messages", "Actions", "Files"] as const) {
+        await expect(panel.getByTestId(`command-center-tab-${name.toLowerCase()}`)).toBeInViewport({
+          ratio: 1,
+        });
+        await selectCommandCenterTab(panel, name);
+      }
+    } finally {
+      await seeded.cleanup();
+    }
+  });
   test("a file result opens a sheet above the left sidebar", async ({ page }) => {
     const seeded = await seedWorkspace({
       repoPrefix: "compact-search-file-",

@@ -46,7 +46,7 @@ export function createCommandCenterInteraction(scrollToOffset: (offset: number) 
   function reveal() {
     if (!open || !revealPending || !projection || visibleLength <= 0) return;
     // The Files tab keeps its previous entries while the next query is loading.
-    if (tab === "files" && loading) return;
+    if ((tab === "files" || tab === "messages") && loading) return;
     if (!snapshot.activeId) {
       if (!loading) revealPending = false;
       return;
@@ -100,7 +100,7 @@ export function createCommandCenterInteraction(scrollToOffset: (offset: number) 
       if (input.query !== snapshot.query) return;
       projection = input.projection;
       loading = input.loading;
-      if (tab !== "files" || !loading) {
+      if ((tab !== "files" && tab !== "messages") || !loading) {
         publish({
           ...snapshot,
           activeId: followingFirst
@@ -121,7 +121,7 @@ export function createCommandCenterInteraction(scrollToOffset: (offset: number) 
       if (
         !open ||
         !projection ||
-        (tab === "files" && loading) ||
+        ((tab === "files" || tab === "messages") && loading) ||
         projection.selectableResults.length === 0
       )
         return false;

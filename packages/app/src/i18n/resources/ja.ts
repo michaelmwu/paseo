@@ -96,6 +96,16 @@ export const ja: TranslationResources = {
       filePlaceholder: "ファイルを検索...",
       workspacePlaceholder: "ワークスペースを検索...",
       actionPlaceholder: "アクションを検索...",
+      messagePlaceholder: "メッセージを検索...",
+      searchingMessages: "メッセージを検索中...",
+      messagesHint: "すべてのセッションで、あなたとエージェントが書いた内容を検索します",
+      newestMessageMatches: "新しい順に {{limit}} 件",
+      messageSearchUnsupported: "{{hosts}} のメッセージを検索するには Paseo を更新してください",
+      messageSearchHostFailed: "{{hosts}} のメッセージを検索できませんでした",
+      messageSearchIndexing:
+        "過去のセッション {{sessions}} 件をインデックス中… 完了するたびに結果が更新されます。",
+      messageSearchUnavailable:
+        "{{sessions}} 件のセッションは検索されませんでした。プロバイダーがバックグラウンドで再生できません。",
       searchingFiles: "ファイルを検索中...",
       noMatches: "一致なし",
       actions: "アクション",
@@ -106,6 +116,7 @@ export const ja: TranslationResources = {
         all: "すべて",
         workspaces: "ワークスペース",
         files: "ファイル",
+        messages: "メッセージ",
         actions: "アクション",
       },
       newAgent: "新しいエージェント",
@@ -301,6 +312,7 @@ export const ja: TranslationResources = {
     empty: "このエージェントとチャットを始めましょう...",
     scrollToBottom: "下にスクロール",
     historyLoadFailed: "エージェントの履歴を読み込めませんでした",
+    messageJumpFailed: "そのメッセージを開けませんでした",
     messageCapped: "このメッセージは上限で切り詰められました（{{bytes}}バイト）。",
     permission: {
       rejectedPlan: "却下されたプラン",

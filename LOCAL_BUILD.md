@@ -4,6 +4,8 @@ Base: [upstream v0.19.2](https://github.com/getpaseo/paseo/releases/tag/v0.19.2)
 
 ## Included
 
+- [#12258](https://github.com/getpaseo/paseo/pull/12258) at `120de756b` (bakharew): Command Center Messages searches user and assistant text on connected hosts and opens the matching message. This is a fork-only port; Files remains a separate tab on v0.19.2. Use the matching app and daemon. A first search can index stored timelines and import older provider histories in the background.
+
 - [#9321](https://github.com/getpaseo/paseo/pull/9321) at `4022ee8a9779e724ed3975d1e5c40cde49a124a1`.
 - [#11106](https://github.com/getpaseo/paseo/pull/11106) at `0409624b73612a76c195b4b084d352cbc5d4ad56`.
 - [#11029](https://github.com/getpaseo/paseo/pull/11029) is already in main at

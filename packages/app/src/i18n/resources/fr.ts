@@ -96,6 +96,16 @@ export const fr: TranslationResources = {
       filePlaceholder: "Rechercher des fichiers…",
       workspacePlaceholder: "Rechercher des espaces de travail…",
       actionPlaceholder: "Rechercher des actions…",
+      messagePlaceholder: "Rechercher dans les messages...",
+      searchingMessages: "Recherche dans les messages...",
+      messagesHint: "Recherchez ce que vous et vos agents avez écrit dans toutes les sessions",
+      newestMessageMatches: "Les {{limit}} correspondances les plus récentes",
+      messageSearchUnsupported: "Mettez à jour Paseo sur {{hosts}} pour y rechercher les messages",
+      messageSearchHostFailed: "Impossible de rechercher les messages sur {{hosts}}",
+      messageSearchIndexing:
+        "Indexation de {{sessions}} sessions plus anciennes… les résultats se mettent à jour au fur et à mesure.",
+      messageSearchUnavailable:
+        "{{sessions}} sessions n’ont pas été parcourues : leur fournisseur ne peut pas les relire en arrière-plan.",
       searchingFiles: "Recherche de fichiers…",
       noMatches: "Aucun résultat",
       actions: "Actions",
@@ -106,6 +116,7 @@ export const fr: TranslationResources = {
         all: "Tout",
         workspaces: "Espaces de travail",
         files: "Fichiers",
+        messages: "Messages",
         actions: "Actions",
       },
       newAgent: "Nouvel agent",
@@ -302,6 +313,7 @@ export const fr: TranslationResources = {
     empty: "Commencez à discuter avec cet agent…",
     scrollToBottom: "Faire défiler vers le bas",
     historyLoadFailed: "Impossible de charger l’historique de l’agent",
+    messageJumpFailed: "Impossible d’ouvrir ce message",
     messageCapped: "Ce message a été tronqué ({{bytes}} octets).",
     permission: {
       rejectedPlan: "Plan refusé",

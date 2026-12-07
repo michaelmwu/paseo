@@ -8326,6 +8326,8 @@ const lookupLatestCodexRelease: LatestReleaseLookup = async ({ executablePath, s
 };
 
 export class CodexAppServerAgentClient implements AgentClient {
+  // Audited: a history resume replays the stored conversation and releases what it started.
+  readonly readsHistoryWithoutSideEffects = true;
   readonly provider = CODEX_PROVIDER;
   readonly capabilities = CODEX_APP_SERVER_CAPABILITIES;
   readonly installation: AgentClientInstallation = {

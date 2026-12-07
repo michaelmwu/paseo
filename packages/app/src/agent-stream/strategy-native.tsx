@@ -31,6 +31,7 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useNativeSplashHold } from "@/native-splash";
 import { useTranslation } from "react-i18next";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
+import { ChatFindRowHighlight } from "@/agent-stream/chat-find";
 import type { Theme } from "@/styles/theme";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useIsMobilePanelActive } from "@/mobile-panels/provider";
@@ -61,6 +62,7 @@ import {
 import { useHistoryStartPagination } from "./use-history-start-pagination";
 import { nativeHistoryStartGeometry } from "./native-history-start-geometry";
 import { useStreamTopOverlayInset } from "./top-overlay";
+import { PROMPT_JUMP_TOP_INSET_PX } from "./prompt-jump-settle";
 import {
   createHistoryStartSettleScheduler,
   type HistoryStartSettleScheduler,
@@ -471,19 +473,30 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     };
   }, [clearPendingUserScrollEnd, disposeHistoryStart, evaluateHistoryStart]);
 
+  // A jump to a message (a Command Center message result) lands once the list has placed its
+  // rows and the end pin has let go: a pinned end would pull the offset straight back.
+  const [messageScrollTarget, setMessageScrollTarget] = useState<string | null>(null);
   const scrollToMessage = useStableEvent((messageId: string) => {
-    const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageId);
-    if (index < 0) return;
+    cancelDisclosureHold();
     bottomAnchorController.detachByUser();
     listRef.current?.cancelScroll();
+    onNearBottomChange(false);
+    setMessageScrollTarget(messageId);
+  });
+  useEffect(() => {
+    if (messageScrollTarget === null || !isListPlaced || isEndPinned) return;
+    setMessageScrollTarget(null);
+    // Every row of an assistant message carries the message id; the first one is its top.
+    const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageScrollTarget);
+    if (index < 0) return;
+    programmaticScrollEventBudgetRef.current = 0;
     void listRef.current?.scrollToIndex({
       index,
       animated: false,
+      viewOffset: topOverlayInset + PROMPT_JUMP_TOP_INSET_PX,
       viewPosition: 0,
-      viewOffset: topOverlayInset,
     });
-    onNearBottomChange(false);
-  });
+  }, [isEndPinned, isListPlaced, messageScrollTarget, rows, topOverlayInset]);
 
   useEffect(() => {
     const handle: StreamViewportHandle = {
@@ -505,7 +518,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
         viewportRef.current = null;
       }
     };
-  }, [agentId, bottomAnchorController, holdRow, viewportRef, scrollToMessage]);
+  }, [agentId, bottomAnchorController, holdRow, scrollToMessage, viewportRef]);
 
   // The scroll-to-bottom button shows whenever following would not resume on its own. A detached
   // list resumes only from the end, so the button shows anywhere short of it. While following, the
@@ -735,9 +748,11 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
   const renderItem = useStableEvent(
     ({ item, index }: LegendListRenderItemProps<StreamItem>): ReactElement => (
       <RowLayoutSync rowId={item.id} registry={rowLayoutSyncRegistry}>
-        {liveRowIds.has(item.id)
-          ? renderLiveHeadRow(item, index - historyRows.length, segments.liveHead)
-          : renderHistoryMountedRow(item, index, historyItems)}
+        <ChatFindRowHighlight messageId={getStreamItemMessageId(item)}>
+          {liveRowIds.has(item.id)
+            ? renderLiveHeadRow(item, index - historyRows.length, segments.liveHead)
+            : renderHistoryMountedRow(item, index, historyItems)}
+        </ChatFindRowHighlight>
       </RowLayoutSync>
     ),
   );
