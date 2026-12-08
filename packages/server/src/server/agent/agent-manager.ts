@@ -6253,7 +6253,7 @@ export class AgentManager {
       notifyForceStarted = resolveForce;
     });
     const canForce =
-      cause === "stop" && typeof this.agents.get(agentId)?.session.forceInterrupt === "function";
+      cause === "stop" && typeof this.agents.get(agentId)?.session?.forceInterrupt === "function";
     const stopEntry: ActiveStopCancellation | undefined =
       cause === "stop"
         ? {
@@ -6268,12 +6268,15 @@ export class AgentManager {
           }
         : undefined;
 
-    const cancellation = this.runForegroundMutation(agentId, async (): Promise<AgentRunCancellationResult> => {
-      const agent = this.requireAgent(agentId);
-      if (!agent.session) return { status: "not_running" };
-      agent.pendingReplacement = false;
-      return this.cancelAgentRunNow({ agentId, cause, stopEntry });
-    });
+    const cancellation = this.runForegroundMutation(
+      agentId,
+      async (): Promise<AgentRunCancellationResult> => {
+        const agent = this.requireAgent(agentId);
+        if (!agent.session) return { status: "not_running" };
+        agent.pendingReplacement = false;
+        return this.cancelAgentRunNow({ agentId, cause, stopEntry });
+      },
+    );
     if (stopEntry) {
       stopEntry.resultPromise = cancellation;
       this.activeStopCancellations.set(agentId, stopEntry);
@@ -6319,9 +6322,9 @@ export class AgentManager {
         : { status: "not_running" };
     }
     if (run.kind === "foreground") run.cancelRequested = true;
-    if (cause === "stop") {
+    if (stopEntry) {
       for (const listener of this.stopListeners) listener(agentId);
-      if (stopEntry && typeof agent.session.forceInterrupt === "function") {
+      if (typeof agent.session.forceInterrupt === "function") {
         stopEntry.canForce = true;
         if (this.timedOutStopRuns.has(run)) {
           stopEntry.forceRequested = true;
@@ -6352,7 +6355,12 @@ export class AgentManager {
     }
 
     if (agent.pendingPermissions.size > 0) {
-      this.resolvePendingPermissionsForAgent(agent, agent.provider, { requests: interruptedPermissions }, "Interrupted");
+      this.resolvePendingPermissionsForAgent(
+        agent,
+        agent.provider,
+        { requests: interruptedPermissions },
+        "Interrupted",
+      );
       this.touchUpdatedAt(agent);
       this.emitState(agent);
     }

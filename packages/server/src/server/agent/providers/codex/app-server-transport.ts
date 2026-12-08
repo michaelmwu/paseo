@@ -395,7 +395,10 @@ export class CodexAppServerClient {
     } catch {
       // ignore
     }
-    if (this.exited && !this.ownsProcessGroup) return;
+    if (this.exited && !this.ownsProcessGroup) {
+      await this.descendants.confirmExit(APP_SERVER_FORCE_SHUTDOWN_TIMEOUT_MS);
+      return;
+    }
     const result = await terminateWithTreeKill(this.child, {
       gracefulTimeoutMs: APP_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT_MS,
       forceTimeoutMs: APP_SERVER_FORCE_SHUTDOWN_TIMEOUT_MS,

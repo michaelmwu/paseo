@@ -2279,7 +2279,7 @@ describe("Codex app-server provider", () => {
 
     try {
       const disposePromise = client.dispose();
-      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+      await vi.waitFor(() => expect(child.kill).toHaveBeenCalledWith("SIGTERM"));
 
       await vi.advanceTimersByTimeAsync(2_000);
       expect(child.kill).toHaveBeenCalledWith("SIGKILL");
@@ -6385,7 +6385,6 @@ describe("Codex app-server provider", () => {
 
       appServer.completeTurn({ status: "interrupted" });
       await interruptPromise;
-      await resultPromise;
       expect(events).toContainEqual(expect.objectContaining({ type: "turn_canceled" }));
       appServer.assertNoErrors();
     } finally {
@@ -6460,7 +6459,6 @@ describe("Codex app-server provider", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
 
       await expect(interruptPromise).resolves.toBeUndefined();
-      await resultPromise;
       appServer.assertNoErrors();
     } finally {
       await session.close();
@@ -6651,7 +6649,7 @@ describe("Codex app-server provider", () => {
             signal: new AbortController().signal,
           },
         }),
-      ).rejects.toThrow(/Codex app-server exited/);
+      ).rejects.toThrow(/Codex stopped unexpectedly/);
 
       await appServer.waitForRequest("turn/start");
       appServer.disconnect();

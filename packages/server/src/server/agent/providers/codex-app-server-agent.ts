@@ -5331,15 +5331,12 @@ export class CodexAppServerAgentSession implements AgentSession {
       return { status: "unavailable" };
     }
     try {
-      const response = await admission.client.request(
-        "turn/steer",
-        {
-          threadId: admission.threadId,
-          expectedTurnId: admission.nativeTurnId,
-          input,
-          ...(options.clientMessageId ? { clientUserMessageId: options.clientMessageId } : {}),
-        },
-      );
+      const response = await admission.client.request("turn/steer", {
+        threadId: admission.threadId,
+        expectedTurnId: admission.nativeTurnId,
+        input,
+        ...(options.clientMessageId ? { clientUserMessageId: options.clientMessageId } : {}),
+      });
       const record = toObjectRecord(response);
       const turn = record ? toObjectRecord(record.turn) : null;
       const acknowledgedTurnId = nonEmptyString(record?.turnId) ?? nonEmptyString(turn?.id);
@@ -6067,9 +6064,11 @@ export class CodexAppServerAgentSession implements AgentSession {
     const cancelTurn = this.activeForegroundTurnId !== null || this.currentTurnId !== null;
     this.retireDisconnectedClientState();
     if (cancelTurn) {
-      for (const threadId of this.pendingChildCompactionThreadIds) this.settleChildCompaction(threadId);
+      for (const threadId of this.pendingChildCompactionThreadIds)
+        this.settleChildCompaction(threadId);
       for (const [callId, state] of this.subAgentCallsByCallId) {
-        if (state.toolCall.status === "running") this.emitSubAgentActivityUpdate(callId, "canceled");
+        if (state.toolCall.status === "running")
+          this.emitSubAgentActivityUpdate(callId, "canceled");
       }
       this.cancelRunningToolRows();
       this.settleInterruptedTurn();

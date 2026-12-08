@@ -264,7 +264,7 @@ async function runAttachmentGc(): Promise<void> {
   }
   try {
     await hydrateOutbox();
-    for (const id of getOutboxImageIds()) referencedIds.add(id);
+    for (const id of await getOutboxImageIds()) referencedIds.add(id);
   } catch (error) {
     // An unreadable outbox must not cause its attachments to be swept.
     console.warn("[DraftStore] Skipping attachment GC while outbox is unreadable", error);

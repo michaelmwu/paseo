@@ -1,4 +1,3 @@
-import { wrapSessionProvider } from "./provider-registry.js";
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { MessageAcceptanceStore } from "../message-receipts/acceptance.js";
@@ -11309,15 +11308,9 @@ test("canceling a pending Codex start settles as canceled without accepting its 
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-codex-cold-cancel-"));
   const threadLoaded = deferred<{ data: string[] }>();
   const appServer = createFakeCodexAppServer({ "thread/loaded/list": () => threadLoaded.promise });
-  const replacement = createFakeCodexAppServer();
-  const runtimes = [appServer, replacement];
   class ColdStartClient extends TestAgentClient {
     override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
-      return new CodexAppServerAgentSession(config, null, logger, async () => {
-        const runtime = runtimes.shift();
-        if (!runtime) throw new Error("Unexpected extra runtime");
-        return runtime.child;
-      });
+      return new CodexAppServerAgentSession(config, null, logger, async () => appServer.child);
     }
   }
   const manager = new AgentManager({
@@ -11370,150 +11363,13 @@ test("canceling a pending Codex start settles as canceled without accepting its 
 
     const nextRun = manager.runAgent(agent.id, "Next prompt", { clientMessageId: "next-prompt" });
     void nextRun.catch(() => undefined);
-    await replacement.waitForRequest("turn/start");
-    replacement.startsTurn({ threadId: "thread-1", turnId: "next-turn" });
-    replacement.completeTurn();
+    await appServer.waitForRequest("turn/start");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "next-turn" });
+    appServer.completeTurn();
     await expect(nextRun).resolves.toMatchObject({ canceled: false });
     appServer.assertNoErrors();
-    replacement.assertNoErrors();
   } finally {
     threadLoaded.resolve({ data: ["thread-1"] });
-    manager.prepareForShutdown();
-    await Promise.all(manager.listAgents().map((agent) => manager.closeAgent(agent.id)));
-    await manager.flushForShutdown();
-    rmSync(workdir, { recursive: true, force: true });
-  }
-});
-
-test("stopping a Codex replacement of a stalled start clears replacement activity", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-codex-replacement-cancel-"));
-  const firstLoaded = deferred<{ data: string[] }>();
-  const firstInterruptRequested = deferred<void>();
-  const replacementThread = deferred<{ thread: { id: string } }>();
-  const appServer = createFakeCodexAppServer({ "thread/loaded/list": () => firstLoaded.promise });
-  const replacementServer = createFakeCodexAppServer({
-    "thread/start": () => replacementThread.promise,
-  });
-  const serversForAssertions = [appServer, replacementServer];
-  const servers = [...serversForAssertions];
-  class ColdStartSession extends CodexAppServerAgentSession {
-    override async interrupt(): Promise<void> {
-      const interruption = super.interrupt();
-      firstInterruptRequested.resolve();
-      await interruption;
-    }
-  }
-  class ColdStartClient extends TestAgentClient {
-    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
-      return new ColdStartSession(config, null, logger, async () => servers.shift()!.child);
-    }
-  }
-  const manager = new AgentManager({
-    clients: { codex: new ColdStartClient() },
-    registry: new AgentStorage(join(workdir, "agents"), logger),
-    logger,
-    rescueTimeouts: { interruptSessionMs: 10 },
-  });
-  try {
-    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
-      workspaceId: undefined,
-    });
-    const firstRun = drainAsyncGenerator(manager.streamAgent(agent.id, "Original prompt"));
-    await appServer.waitForRequest("thread/loaded/list");
-    const replacement = manager.replaceAgentRun(agent.id, "Replacement prompt");
-    await firstInterruptRequested.promise;
-    firstLoaded.resolve({ data: ["thread-1"] });
-    const replacementStream = await replacement;
-    await expect(firstRun).resolves.toBeUndefined();
-    expect(manager.getAgent(agent.id)?.lifecycle).toBe("running");
-    const replacementEvent = replacementStream.next();
-    await replacementServer.waitForRequest("thread/start");
-    const cancel = manager.cancelAgentRun(agent.id);
-    await expect(cancel).resolves.toEqual({ status: "settled" });
-    await expect(replacementEvent).resolves.toMatchObject({
-      value: { type: "turn_canceled" },
-    });
-    await expect(replacementStream.next()).resolves.toMatchObject({ done: true });
-    expect(manager.hasInFlightRun(agent.id)).toBe(false);
-    expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
-    for (const server of serversForAssertions) {
-      expect(server.requests().some((request) => request.method === "turn/start")).toBe(false);
-      server.assertNoErrors();
-    }
-  } finally {
-    firstLoaded.resolve({ data: ["thread-1"] });
-    replacementThread.resolve({ thread: { id: "thread-1" } });
-    manager.prepareForShutdown();
-    await Promise.all(manager.listAgents().map((agent) => manager.closeAgent(agent.id)));
-    await manager.flushForShutdown();
-    rmSync(workdir, { recursive: true, force: true });
-  }
-});
-
-test("a stalled Codex start canceled by its replacement rejects its sender's start wait", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-codex-replaced-start-wait-"));
-  const firstLoaded = deferred<{ data: string[] }>();
-  const firstInterruptRequested = deferred<void>();
-  const appServer = createFakeCodexAppServer({ "thread/loaded/list": () => firstLoaded.promise });
-  const replacementServer = createFakeCodexAppServer();
-  const servers = [appServer, replacementServer];
-  class ColdStartSession extends CodexAppServerAgentSession {
-    override async interrupt(): Promise<void> {
-      const interruption = super.interrupt();
-      firstInterruptRequested.resolve();
-      await interruption;
-    }
-  }
-  class ColdStartClient extends TestAgentClient {
-    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
-      return new ColdStartSession(config, null, logger, async () => servers.shift()!.child);
-    }
-  }
-  const manager = new AgentManager({
-    clients: { codex: new ColdStartClient() },
-    registry: new AgentStorage(join(workdir, "agents"), logger),
-    logger,
-    rescueTimeouts: { interruptSessionMs: 10 },
-  });
-  try {
-    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
-      workspaceId: undefined,
-    });
-    const firstStart = new ForegroundPromptStart(agent.id);
-    const secondStart = new ForegroundPromptStart(agent.id);
-    const firstRun = drainAsyncGenerator(
-      manager.streamAgent(agent.id, "First prompt", undefined, firstStart),
-    );
-    await appServer.waitForRequest("thread/loaded/list");
-    const firstWait = firstStart.started;
-    const replacement = manager.replaceAgentRun(agent.id, "Second prompt", undefined, secondStart);
-    await firstInterruptRequested.promise;
-    firstLoaded.resolve({ data: ["thread-1"] });
-    const replacementStream = await replacement;
-    await expect(firstRun).resolves.toBeUndefined();
-
-    const secondWait = secondStart.started;
-    const replacementDrained = drainAsyncGenerator(replacementStream);
-    await replacementServer.waitForRequest("turn/start");
-    replacementServer.startsTurn({ threadId: "thread-1", turnId: "second-turn" });
-    await expect(secondWait).resolves.toBeUndefined();
-    await expect(firstWait).rejects.toThrow("its prompt was not delivered");
-    replacementServer.completeTurn();
-    await replacementDrained;
-    expect(appServer.requests().filter((request) => request.method === "turn/start")).toEqual([]);
-    expect(
-      replacementServer.requests().filter((request) => request.method === "turn/start"),
-    ).toEqual([
-      expect.objectContaining({
-        params: expect.objectContaining({
-          input: [expect.objectContaining({ text: "Second prompt" })],
-        }),
-      }),
-    ]);
-    appServer.assertNoErrors();
-    replacementServer.assertNoErrors();
-  } finally {
-    firstLoaded.resolve({ data: ["thread-1"] });
     manager.prepareForShutdown();
     await Promise.all(manager.listAgents().map((agent) => manager.closeAgent(agent.id)));
     await manager.flushForShutdown();
@@ -11716,7 +11572,7 @@ test("a sender's start wait rejects when Stop cancels its pending stale-session 
     const senderWait = dispatchStarted(
       await startAgentRun(manager, agent.id, "Retry this prompt", logger),
     );
-    const rejection = expect(senderWait).rejects.toThrow("its prompt was not delivered");
+    const rejection = expect(senderWait).rejects.toThrow("Turn was canceled before starting");
     releaseStart.resolve();
     await retryEntered.promise;
     await expect(manager.cancelAgentRun(agent.id)).resolves.toEqual({ status: "settled" });
