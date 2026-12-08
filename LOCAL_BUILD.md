@@ -1,6 +1,6 @@
 # Local Linux build from Paseo v0.20.2
 
-Base: [upstream v0.20.2](https://github.com/getpaseo/paseo/releases/tag/v0.20.2), commit `6d9c2f71d`. This carries the patch revisions from [fork build #28](https://github.com/michaelmwu/paseo/pull/28) onto the release lockfile with Node.js 22.20.0. The release owns draft revision checks and in-flight attachment retention; the outbox separately protects persisted attachments.
+Base: [upstream v0.20.2](https://github.com/getpaseo/paseo/releases/tag/v0.20.2), commit `6d9c2f71d`. [Linux fork build #30](https://github.com/michaelmwu/paseo/pull/30) uses the release lockfile. The replacement script pins the daemon to Node.js 22.20.0. The release owns draft revision checks and in-flight attachment retention; the outbox separately protects persisted attachments.
 
 ## Included
 
@@ -14,7 +14,10 @@ Base: [upstream v0.20.2](https://github.com/getpaseo/paseo/releases/tag/v0.20.2)
 - Navigation and workspace changes: #10173, #10446 (keep main's
   file-manager tests), #10674, #8202, #10346, #4524, and the sticky
   Workspaces header from `8e9daba8e`.
-- #9820 readable Codex exits, [#10971 plan feedback](https://github.com/getpaseo/paseo/pull/10971) at `ae1b1e282` (plain Implement from the feedback editor, cancelable approval startup, and deferred Claude plan decisions), and #10615 latest-turn Changes.
+- [#10971 plan feedback](https://github.com/getpaseo/paseo/pull/10971) at `ae1b1e282` and #10615 latest-turn Changes.
+- [#9820 readable Codex crashes](https://github.com/getpaseo/paseo/pull/9820), including `f564acc0c`: fail the turn at exit and log the final stderr and the original turn identity at close.
+- [#12505 Codex Stop recovery](https://github.com/getpaseo/paseo/pull/12505) at `918d225cf`: a quick double-tap joins the first Stop; a later explicit Stop can terminate a stalled Codex process. Replacing a message is not a force Stop. If replacement times out, use Stop explicitly. Do not stack #9550, #5339 or #9518.
+- Antigravity (Neon): [#11725](https://github.com/getpaseo/paseo/pull/11725) at `d1e84e5a2` steers a pending prompt without canceling running work; [#11339](https://github.com/getpaseo/paseo/pull/11339) at `5a341c6fb` admits queued input only on passive waits and preserves one-shot timers; [#10958](https://github.com/getpaseo/paseo/pull/10958) at `db4f54175` allows text-only questions to finish their turn.
 
 - [#9332](https://github.com/getpaseo/paseo/pull/9332) at `98979145b`: device offline outbox and read-only reconciliation against the host queue and receipts.
 - [#4525](https://github.com/getpaseo/paseo/pull/4525) at `402f3befe`: workspace launches on the service-tunnel runtime.
@@ -24,9 +27,9 @@ Base: [upstream v0.20.2](https://github.com/getpaseo/paseo/releases/tag/v0.20.2)
 
 Keep main's [durable message queues](https://github.com/getpaseo/paseo/pull/11424)
 and [SQLite storage](https://github.com/getpaseo/paseo/pull/11740). The old
-provider/admission patches (#9550, #9946, #10083, #5777)
-are not reapplied. They overlap newer queue, Stop, or question handling and
-need separate compatibility work where functionality still differs.
+provider/admission patches (#9550, #9946, #10083, #5777) are not reapplied. #9332 already includes #9547, #9548 and #9552. Linux keeps the release send deadlines (120 s daemon, 150 s client). Hold #11593 until direct-send retry is tested against the outbox, and #10083 for its remaining Claude-specific behavior.
+
+The release itself includes #9537, #9580, #9931, #7525, #11152, #11618, #10029, #11424, #11740, #11915, #11029, #10885, #10469, #10924 and #11547. No separate backports for these.
 
 The following local patches were also left out: uncertain-start deduplication
 (#9713), native Watch PR setup (#10736), project PR instructions (#7684),
