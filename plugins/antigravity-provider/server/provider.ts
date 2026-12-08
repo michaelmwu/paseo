@@ -252,6 +252,8 @@ export function createAntigravityProvider(): ProviderRegistration {
         keepsTurnOpen(toolCall) {
           // Both one-shot and recurring schedules ask agy to end the turn and wait.
           if (toolCall.name === "schedule") return false;
+          // agy leaves ask_question in progress until the user replies in a follow-up prompt.
+          if (toolCall.name === "ask_question") return false;
           const input = toolCall.input;
           if (typeof input !== "object" || input === null || Array.isArray(input)) return true;
           return input.IsDaemon !== true;
