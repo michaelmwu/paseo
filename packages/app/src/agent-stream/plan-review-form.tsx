@@ -17,39 +17,53 @@ export function PlanReviewForm({
   onChangeDraft,
   onClose,
   onSubmitSuccess,
+  onImplement,
 }: {
   permission: PendingPermission;
-  client: DaemonClient | null;
+  client: Pick<DaemonClient, "reviewAgentPlan" | "cancelAgent"> | null;
   isAwaitingReview: boolean;
   isCompact: boolean;
   draft: string;
   onChangeDraft: (text: string) => void;
   onClose: () => void;
   onSubmitSuccess: () => void;
+  onImplement?: () => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
-  const [submittingAction, setSubmittingAction] = useState<AgentPlanReviewAction | null>(null);
+  const [submittingAction, setSubmittingAction] = useState<
+    AgentPlanReviewAction | "implement" | null
+  >(null);
+  const [isStopping, setIsStopping] = useState(false);
   const submitting = useRef(false);
+  const stopping = useRef(false);
   const placeholder = t("agentStream.permission.feedbackPlaceholder");
   const isSubmitting = submittingAction !== null;
+  const isBusy = isSubmitting || isStopping;
   const stale = !isAwaitingReview && !isSubmitting;
   const errorText = error ?? (stale ? t("agentStream.permission.stalePlan") : null);
-  const submitDisabled = isSubmitting || stale || !client || !draft.trim();
+  const hasFeedback = draft.trim().length > 0;
+  const submitDisabled = isBusy || stale || !client;
+  const implementationAction = hasFeedback ? "implement_with_notes" : "implement";
 
   const submit = useCallback(
-    async (action: AgentPlanReviewAction) => {
-      if (submitting.current || !client || !isAwaitingReview || !draft.trim()) return;
+    async (action: AgentPlanReviewAction | "implement") => {
+      if (submitting.current || stopping.current || !client || !isAwaitingReview) return;
+      if (action === "implement" ? !onImplement : !hasFeedback) return;
       submitting.current = true;
       setSubmittingAction(action);
       setError(null);
       try {
-        await client.reviewAgentPlan({
-          agentId: permission.agentId,
-          permissionRequestId: permission.request.id,
-          action,
-          text: draft,
-        });
+        if (action === "implement") {
+          await onImplement?.();
+        } else {
+          await client.reviewAgentPlan({
+            agentId: permission.agentId,
+            permissionRequestId: permission.request.id,
+            action,
+            text: draft,
+          });
+        }
         onSubmitSuccess();
       } catch (failure) {
         setError(
@@ -60,12 +74,41 @@ export function PlanReviewForm({
         setSubmittingAction(null);
       }
     },
-    [client, draft, isAwaitingReview, onSubmitSuccess, permission, t],
+    [client, draft, hasFeedback, isAwaitingReview, onImplement, onSubmitSuccess, permission, t],
   );
   const requestChanges = useCallback(() => submit("request_changes"), [submit]);
-  const implementWithNotes = useCallback(() => submit("implement_with_notes"), [submit]);
-  const cancelButton = (
-    <Button size="sm" variant="ghost" onPress={onClose} disabled={isSubmitting}>
+  const implement = useCallback(() => submit(implementationAction), [implementationAction, submit]);
+  const stop = useCallback(async () => {
+    if (!client || !submitting.current || stopping.current) return;
+    stopping.current = true;
+    setIsStopping(true);
+    setError(null);
+    try {
+      await client.cancelAgent(permission.agentId);
+    } catch (failure) {
+      const message =
+        failure instanceof Error ? failure.message : t("agentStream.backgroundWork.stopError");
+      setError((current) => current ?? message);
+    } finally {
+      stopping.current = false;
+      setIsStopping(false);
+    }
+  }, [client, permission.agentId, t]);
+  const exitButton = isBusy ? (
+    <Button
+      size="sm"
+      variant="outline"
+      onPress={stop}
+      disabled={!client}
+      loading={isStopping}
+      accessibilityLabel={t(
+        isStopping ? "composer.cancel.cancelingAgent" : "composer.cancel.stopAgent",
+      )}
+    >
+      {t("composer.cancel.stopAgent")}
+    </Button>
+  ) : (
+    <Button size="sm" variant="ghost" onPress={onClose}>
       {t("common.actions.cancel")}
     </Button>
   );
@@ -76,11 +119,11 @@ export function PlanReviewForm({
         accessibilityLabel={placeholder}
         autoFocus
         multiline
-        editable={!isSubmitting}
+        numberOfLines={3}
+        editable={!isBusy}
         placeholder={placeholder}
         initialValue={draft}
         onChangeText={onChangeDraft}
-        style={styles.input}
         testID="plan-review-input"
       />
       {errorText ? (
@@ -89,13 +132,13 @@ export function PlanReviewForm({
         </Text>
       ) : null}
       <View style={isCompact ? styles.compactActions : styles.actions}>
-        {isCompact ? null : cancelButton}
+        {isCompact ? null : exitButton}
         <Button
           size={isCompact ? "md" : "sm"}
           variant="outline"
           onPress={requestChanges}
           loading={submittingAction === "request_changes"}
-          disabled={submitDisabled}
+          disabled={submitDisabled || !hasFeedback}
           testID="plan-review-submit-changes"
         >
           {t("agentStream.permission.requestChanges")}
@@ -103,14 +146,18 @@ export function PlanReviewForm({
         <Button
           size={isCompact ? "md" : "sm"}
           variant="outline"
-          onPress={implementWithNotes}
-          loading={submittingAction === "implement_with_notes"}
-          disabled={submitDisabled}
+          onPress={implement}
+          loading={submittingAction === implementationAction}
+          disabled={submitDisabled || (!hasFeedback && !onImplement)}
           testID="plan-review-submit-implementation"
         >
-          {t("agentStream.permission.implementWithNotes")}
+          {t(
+            hasFeedback
+              ? "agentStream.permission.implementWithNotes"
+              : "agentStream.permission.implement",
+          )}
         </Button>
-        {isCompact ? cancelButton : null}
+        {isCompact ? exitButton : null}
       </View>
     </View>
   );
@@ -119,18 +166,6 @@ export function PlanReviewForm({
 const styles = StyleSheet.create((theme) => ({
   form: {
     gap: theme.spacing[2],
-  },
-  input: {
-    minHeight: 88,
-    maxHeight: 192,
-    padding: theme.spacing[2],
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.spacing[2],
-    backgroundColor: theme.colors.surface2,
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    textAlignVertical: "top",
   },
   actions: {
     flexDirection: "row",

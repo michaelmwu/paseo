@@ -230,6 +230,13 @@ export type AgentPromptContentBlock =
 
 export type AgentPromptInput = string | AgentPromptContentBlock[];
 
+/** Internal admission constraints for a turn started from a plan review. */
+export interface PlanReviewTurn {
+  mode: "plan" | "implement";
+  permissionRequestId: string;
+  signal: AbortSignal;
+}
+
 /** Original daemon-submitted identities, before quoting or agent-message batching. */
 export interface SubmittedMessageFingerprint {
   clientMessageId: string;
@@ -238,6 +245,8 @@ export interface SubmittedMessageFingerprint {
 
 export interface AgentRunOptions {
   submittedMessages?: readonly SubmittedMessageFingerprint[];
+
+  planReview?: PlanReviewTurn;
   outputSchema?: unknown;
   resumeFrom?: AgentPersistenceHandle;
   maxThinkingTokens?: number;
@@ -256,6 +265,8 @@ export type SteerResult =
   | { status: "unavailable" };
 
 export interface SteerActiveTurnOptions extends AgentSteerOptions {
+  /** Supersede only this proposal while delivering a review steer. */
+  planPermissionRequestId?: string;
   expectedTurnId: string;
 }
 
@@ -595,8 +606,8 @@ export type AgentPermissionResponse =
 
 /** A requested turn was canceled before the provider accepted it. */
 export class AgentTurnStartCanceledError extends Error {
-  constructor() {
-    super("Turn was canceled before starting");
+  constructor(message = "Turn was canceled before starting") {
+    super(message);
     this.name = "AgentTurnStartCanceledError";
   }
 }
@@ -826,8 +837,8 @@ export interface AgentPermissionResult {
 }
 
 export interface AgentPermissionResolutionOptions {
-  /** Record approval while closing the provider's pending request for a separate turn. */
-  planApproval?: "implement_with_notes";
+  /** Release a blocking native plan prompt while retaining the proposal for a separate turn. */
+  deferPlanApproval?: true;
 }
 
 export interface AgentUsageSession {

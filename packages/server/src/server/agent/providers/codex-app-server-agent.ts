@@ -29,10 +29,10 @@ import {
   type AgentPermissionRequest,
   type AgentPermissionResponse,
   type AgentPermissionResult,
-  type AgentPermissionResolutionOptions,
   type AgentProviderNotice,
   type AgentPromptInput,
   type AgentRunOptions,
+  type PlanReviewTurn,
   type AgentRunResult,
   type AgentRuntimeInfo,
   type AgentClientInstallation,
@@ -5051,9 +5051,11 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (pendingStart.cancelRequested) throw new AgentTurnStartCanceledError();
     };
 
-    this.dismissPendingPlanApprovals("Dismissed by a new prompt");
+    const review = options?.planReview;
+    if (!review) this.dismissPendingPlanApprovals("Dismissed by a new prompt");
 
     try {
+      review?.signal.throwIfAborted();
       await this.pendingNotifications;
       await this.connect();
       assertNotCanceled();
@@ -5112,12 +5114,11 @@ export class CodexAppServerAgentSession implements AgentSession {
       // The interrupted turn's commands end before this turn begins, so none of them
       // outlives it into the new turn.
       await this.waitForInterruptedTurnCleanup();
-      if (pendingStart.cancelRequested) {
-        throw new AgentTurnStartCanceledError();
-      }
-      submittedClient = this.client;
-      pendingStart.submitted = true;
-      await submittedClient.request("turn/start", turnStart.params, TURN_START_TIMEOUT_MS);
+      assertNotCanceled();
+      await this.requestTurnStart(this.client, turnStart.params, review, (client) => {
+        submittedClient = client;
+        pendingStart.submitted = true;
+      });
       return { turnId };
     } catch (error) {
       return await this.handleTurnStartFailure({ error, pendingStart, submittedClient });
@@ -5174,6 +5175,65 @@ export class CodexAppServerAgentSession implements AgentSession {
       deliveryOutcome,
       cause: error,
     });
+  }
+
+  private async requestTurnStart(
+    client: CodexAppServerClient,
+    params: Record<string, unknown>,
+    review: PlanReviewTurn | undefined,
+    onSubmit: (client: CodexAppServerClient) => void,
+  ): Promise<void> {
+    if (review) this.preparePlanReviewDispatch(review, params);
+    onSubmit(client);
+    try {
+      await client.request("turn/start", params, TURN_START_TIMEOUT_MS);
+    } catch (error) {
+      // An RPC error rejects this turn. A lost acknowledgement can leave it running.
+      if (review && !(error instanceof CodexAppServerRpcError)) {
+        this.finishPlanReview(review, "unconfirmed");
+      }
+      throw error;
+    }
+    if (review) this.finishPlanReview(review, "accepted");
+  }
+
+  private preparePlanReviewDispatch(review: PlanReviewTurn, params: Record<string, unknown>): void {
+    review.signal.throwIfAborted();
+    const mode = this.resolvedCollaborationMode;
+    const requiresPlan = review.mode === "plan";
+    if (this.planModeEnabled !== requiresPlan || (mode?.mode === "plan") !== requiresPlan) {
+      throw new Error("Codex changed modes before the plan review could start.");
+    }
+    if (this.pendingPermissions.get(review.permissionRequestId)?.kind !== "plan") {
+      throw new Error("This plan is no longer awaiting review.");
+    }
+    if (mode) {
+      params.collaborationMode = { mode: mode.mode, settings: mode.settings };
+    } else {
+      delete params.collaborationMode;
+    }
+  }
+
+  private finishPlanReview(review: PlanReviewTurn, result: "accepted" | "unconfirmed"): void {
+    // A new proposal can arrive before the turn/start acknowledgement.
+    if (!this.pendingPermissions.has(review.permissionRequestId)) return;
+    if (result === "unconfirmed") {
+      this.resolvePlanPermission(
+        review.permissionRequestId,
+        {
+          behavior: "deny",
+          message: "Codex did not confirm whether the plan review started.",
+        },
+        "canceled",
+      );
+      return;
+    }
+    this.resolvePlanPermission(
+      review.permissionRequestId,
+      review.mode === "implement"
+        ? { behavior: "allow", selectedActionId: "implement_with_notes" }
+        : { behavior: "deny", message: "Superseded by plan feedback" },
+    );
   }
 
   private async canSteerPrompt(
@@ -5516,7 +5576,6 @@ export class CodexAppServerAgentSession implements AgentSession {
   async respondToPermission(
     requestId: string,
     response: AgentPermissionResponse,
-    options?: AgentPermissionResolutionOptions,
   ): Promise<AgentPermissionResult | void> {
     if (this.interruptRecovery) {
       throw new Error(
@@ -5538,7 +5597,6 @@ export class CodexAppServerAgentSession implements AgentSession {
         response,
         pending,
         pendingRequest,
-        options,
       });
     }
 
@@ -5667,9 +5725,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     response: AgentPermissionResponse;
     pending: CodexPendingPermissionHandler;
     pendingRequest: AgentPermissionRequest | undefined;
-    options?: AgentPermissionResolutionOptions;
   }): AgentPermissionResult | void {
-    const { requestId, response, pending, pendingRequest, options } = params;
+    const { requestId, response, pending, pendingRequest } = params;
     let followUpPrompt: string | undefined;
     if (response.behavior === "allow") {
       followUpPrompt = this.preparePlanImplementation({
@@ -5677,12 +5734,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       });
     }
 
-    this.resolvePlanPermission(
-      requestId,
-      options?.planApproval
-        ? { behavior: "allow", selectedActionId: options.planApproval }
-        : response,
-    );
+    this.resolvePlanPermission(requestId, response);
     if (followUpPrompt) {
       this.pendingLiteralFollowUpPrompt = followUpPrompt;
       return { followUpPrompt };
@@ -5710,8 +5762,14 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  private resolvePlanPermission(requestId: string, resolution: AgentPermissionResponse): void {
-    this.recordPlanOutcome(requestId, resolution.behavior === "allow" ? "approved" : "rejected");
+  private resolvePlanPermission(
+    requestId: string,
+    resolution: AgentPermissionResponse,
+    outcome: "approved" | "rejected" | "canceled" = resolution.behavior === "allow"
+      ? "approved"
+      : "rejected",
+  ): void {
+    this.recordPlanOutcome(requestId, outcome);
     this.pendingPermissionHandlers.delete(requestId);
     this.pendingPermissions.delete(requestId);
     this.resolvedPermissionRequests.add(requestId);

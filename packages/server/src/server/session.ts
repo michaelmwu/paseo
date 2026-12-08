@@ -6226,7 +6226,7 @@ export class Session {
   ): Promise<void> {
     let error: string | null = null;
     try {
-      await this.agentManager.reviewPlan(msg);
+      await this.agentManager.reviewPlan(msg, this.agentMessages);
     } catch (failure) {
       error = getErrorMessage(failure);
     }

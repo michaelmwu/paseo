@@ -1,3 +1,4 @@
+import { wrapSessionProvider } from "./provider-registry.js";
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { MessageAcceptanceStore } from "../message-receipts/acceptance.js";
@@ -13032,13 +13033,33 @@ test("permission request notifies once without forcing unread attention state", 
   expect(attentionReasons).toContain("permission");
 });
 
-test.each(["claude", "codex"] as const)(
-  "plan review for %s consumes the proposal once and delivers notes before implementation",
-  async (provider) => {
+test.each([
+  ["claude", "claude", "success"],
+  ["claude", "claude", "revision"],
+  ["codex", "codex", "revision startup failed"],
+  ["codex", "codex", "replace revision startup"],
+  ["codex", "codex", "replace implementation startup"],
+  ["codex", "codex", "success"],
+  ["claude", "custom-claude", "success"],
+  ["codex", "custom-codex", "success"],
+  ["claude", "claude", "startup failed"],
+  ["codex", "codex", "startup failed"],
+  ["codex", "codex", "stopped"],
+  ["claude", "claude", "stopped"],
+  ["claude", "claude", "reloaded"],
+] as const)(
+  "plan review for %s as %s with outcome %s",
+  async (provider, configuredProvider, outcome) => {
+    const startingRevision = deferred<void>();
+    const releaseRevision = deferred<void>();
+    const startingImplementation = deferred<AbortSignal>();
+    const releaseImplementation = deferred<void>();
     const releasePlanningTurn = deferred<void>();
     const permissionAnswered = deferred<void>();
     const calls: string[] = [];
     let mode = "plan";
+    let implementationAttempts = 0;
+    const replacing = outcome.startsWith("replace ");
     let request: AgentPermissionRequest | undefined = {
       id: "plan-request",
       provider,
@@ -13069,7 +13090,7 @@ test.each(["claude", "codex"] as const)(
         calls.push(`plan-mode:${options.plan_mode}`);
       }
 
-      override async startTurn(prompt?: AgentPromptInput) {
+      override async startTurn(prompt?: AgentPromptInput, options?: AgentRunOptions) {
         if (prompt === "prepare") {
           if (request) this.pushEvent({ type: "permission_requested", provider, request });
           void (async () => {
@@ -13078,9 +13099,40 @@ test.each(["claude", "codex"] as const)(
           })();
           return { turnId: "planning" };
         }
-        calls.push(String(prompt));
+        if (prompt === "Composer replacement") {
+          calls.push(prompt);
+          this.pushEvent({ type: "turn_completed", provider, turnId: "replacement" });
+          return { turnId: "replacement" };
+        }
+        if (outcome === "revision startup failed") {
+          startingRevision.resolve();
+          await releaseRevision.promise;
+          throw new Error("Codex rejected the revision");
+        }
+        if (++implementationAttempts === 1) {
+          startingImplementation.resolve(options!.planReview!.signal);
+          await releaseImplementation.promise;
+          options!.planReview!.signal.throwIfAborted();
+          if (outcome === "startup failed") throw new Error("The provider rejected implementation");
+        }
+        calls.push(JSON.stringify(prompt));
+        if (!request) throw new Error("No permission proposal available at admission");
+        await this.respondToPermission(request.id, {
+          behavior: "allow",
+          selectedActionId: "implement_with_notes",
+        });
         this.pushEvent({ type: "turn_completed", provider, turnId: "implement" });
         return { turnId: "implement" };
+      }
+
+      async steerActiveTurn(prompt: AgentPromptInput) {
+        calls.push(JSON.stringify(prompt));
+        return { status: "accepted" as const };
+      }
+
+      override async interrupt() {
+        releasePlanningTurn.resolve();
+        releaseImplementation.resolve();
       }
 
       override async respondToPermission(
@@ -13089,8 +13141,11 @@ test.each(["claude", "codex"] as const)(
         options?: AgentPermissionResolutionOptions,
       ) {
         if (!request || !response) throw new Error("No permission response available");
-        expect(response).toMatchObject({ behavior: "deny", interrupt: provider === "claude" });
-        expect(options?.planApproval).toBe("implement_with_notes");
+        if (options?.deferPlanApproval) {
+          expect(response).toMatchObject({ behavior: "deny", interrupt: true });
+          permissionAnswered.resolve();
+          return;
+        }
         this.pushEvent({
           type: "permission_resolved",
           provider,
@@ -13098,23 +13153,23 @@ test.each(["claude", "codex"] as const)(
           resolution: response,
         });
         request = undefined;
-        permissionAnswered.resolve();
       }
     }
 
     class ReviewClient extends TestAgentClient {
       override async createSession(config: AgentSessionConfig) {
-        return new ReviewSession(config);
+        return wrapSessionProvider(configuredProvider, new ReviewSession(config));
       }
     }
 
     const manager = new AgentManager({
-      clients: { [provider]: new ReviewClient(provider) },
+      clients: { [configuredProvider]: new ReviewClient(configuredProvider) },
       logger,
+      rescueTimeouts: replacing ? { interruptSessionMs: 25 } : undefined,
     });
     const agent = await manager.createAgent(
       {
-        provider,
+        provider: configuredProvider,
         cwd: process.cwd(),
         modeId: "plan",
         providerOptions: provider === "codex" ? { plan_mode: true } : undefined,
@@ -13122,6 +13177,84 @@ test.each(["claude", "codex"] as const)(
       undefined,
       { workspaceId: undefined },
     );
+    const delivery = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
+      isRunning: (id) => manager.hasInFlightRun(id),
+      schedule: () => () => {},
+      dispatch: async () => {
+        throw new Error("The queued message must wait behind the plan review.");
+      },
+      onError: (error) => {
+        throw error;
+      },
+    });
+    const attachment = {
+      type: "uploaded_file" as const,
+      role: "image" as const,
+      id: "queued-screenshot",
+      fileName: "screenshot.png",
+      mimeType: "image/png",
+      size: 8,
+      path: "/uploads/queued-screenshot/screenshot.png",
+    };
+    const queueScreenshot = () =>
+      delivery.enqueue({
+        recipientId: agent.id,
+        text: "Keep the existing migration helper.",
+        attachments: [attachment],
+        source: { kind: "agent-message", agentId: "earlier-agent" },
+      });
+    const expectQueuedScreenshot = async () => {
+      const { items } = await delivery.list(agent.id);
+      expect(items).toEqual([
+        expect.objectContaining({
+          state: "queued",
+          text: "Keep the existing migration helper.",
+          attachments: [attachment],
+        }),
+      ]);
+    };
+    const events: AgentStreamEvent[] = [];
+    const unsubscribe = manager.subscribe(
+      (event) => {
+        if (event.type === "agent_stream") events.push(event.event);
+      },
+      { agentId: agent.id, replayState: false },
+    );
+    const expectComposerReplacement = async () => {
+      const review = manager.reviewPlan(
+        {
+          agentId: agent.id,
+          permissionRequestId: "plan-request",
+          action:
+            outcome === "replace revision startup" ? "request_changes" : "implement_with_notes",
+          text: "Use the feedback.",
+        },
+        delivery,
+      );
+      const rejected = expect(review).rejects.toThrow("The plan review was canceled");
+      const signal = await startingImplementation.promise;
+      const replacement = delivery.sendDirect(
+        {
+          recipientId: agent.id,
+          prompt: "Composer replacement",
+          activeTurnBehavior: "interrupt",
+        },
+        (joined) =>
+          startAgentRun(manager, agent.id, joined.prompt, logger, {
+            replaceRunning: true,
+          }),
+      );
+      // The provider's only way out of its startup barrier is the interruption.
+      await vi.waitFor(() => expect(signal.aborted).toBe(true));
+      await rejected;
+      const result = await replacement;
+      expect(result.disposition).toBe("turn_started");
+      if (result.disposition === "turn_started") await result.started;
+      expect(calls.filter((call) => !call.startsWith("plan-mode:"))).toEqual([
+        "Composer replacement",
+      ]);
+    };
     const planning = manager.runAgent(agent.id, "prepare");
     try {
       await vi.waitFor(() => expect(agent.pendingPermissions.has("plan-request")).toBe(true));
@@ -13129,36 +13262,155 @@ test.each(["claude", "codex"] as const)(
         releasePlanningTurn.resolve();
         await planning;
       }
+      if (replacing) {
+        await expectComposerReplacement();
+        return;
+      }
+      if (outcome === "revision startup failed") {
+        const proposal = request;
+        const rejected = expect(
+          manager.reviewPlan(
+            {
+              agentId: agent.id,
+              permissionRequestId: "plan-request",
+              action: "request_changes",
+              text: "Use a smaller migration.",
+            },
+            delivery,
+          ),
+        ).rejects.toThrow("Codex rejected the revision");
+        await startingRevision.promise;
+        for (const behavior of ["allow", "deny"] as const) {
+          await expect(
+            manager.respondToPermission(agent.id, "plan-request", { behavior }),
+          ).rejects.toThrow("A plan review is already being submitted.");
+        }
+        releaseRevision.resolve();
+        await rejected;
+        expect(manager.getPendingPermissions(agent.id)).toEqual([proposal]);
+        await manager.respondToPermission(agent.id, "plan-request", { behavior: "deny" });
+        expect(manager.getPendingPermissions(agent.id)).toEqual([]);
+        return;
+      }
+      if (outcome === "revision") {
+        await queueScreenshot();
+        await manager.reviewPlan(
+          {
+            agentId: agent.id,
+            permissionRequestId: "plan-request",
+            action: "request_changes",
+            text: "Use a smaller migration.",
+          },
+          delivery,
+        );
+        expect(calls).toEqual([
+          expect.stringMatching(/Revise the proposed plan.*Use a smaller migration\./s),
+        ]);
+        await expectQueuedScreenshot();
+        expect(await manager.getTimeline(agent.id)).toContainEqual(
+          expect.objectContaining({
+            type: "user_message",
+            text: expect.stringContaining("Use a smaller migration."),
+          }),
+        );
+        return;
+      }
+
       const input = {
         agentId: agent.id,
         permissionRequestId: "plan-request",
         action: "implement_with_notes" as const,
         text: "Use the replacement text.",
       };
-      await expect(manager.reviewPlan({ ...input, text: "  " })).rejects.toThrow("Enter feedback");
-      const review = manager.reviewPlan(input);
-      const duplicate = expect(manager.reviewPlan(input)).rejects.toThrow(
-        "no longer awaiting review",
+      await expect(manager.reviewPlan({ ...input, text: "  " }, delivery)).rejects.toThrow(
+        "Enter feedback",
       );
-      await permissionAnswered.promise;
+      if (outcome === "success") await queueScreenshot();
+      const review = manager.reviewPlan(input, delivery);
+      const outcomeCheck =
+        outcome === "success"
+          ? expect(review).resolves.toBeUndefined()
+          : expect(review).rejects.toThrow(
+              outcome === "startup failed"
+                ? "The provider rejected implementation"
+                : "The plan review was canceled",
+            );
+      if (provider === "claude") await permissionAnswered.promise;
+      await expect(manager.reviewPlan(input, delivery)).rejects.toThrow(
+        "A plan review is already being submitted.",
+      );
+      if (outcome === "reloaded") {
+        await manager.reloadAgentSession(agent.id);
+        await outcomeCheck;
+        expect(calls).toEqual([]);
+        return;
+      }
       if (provider === "claude") {
         expect(calls).toEqual([]);
         releasePlanningTurn.resolve();
         await planning;
       }
-      await review;
-      await duplicate;
+      const signal = await startingImplementation.promise;
+      await expect(
+        manager.respondToPermission(agent.id, "plan-request", { behavior: "deny" }),
+      ).rejects.toThrow("A plan review is already being submitted.");
+      if (outcome === "stopped") {
+        await expect(manager.cancelAgentRun(agent.id)).resolves.toEqual({ status: "settled" });
+        expect(signal.aborted).toBe(true);
+      } else {
+        releaseImplementation.resolve();
+      }
+      await outcomeCheck;
+      if (outcome !== "success") {
+        expect(calls).toEqual(
+          provider === "claude"
+            ? ["mode:acceptEdits", "mode:plan"]
+            : ["plan-mode:false", "plan-mode:true"],
+        );
+        expect(manager.getPendingPermissions(agent.id)).toEqual([request]);
+        if (outcome === "stopped") {
+          expect(manager.getAgent(agent.id)).toMatchObject({
+            lifecycle: "idle",
+            lastError: undefined,
+          });
+          expect(
+            events.filter(
+              (event) => event.type === "turn_canceled" || event.type === "turn_failed",
+            ),
+          ).toEqual([expect.objectContaining({ type: "turn_canceled", reason: "interrupted" })]);
+          expect(
+            (await manager.getTimeline(agent.id)).filter(
+              (item) => item.type === "assistant_message",
+            ),
+          ).toEqual([]);
+        }
+        await manager.reviewPlan(input, delivery);
+        expect(calls.at(-1)).toContain("Use the replacement text.");
+        expect(manager.getPendingPermissions(agent.id)).toEqual([]);
+        return;
+      }
+      await expect(manager.reviewPlan(input, delivery)).rejects.toThrow(
+        "no longer awaiting review",
+      );
       expect(calls).toEqual([
         provider === "claude" ? "mode:acceptEdits" : "plan-mode:false",
         expect.stringContaining("Add the original text."),
       ]);
       expect(calls[1]).toContain("Use the replacement text.");
-      expect(manager.getTimeline(agent.id)).toContainEqual(
-        expect.objectContaining({ type: "user_message", text: calls[1] }),
+      await expectQueuedScreenshot();
+      expect(await manager.getTimeline(agent.id)).toContainEqual(
+        expect.objectContaining({
+          type: "user_message",
+          text: expect.stringContaining("Use the replacement text."),
+        }),
       );
     } finally {
+      unsubscribe();
+      releaseRevision.resolve();
+      releaseImplementation.resolve();
       releasePlanningTurn.resolve();
       await planning.catch(() => undefined);
+      await delivery.close();
       await manager.closeAgent(agent.id);
     }
   },

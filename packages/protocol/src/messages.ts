@@ -2528,24 +2528,6 @@ export const AgentRewindResponseMessageSchema = z.object({
   }),
 });
 
-export const AgentProviderSwitchRequestSchema = z.object({
-  type: z.literal("agent.provider.switch.request"),
-  requestId: z.string(),
-  agentId: z.string(),
-  provider: AgentProviderSchema,
-  model: z.string().nullable().optional(),
-  modeId: z.string().nullable().optional(),
-  thinkingOptionId: z.string().nullable().optional(),
-  providerOptions: z.record(z.string(), z.unknown()).optional(),
-  text: z.string(),
-  messageId: z.string().min(1),
-  images: z.array(ImageAttachmentSchema).optional(),
-  attachments: AgentAttachmentsSchema,
-  // Switch when the running turn ends instead of now. Hosts before `features.agentMessageQueue`
-  // ignore it and refuse a running agent, so check the feature before sending it.
-  activeTurnBehavior: z.literal("queue").optional(),
-});
-
 export const AgentPlanReviewActionSchema = z.enum(["request_changes", "implement_with_notes"]);
 export type AgentPlanReviewAction = z.infer<typeof AgentPlanReviewActionSchema>;
 
@@ -2565,6 +2547,24 @@ export const AgentPlanReviewResponseMessageSchema = z.object({
     agentId: z.string(),
     error: z.string().nullable(),
   }),
+});
+
+export const AgentProviderSwitchRequestSchema = z.object({
+  type: z.literal("agent.provider.switch.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  provider: AgentProviderSchema,
+  model: z.string().nullable().optional(),
+  modeId: z.string().nullable().optional(),
+  thinkingOptionId: z.string().nullable().optional(),
+  providerOptions: z.record(z.string(), z.unknown()).optional(),
+  text: z.string(),
+  messageId: z.string().min(1),
+  images: z.array(ImageAttachmentSchema).optional(),
+  attachments: AgentAttachmentsSchema,
+  // Switch when the running turn ends instead of now. Hosts before `features.agentMessageQueue`
+  // ignore it and refuse a running agent, so check the feature before sending it.
+  activeTurnBehavior: z.literal("queue").optional(),
 });
 
 export const UpdateAgentResponseMessageSchema = z.object({
@@ -4751,6 +4751,7 @@ export const ServerInfoStatusPayloadSchema = z
         agentProfiles: z.boolean().optional(),
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: z.boolean().optional(),
+        planReview: z.boolean().optional(),
         // COMPAT(networkTunnel): added in v0.17.6, remove gate after 2027-05-26.
         networkTunnel: z.boolean().optional(),
         // COMPAT(routedNetworkTunnel): added in v0.18.3, remove gate after 2027-06-01.
@@ -4762,8 +4763,6 @@ export const ServerInfoStatusPayloadSchema = z
         // Older hosts strip `role: "image"` from `uploaded_file` attachments and render them
         // as plain file-path text instead of vision blocks.
         uploadedImageAttachments: z.boolean().optional(),
-
-        planReview: z.boolean().optional(),
       })
       .optional(),
   })
