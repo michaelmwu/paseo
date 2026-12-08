@@ -627,6 +627,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const handleTimelineHistoryLoadError = useCallback(() => {
       toast?.error(t("agentStream.historyLoadFailed"));
     }, [t, toast]);
+    const handleMessageJumpError = useCallback(() => {
+      toast?.error(t("agentStream.messageJumpFailed"));
+    }, [t, toast]);
     // Chat find and the chat outline address messages, and an assistant message is a
     // group of block rows, so these hold message ids and never row ids. Only the head
     // changes per streamed delta, so the history set is keyed on mounted history alone.
@@ -1321,6 +1324,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         viewportRef={viewportRef}
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
+        onJumpError={handleMessageJumpError}
       >
         <ToolCallSheetProvider>
           <AssistantSelectionCopySurface style={stylesheet.container}>

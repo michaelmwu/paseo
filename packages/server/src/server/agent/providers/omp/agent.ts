@@ -2674,6 +2674,8 @@ export class OmpAgentSession implements AgentSession {
 }
 
 export class OmpAgentClient implements AgentClient {
+  // Audited: a history resume replays the stored conversation and releases what it started.
+  readonly readsHistoryWithoutSideEffects = true;
   readonly provider: AgentProvider = OMP_PROVIDER;
   readonly capabilities: AgentCapabilityFlags = withOmpCapabilities();
   readonly installation: AgentClientInstallation;
