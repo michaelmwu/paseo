@@ -26,6 +26,38 @@ beforeEach(async () => {
     );
 });
 
+it("hands a queued message to a busy modern host without interrupting or creating a local timeline entry", async () => {
+  const store = await import("./store");
+  const item = store.createPendingOutboxItem({
+    id: "offline-queued",
+    serverId: "host-1",
+    agentId: "agent-1",
+    text: "Later",
+    images: [],
+    attachments: [],
+    sendBehavior: "queue",
+    activeTurnBehavior: "interrupt",
+  });
+  await store.enqueueOutboxItem(item);
+  const client = {
+    ...idleClient(),
+    getLastServerInfoMessage: () => ({ features: { agentMessageQueue: true } }),
+    fetchAgent: vi.fn(async () => ({ agent: { status: "running" as const } })),
+  };
+  await (await import("./delivery")).drainPendingOutbox({ serverId: item.serverId, client });
+  expect(client.fetchAgent).not.toHaveBeenCalled();
+  expect(client.sendAgentMessage).toHaveBeenCalledWith(
+    item.agentId,
+    item.text,
+    expect.objectContaining({ activeTurnBehavior: "queue", messageId: item.id }),
+  );
+  expect(store.useOutboxStore.getState().items).toEqual([]);
+  const { useSessionStore } = await import("@/stores/session-store");
+  expect(
+    useSessionStore.getState().sessions[item.serverId]?.agentStreamTail.get(item.agentId) ?? [],
+  ).toEqual([]);
+});
+
 const idleClient = (sendAgentMessage = vi.fn(async () => ({}))) => ({
   sendAgentMessage,
   isConnected: true,
@@ -33,6 +65,16 @@ const idleClient = (sendAgentMessage = vi.fn(async () => ({}))) => ({
 });
 
 describe("offline message outbox", () => {
+  it("removes an optimistic direct send when the host defers it to its queue", async () => {
+    const { store, item } = await saveMessage("deferred-direct");
+    const client = idleClient(vi.fn(async () => ({ deliveryStatus: "queued" })));
+    await (await import("./delivery")).deliverOutboxItem({ item, client });
+    expect(store.useOutboxStore.getState().items).toEqual([]);
+    const { useSessionStore } = await import("@/stores/session-store");
+    expect(
+      useSessionStore.getState().sessions[item.serverId]?.agentStreamTail.get(item.agentId) ?? [],
+    ).toEqual([]);
+  });
   it("preserves messages saved concurrently by two independent app windows", async () => {
     const first = await import("./store");
     await first.hydrateOutbox();
@@ -198,7 +240,7 @@ describe("offline message outbox", () => {
     expect(second.useOutboxStore.getState().items).toMatchObject([
       { id: "message-1", status: "pending" },
     ]);
-    expect(second.getOutboxImageIds().has("photo-1")).toBe(true);
+    expect((await second.getOutboxImageIds()).has("photo-1")).toBe(true);
   });
 
   it("reconciles an interrupted send after reload without submitting it twice", async () => {
@@ -289,14 +331,17 @@ describe("offline message outbox", () => {
   });
 });
 
-async function saveMessage(id: string) {
+async function saveMessage(
+  id: string,
+  images: import("@/attachments/types").AttachmentMetadata[] = [],
+) {
   const store = await import("./store");
   const item = store.createPendingOutboxItem({
     id,
     serverId: "host-1",
     agentId: "agent-1",
     text: "Original prompt",
-    images: [],
+    images,
     attachments: [],
   });
   await store.enqueueOutboxItem(item);
@@ -401,7 +446,15 @@ it("queues a definite retry visibly while the agent is busy", async () => {
 });
 
 it("preserves the original wire image payload for read-only reconciliation after reload", async () => {
-  const { store, item } = await saveMessage("image-wire");
+  const { store, item } = await saveMessage("image-wire", [
+    {
+      id: "image",
+      mimeType: "image/png",
+      storageType: "native-file",
+      storageKey: "/photo",
+      createdAt: 1,
+    },
+  ]);
   const images = [{ data: "original-payload", mimeType: "image/png" }];
   let connected = true;
   const client = {

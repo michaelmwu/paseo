@@ -3,13 +3,24 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { ComposerSendClient } from "@/composer/actions";
+import { isQueuedDeliveryResult } from "@/composer/submission/model";
 import { createUserMessage } from "@/types/stream";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
-import { encodeAttachmentsForSend } from "@/attachments/service";
-import { removeOutboxItem, updateOutboxItem, useOutboxStore, type OutboxItem } from "./store";
+import { encodeAttachmentsForSend, prepareImageAttachmentsForSend } from "@/attachments/service";
+import { withDeliveryLock } from "./lock";
+import {
+  refreshOutbox,
+  removeOutboxItem,
+  updateOutboxItem,
+  useOutboxStore,
+  type OutboxItem,
+} from "./store";
 
 export type OutboxDeliveryClient = Pick<ComposerSendClient, "sendAgentMessage"> &
-  Partial<Pick<DaemonClient, "getAgentMessageDeliveryStatus">> & {
+  Partial<Pick<DaemonClient, "getAgentMessageDeliveryStatus" | "uploadFile">> & {
+    getLastServerInfoMessage?: () => {
+      features?: { agentMessageQueue?: boolean; uploadedImageAttachments?: boolean };
+    } | null;
     readonly isConnected: boolean;
     fetchAgent(agentId: string): Promise<{
       agent: Pick<AgentSnapshotPayload, "status" | "activeTurn">;
@@ -47,16 +58,17 @@ function beginOutboxSubmission(item: OutboxItem) {
           : {}),
       }),
     );
+    return submission;
   }
-  return submission;
 }
 
 function requestOptions(item: OutboxItem) {
+  const behavior = item.queuedOnHost ? ("queue" as const) : item.activeTurnBehavior;
   return {
     messageId: item.id,
-    ...(item.activeTurnBehavior ? { activeTurnBehavior: item.activeTurnBehavior } : {}),
+    ...(behavior ? { activeTurnBehavior: behavior } : {}),
     images: item.wireImages ?? [],
-    attachments: item.attachments,
+    attachments: item.wireAttachments ?? item.attachments,
   };
 }
 
@@ -69,6 +81,11 @@ function definitelyUnsent(error: unknown): boolean {
 }
 
 async function readyToDeliver(item: OutboxItem, client: OutboxDeliveryClient): Promise<boolean> {
+  if (
+    client.getLastServerInfoMessage?.()?.features?.agentMessageQueue &&
+    item.sendBehavior === "queue"
+  )
+    return client.isConnected;
   if (item.sendBehavior && item.sendBehavior !== "queue") return client.isConnected;
   const current = await client.fetchAgent(item.agentId);
   return (
@@ -96,7 +113,7 @@ export async function checkOutboxItem(input: {
     if (!client.getAgentMessageDeliveryStatus)
       throw new Error("Update the Paseo host to check message delivery status.");
     // New attempts retain the exact wire images. Legacy interrupted attempts may lack them.
-    if (!item.wireImages && item.images.length)
+    if (!item.wireImages && !item.wireAttachments && item.images.length)
       throw new Error(
         "Delivery is unconfirmed. The original image payload is unavailable; check the conversation.",
       );
@@ -131,26 +148,87 @@ export async function checkOutboxItem(input: {
   }
 }
 
-export async function deliverOutboxItem(input: {
+interface DeliveryInput {
   item: OutboxItem;
   client: OutboxDeliveryClient;
   encode?: (
     images: AttachmentMetadata[],
   ) => Promise<Array<{ data: string; mimeType: string }> | undefined>;
-}): Promise<boolean> {
+}
+function supportsHostQueue(client: OutboxDeliveryClient) {
+  return client.getLastServerInfoMessage?.()?.features?.agentMessageQueue === true;
+}
+async function prepareDelivery(item: OutboxItem, input: DeliveryInput) {
+  const { client } = input;
+  let images = item.wireImages;
+  let attachments = item.wireAttachments;
+  if (!images && !attachments) {
+    if (
+      item.images.length &&
+      !input.encode &&
+      client.uploadFile &&
+      client.getLastServerInfoMessage?.()?.features?.uploadedImageAttachments
+    ) {
+      const payload = await prepareImageAttachmentsForSend({
+        client: {
+          uploadFile: client.uploadFile.bind(client),
+          getLastServerInfoMessage: client.getLastServerInfoMessage.bind(client),
+        },
+        images: item.images,
+      });
+      if (payload.attachments?.length !== item.images.length)
+        throw new Error("Could not prepare every outbox attachment.");
+      attachments = [...item.attachments, ...payload.attachments];
+    } else {
+      images = (await (input.encode ?? encodeAttachmentsForSend)(item.images)) ?? [];
+      if (images.length !== item.images.length)
+        throw new Error("Could not read every outbox image.");
+      if (JSON.stringify(images).length > 512_000)
+        throw new Error("Update the host to send large saved images.");
+    }
+  }
+  const queuedOnHost =
+    item.queuedOnHost ?? (item.sendBehavior === "queue" && supportsHostQueue(client));
+  const prepared = { ...item, wireImages: images, wireAttachments: attachments, queuedOnHost };
+  await updateOutboxItem(item.id, (current) => ({
+    ...current,
+    wireImages: images,
+    wireAttachments: attachments,
+    queuedOnHost,
+    status: "sending",
+    error: undefined,
+  }));
+  return prepared;
+}
+export function deliverOutboxItem(input: DeliveryInput) {
+  return withDeliveryLock(input.item, async () => {
+    await refreshOutbox();
+    return deliverLocked(input);
+  });
+}
+function canStartDelivery(id: string, agentKey: string, client: OutboxDeliveryClient) {
+  return !inFlight.has(id) && !activeAgents.has(agentKey) && client.isConnected;
+}
+async function deliverLocked(input: DeliveryInput): Promise<boolean> {
   const { client } = input;
   // Read current persisted state so a stale Retry closure cannot resubmit an uncertain attempt.
   const storedItem = useOutboxStore
     .getState()
     .items.find((current) => current.id === input.item.id);
-  if (!storedItem) return false;
+  const first = useOutboxStore
+    .getState()
+    .items.find(
+      (row) => row.serverId === input.item.serverId && row.agentId === input.item.agentId,
+    );
+  if (!storedItem || first !== storedItem || ["checking", "sending"].includes(storedItem.status))
+    return false;
   let item: OutboxItem = storedItem;
   if (item.status === "needs_review" || item.status === "in_flight") {
     await checkOutboxItem({ item, client });
     return false;
   }
   const agentKey = `${item.serverId}:${item.agentId}`;
-  if (inFlight.has(item.id) || activeAgents.has(agentKey) || !client.isConnected) return false;
+  if (!canStartDelivery(item.id, agentKey, client)) return false;
   inFlight.add(item.id);
   activeAgents.add(agentKey);
   let invoked = false;
@@ -164,25 +242,16 @@ export async function deliverOutboxItem(input: {
       }));
       return false;
     }
-    const images =
-      item.wireImages ?? (await (input.encode ?? encodeAttachmentsForSend)(item.images)) ?? [];
-    // Persist the exact payload before any network effect, so recovery can verify its fingerprint.
-    item = { ...item, wireImages: images };
-    await updateOutboxItem(item.id, (current) => ({
-      ...current,
-      wireImages: images,
-      status: "sending",
-      error: undefined,
-    }));
+    item = await prepareDelivery(item, input);
     if (!useOutboxStore.getState().items.some((current) => current.id === item.id)) return false;
     if (!client.isConnected) {
       await updateOutboxItem(item.id, (current) => ({ ...current, status: "pending" }));
       return false;
     }
-    submission = beginOutboxSubmission(item);
+    if (!item.queuedOnHost) submission = beginOutboxSubmission(item);
     invoked = true;
-    await client.sendAgentMessage(item.agentId, item.text, requestOptions(item));
-    submission.accept(item.agentId, item.id);
+    const result = await client.sendAgentMessage(item.agentId, item.text, requestOptions(item));
+    settleOutboxSubmission(submission, item, result);
     await removeOutboxItem(item.id);
   } catch (error) {
     const failed = !invoked || definitelyUnsent(error);
@@ -199,6 +268,16 @@ export async function deliverOutboxItem(input: {
   }
   await checkLatestUncertainItem(item.id, client);
   return true;
+}
+
+function settleOutboxSubmission(
+  submission: ReturnType<typeof beginOutboxSubmission>,
+  item: OutboxItem,
+  result: unknown,
+) {
+  // A host can defer even a direct send. Only its queue should represent that message.
+  if (isQueuedDeliveryResult(result)) submission?.reject(item.agentId, item.id);
+  else submission?.accept(item.agentId, item.id);
 }
 
 async function checkLatestUncertainItem(id: string, client: OutboxDeliveryClient): Promise<void> {
@@ -228,18 +307,23 @@ export async function drainPendingOutbox(input: {
           (item.status === "in_flight" ||
             (input.checkUnknown !== false && item.status === "needs_review")),
       );
-    for (const item of uncertain) await checkOutboxItem({ item, client: input.client });
+    for (const item of uncertain)
+      await withDeliveryLock(item, async () => {
+        await refreshOutbox();
+        const latest = useOutboxStore.getState().items.find((row) => row.id === item.id);
+        if (latest && (latest.status === "in_flight" || latest.status === "needs_review"))
+          await checkOutboxItem({ item: latest, client: input.client });
+      });
     const deferredAgents = new Set<string>();
     while (input.client.isConnected) {
-      const next = useOutboxStore
-        .getState()
-        .items.find(
-          (item) =>
-            item.serverId === input.serverId &&
-            item.status === "pending" &&
-            !inFlight.has(item.id) &&
-            !deferredAgents.has(item.agentId),
+      const consideredAgents = new Set<string>();
+      const next = useOutboxStore.getState().items.find((item) => {
+        if (item.serverId !== input.serverId || consideredAgents.has(item.agentId)) return false;
+        consideredAgents.add(item.agentId);
+        return (
+          item.status === "pending" && !inFlight.has(item.id) && !deferredAgents.has(item.agentId)
         );
+      });
       if (!next) break;
       const attempted = await deliverOutboxItem({ item: next, client: input.client });
       if (!attempted || !next.sendBehavior || next.sendBehavior === "queue")
