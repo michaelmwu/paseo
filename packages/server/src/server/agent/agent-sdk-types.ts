@@ -910,6 +910,8 @@ export interface AgentSession {
   interrupt(): Promise<void>;
   /** A failed stop still owns a runtime even after its local turn ended. */
   hasPendingInterruptRecovery?(): boolean;
+  /** Forcibly terminate an unresponsive runtime when a graceful interrupt does not settle. */
+  forceInterrupt?(): Promise<void>;
   /** Stop one currently owned background item and wait for provider confirmation. */
   stopBackgroundWork?(id: string): Promise<void>;
   /** True only when releasing this runtime loses no background work or pending replies.

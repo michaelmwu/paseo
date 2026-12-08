@@ -239,15 +239,20 @@ export class CodexAppServerClient {
   private unexpectedTerminationHandler: UnexpectedTerminationHandler | null = null;
   private nextId = 1;
   private disposed = false;
+  private exited = false;
   private disposal: Promise<void> | null = null;
   private readonly descendants = new CapturedProcessDescendants();
   private stderrBuffer = "";
+
+  private readonly ownsProcessGroup: boolean;
 
   constructor(
     private readonly child: ChildProcessWithoutNullStreams,
     private readonly logger: Logger,
     private readonly getTraceContext: () => CodexAppServerTraceContext = () => ({}),
+    options: { ownsProcessGroup?: boolean } = {},
   ) {
+    this.ownsProcessGroup = options.ownsProcessGroup ?? false;
     // Split only on LF: U+2028/U+2029 are valid raw characters inside Codex JSON.
     const reader = new ProviderLineReader(
       CODEX_PROVIDER_LINE_BYTES,
@@ -287,12 +292,10 @@ export class CodexAppServerClient {
       if (!isInitializing()) this.terminateAfterStreamFailure(error);
     });
 
+    let crashContext: CodexAppServerTraceContext | undefined;
     const reportExit = (code: number | null, signal: NodeJS.Signals | null) => {
       if (this.disposed) return;
-      this.logger.error(
-        { ...this.getTraceContext(), pid: child.pid, code, signal, stderr: this.stderrBuffer },
-        "Codex app-server terminated unexpectedly",
-      );
+      crashContext = this.getTraceContext();
       this.handleUnexpectedTermination(
         new CodexAppServerExitError({
           exitCode: code,
@@ -302,11 +305,22 @@ export class CodexAppServerClient {
       );
     };
     child.on("exit", (code, signal) => {
+      this.exited = true;
       // Startup retries need complete diagnostics. Node drains the child's
       // stdio before close, but exit can precede the final stderr data.
       if (!isInitializing()) reportExit(code, signal);
     });
-    child.on("close", reportExit);
+    child.on("close", (code, signal) => {
+      reportExit(code, signal);
+      if (!crashContext) return;
+      // Stderr drains after exit; keep the context captured before the turn failed.
+      const context = crashContext;
+      crashContext = undefined;
+      this.logger.error(
+        { ...context, pid: child.pid, code, signal, stderr: this.stderrBuffer },
+        "Codex app-server terminated unexpectedly",
+      );
+    });
   }
 
   setUnexpectedTerminationHandler(handler: UnexpectedTerminationHandler): void {
@@ -381,9 +395,11 @@ export class CodexAppServerClient {
     } catch {
       // ignore
     }
+    if (this.exited && !this.ownsProcessGroup) return;
     const result = await terminateWithTreeKill(this.child, {
       gracefulTimeoutMs: APP_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT_MS,
       forceTimeoutMs: APP_SERVER_FORCE_SHUTDOWN_TIMEOUT_MS,
+      ownsProcessGroup: this.ownsProcessGroup,
       onForceSignal: () => {
         this.logger.warn(
           { timeoutMs: APP_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT_MS },
