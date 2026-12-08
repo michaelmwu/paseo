@@ -6290,7 +6290,7 @@ export class AgentManager {
     run: NonNullable<ReturnType<AgentRunState["getRun"]>>,
   ): Promise<void> {
     const agentId = agent.id;
-    const runTurnId = this.runs.getTurnId(agentId);
+    const runTurnId = this.runs.getTurnId(agent.id);
     if (runTurnId) {
       this.logger.warn(
         { agentId: agent.id, turnId: runTurnId, kind: run.kind },
@@ -6325,13 +6325,10 @@ export class AgentManager {
       { agentId: agent.id, kind: run.kind },
       "cancelAgentRun: acknowledged turn still active after timeout, force-canceling",
     );
-    await this.queueSessionOperation(agentId, async () => {
-      if (this.runs.getRun(agentId) !== run) return;
-      await this.dispatchSessionEvent(agent, {
-        type: "turn_canceled",
-        provider: agent.provider,
-        reason: "interrupted",
-      });
+    await this.dispatchSessionEvent(agent, {
+      type: "turn_canceled",
+      provider: agent.provider,
+      reason: "interrupted",
     });
   }
 
