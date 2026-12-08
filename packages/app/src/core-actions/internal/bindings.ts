@@ -212,40 +212,40 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Alt+Shift+Digit",
     when: { desktop: false, commandCenter: false },
   },
-  // --- Workspace relative navigation ---
+  // --- Workspace visit history ---
   {
     id: "workspace-navigate-relative-cmd-left-mac",
-    actionId: "paseo/workspace.previous",
+    actionId: "paseo/workspace.history.back",
     combo: "Cmd+[",
     when: { mac: true, desktop: true, commandCenter: false },
   },
   {
     id: "workspace-navigate-relative-ctrl-left-non-mac",
-    actionId: "paseo/workspace.previous",
+    actionId: "paseo/workspace.history.back",
     combo: "Ctrl+[",
     when: { mac: false, desktop: true, commandCenter: false, terminal: false },
   },
   {
     id: "workspace-navigate-relative-cmd-right-mac",
-    actionId: "paseo/workspace.next",
+    actionId: "paseo/workspace.history.forward",
     combo: "Cmd+]",
     when: { mac: true, desktop: true, commandCenter: false },
   },
   {
     id: "workspace-navigate-relative-ctrl-right-non-mac",
-    actionId: "paseo/workspace.next",
+    actionId: "paseo/workspace.history.forward",
     combo: "Ctrl+]",
     when: { mac: false, desktop: true, commandCenter: false, terminal: false },
   },
   {
     id: "workspace-navigate-relative-alt-left-web",
-    actionId: "paseo/workspace.previous",
+    actionId: "paseo/workspace.history.back",
     combo: "Alt+[",
     when: { desktop: false, commandCenter: false },
   },
   {
     id: "workspace-navigate-relative-alt-right-web",
-    actionId: "paseo/workspace.next",
+    actionId: "paseo/workspace.history.forward",
     combo: "Alt+]",
     when: { desktop: false, commandCenter: false },
   },

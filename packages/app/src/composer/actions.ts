@@ -1,3 +1,5 @@
+import { isQueuedDeliveryResult } from "@/composer/submission/model";
+import { ComposerMessageSubmissionError } from "@/composer/submission/error";
 import type { SelectedFile } from "@/attachments/selected-file";
 import { prepareImageAttachmentsForSend, withRetainedAttachments } from "@/attachments/service";
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
@@ -96,6 +98,7 @@ export interface ComposerCancelClient {
 }
 
 export interface MessageSubmissionWriter {
+  release?: (agentId: string, clientMessageId: string) => void;
   begin: (
     agentId: string,
     message: UserMessageItem,
@@ -189,12 +192,11 @@ export interface CancelComposerAgentInput {
   client: ComposerCancelClient | null;
   agentId: string;
   isAgentRunning: boolean;
-  isCancellingAgent: boolean;
   isConnected: boolean;
 }
 
 export function cancelComposerAgent(input: CancelComposerAgentInput): Promise<void> | null {
-  if (!input.isAgentRunning || input.isCancellingAgent) return null;
+  if (!input.isAgentRunning) return null;
   if (!input.isConnected || !input.client) return null;
   try {
     return Promise.resolve(input.client.cancelAgent(input.agentId));
@@ -243,13 +245,13 @@ function buildPendingProviderSwitch(
   });
 }
 
-function isQueuedDeliveryResult(result: unknown): boolean {
-  return (
-    typeof result === "object" &&
-    result !== null &&
-    "deliveryStatus" in result &&
-    result.deliveryStatus === "queued"
-  );
+async function handleProviderSwitchSubmissionError(
+  input: DispatchComposerAgentMessageInput,
+  error: unknown,
+) {
+  if (error instanceof AgentProviderSwitchError && error.agent) {
+    await input.onProviderSwitchCommitted?.(error.agent);
+  }
 }
 
 export async function dispatchComposerAgentMessage(
@@ -313,10 +315,12 @@ export async function dispatchComposerAgentMessage(
     input.submission.accept(input.agentId, clientMessageId);
   } catch (error) {
     input.submission.reject(input.agentId, clientMessageId);
-    if (error instanceof AgentProviderSwitchError && error.agent) {
-      await input.onProviderSwitchCommitted?.(error.agent);
-    }
-    throw error;
+    await handleProviderSwitchSubmissionError(input, error);
+    throw new ComposerMessageSubmissionError({
+      clientMessageId,
+      message: error instanceof Error ? error.message : i18n.t("composer.errors.failedToSend"),
+      cause: error,
+    });
   }
 }
 

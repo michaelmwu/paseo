@@ -131,7 +131,7 @@ test("rewind removes only questions outside the remaining history, including aft
     metadata = session.describePersistence()!.metadata;
     expect(metadata.asyncQuestions).toEqual(
       records.slice(0, 2).map((record) => ({
-        resolution: record.resolution,
+        resolution: record.resolution ? "answered" : undefined,
         item: {
           type: "agentMessage",
           id: record.item.id,
@@ -262,7 +262,7 @@ test("manager snapshots capture pending and answered question state before the t
           delivery: "async",
           questions: questionItem.questions,
         },
-        resolution: ["Green"],
+        resolution: "answered",
       },
     ]);
   } finally {
@@ -370,6 +370,86 @@ test.each(["0", "Question 1"])(
   },
 );
 
+test("shows an async question, keeps streaming, and delivers its answer without interrupting", async () => {
+  const { session, appServer, events, ask, say } = await setup();
+  try {
+    await ask();
+    const [permission] = session.getPendingPermissions();
+    expect(permission).toMatchObject({
+      kind: "question",
+      input: {
+        questions: [
+          {
+            header: "Question 1",
+            question: "Which color?",
+            isOther: true,
+            options: [{ label: "Blue" }, { label: "Green" }],
+          },
+        ],
+      },
+    });
+    await say("I am still inspecting the project.");
+    expect(
+      events.some(
+        (event) =>
+          event.type === "timeline" &&
+          event.item.type === "assistant_message" &&
+          event.item.text.includes("still inspecting"),
+      ),
+    ).toBe(true);
+    const privateAnswer = {
+      behavior: "allow" as const,
+      updatedInput: { answers: { "Question 1": "private-answer" } },
+    };
+    await session.respondToPermission(permission.id, privateAnswer);
+    expect(session.getPendingPermissions()).toEqual([]);
+    expect(session.describePersistence()?.metadata?.asyncQuestions).toEqual([
+      {
+        item: {
+          type: "agentMessage",
+          id: questionItem.id,
+          delivery: "async",
+          questions: questionItem.questions,
+        },
+        resolution: "answered",
+      },
+    ]);
+    expect(
+      events.findLast(
+        (event) =>
+          event.type === "timeline" &&
+          event.item.type === "tool_call" &&
+          event.item.callId === questionItem.id,
+      ),
+    ).toMatchObject({
+      item: { detail: { text: "Which color?\nBlue, Green\n\nAnswered in chat" } },
+    });
+    expect(appServer.requests().filter((request) => request.method === "turn/steer")).toMatchObject(
+      [
+        {
+          params: {
+            expectedTurnId: "native-turn",
+            clientUserMessageId: expect.any(String),
+            input: [
+              { type: "text", text: expect.stringContaining("Which color?\nprivate-answer") },
+            ],
+          },
+        },
+      ],
+    );
+    expect(appServer.requests().filter((request) => request.method === "turn/interrupt")).toEqual(
+      [],
+    );
+    expect(
+      events.some(
+        (event) => event.type === "permission_resolved" && event.requestId === permission.id,
+      ),
+    ).toBe(true);
+  } finally {
+    await session.close();
+  }
+});
+
 test("keeps a failed answer pending for retry", async () => {
   const { session, ask } = await setup(undefined, true);
   try {
@@ -394,8 +474,10 @@ test("Stop dismisses async questions before cancellation and keeps them dismisse
         metadata = first.session.describePersistence()!.metadata;
       }
     });
-    await first.session.interrupt();
+    const interrupted = first.session.interrupt();
+    await first.appServer.waitForRequest("turn/interrupt");
     await first.finish("interrupted");
+    await interrupted;
     expect(first.session.getPendingPermissions()).toEqual([]);
     expect(metadata?.asyncQuestions).toEqual([
       expect.objectContaining({ resolution: "dismissed" }),
