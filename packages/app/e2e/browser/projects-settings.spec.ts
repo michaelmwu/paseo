@@ -183,33 +183,6 @@ function blockClipboardWrites(): void {
   };
 }
 
-async function installFinderTarget(
-  page: Page,
-  open: (input: OpenDesktopTargetInput) => void,
-): Promise<void> {
-  await page.exposeFunction("openTestFinderTarget", open);
-  await page.evaluate(() => {
-    const desktop = window.paseoDesktop;
-    if (!desktop) throw new Error("Test desktop bridge is missing");
-    const openTarget = (
-      window as typeof window & {
-        openTestFinderTarget: (input: OpenDesktopTargetInput) => Promise<void>;
-      }
-    ).openTestFinderTarget;
-    desktop.editor = {
-      listTargets: async () => [
-        {
-          id: "finder",
-          label: "Finder",
-          kind: "file-manager",
-          icon: { kind: "symbol", name: "folder" },
-        },
-      ],
-      openTarget,
-    };
-  });
-}
-
 async function addProjectFromSidebar(page: Page, projectPath: string): Promise<string> {
   await openAddProjectFlow(page);
 
@@ -250,12 +223,17 @@ test.describe("Projects settings", () => {
   }) => {
     const opened: OpenDesktopTargetInput[] = [];
     let failOpen = false;
-    await installLocalDesktopHost(page, editableProject.path);
-    await openProjects(page);
-    await installFinderTarget(page, (target) => {
-      if (failOpen) throw new Error("Unable to open directory");
-      opened.push(target);
+    await installLocalDesktopHost(page, editableProject.path, {
+      fileManager: {
+        id: "finder",
+        label: "Finder",
+        onOpen(target) {
+          if (failOpen) throw new Error("Unable to open directory");
+          opened.push(target);
+        },
+      },
     });
+    await openProjects(page);
     await openProjectSettings(page, editableProject.name);
 
     const details = page.getByTestId("project-details-section");
@@ -283,11 +261,17 @@ test.describe("Projects settings", () => {
     page,
     editableProject,
   }) => {
-    await installLocalDesktopHost(page, editableProject.path, { serverId: "srv_other_desktop" });
-    await openProjects(page);
-    await installFinderTarget(page, () => {
-      throw new Error("Should not open a path from a remote host");
+    await installLocalDesktopHost(page, editableProject.path, {
+      serverId: "srv_other_desktop",
+      fileManager: {
+        id: "finder",
+        label: "Finder",
+        onOpen() {
+          throw new Error("Should not open a path from a remote host");
+        },
+      },
     });
+    await openProjects(page);
     await openProjectSettings(page, editableProject.name);
 
     const details = page.getByTestId("project-details-section");
