@@ -198,6 +198,7 @@ interface WorkspaceRows {
 function useWorkspaceRows(
   open: boolean,
   archivedWorkspaces: readonly ArchivedWorkspace[],
+  canRevealProjects: boolean,
 ): WorkspaceRows {
   const { t } = useTranslation();
   const sidebarView = useSidebarViewSelection();
@@ -333,14 +334,14 @@ function useWorkspaceRows(
 
   const projectRows = useMemo(
     () =>
-      open
+      open && canRevealProjects
         ? projectSearchContributions(projects, t("settings.projects"), (project) => {
             clearCommandCenterFocusRestoreElement();
             if (selectedView !== "default") selectView("default");
             revealSidebarProject(project, projects);
           })
         : [],
-    [open, projects, selectedView, selectView, t],
+    [open, canRevealProjects, projects, selectedView, selectView, t],
   );
 
   return {
@@ -487,6 +488,7 @@ function useCommandCenterState(
   listMetrics: CommandCenterListMetrics,
   interaction: CommandCenterInteraction,
   getInputHandle: () => EditingTextInputHandle | null,
+  canRevealProjects: boolean,
 ): CommandCenterState {
   const actionRegistry = useActionRegistry();
   const { t } = useTranslation();
@@ -540,7 +542,7 @@ function useCommandCenterState(
     listing: open && isArchivedSublist,
     showBackground,
   });
-  const workspaceRows = useWorkspaceRows(open, archived.workspaces);
+  const workspaceRows = useWorkspaceRows(open, archived.workspaces, canRevealProjects);
   const [rankWorkspaces] = useState(createWorkspaceRanker);
   const currentWorkspaceId = activeWorkspace
     ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
@@ -1210,7 +1212,7 @@ const TAB_PLACEHOLDER_KEYS = {
   actions: "shell.commandCenter.actionPlaceholder",
 } as const satisfies Record<CommandCenterTab, string>;
 
-export function CommandCenter() {
+export function CommandCenter({ canRevealProjects }: { canRevealProjects: boolean }) {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const listRef = useRef<FlatList<CommandCenterListRow>>(null);
@@ -1232,6 +1234,7 @@ export function CommandCenter() {
     isCompact ? COMMAND_CENTER_LIST_METRICS.compact : COMMAND_CENTER_LIST_METRICS.desktop,
     interaction,
     getInputHandle,
+    canRevealProjects,
   );
   const modalLayer = useGlobalOverlayLayer("modal", state.open);
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({

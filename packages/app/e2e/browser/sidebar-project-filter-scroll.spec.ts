@@ -306,3 +306,23 @@ test("Cmd-K shows the project overlay when Explorer leaves too little room for a
     await subject.cleanup();
   }
 });
+
+test("Cmd-K in Settings offers matching workspaces and omits project jumps", async ({ page }) => {
+  const subject = await seedWorkspace({ repoPrefix: "settings-jump-" });
+  try {
+    await page.goto("/settings/appearance");
+    await expect(page.getByTestId("settings-detail-pane")).toBeVisible();
+    await openCommandCenterWithShortcut(page);
+    const panel = page.getByTestId("command-center-panel");
+    await panel.getByTestId("command-center-input").fill(path.basename(subject.repoPath));
+    const workspace = panel.getByTestId(
+      `command-center-workspace-${getServerId()}:${subject.workspaceId}`,
+    );
+    await expect(workspace).toBeVisible();
+    await expect(panel.locator('[data-testid^="command-center-project-"]')).toHaveCount(0);
+    await workspace.click();
+    await expect(page).toHaveURL(new RegExp(subject.workspaceId));
+  } finally {
+    await subject.cleanup();
+  }
+});

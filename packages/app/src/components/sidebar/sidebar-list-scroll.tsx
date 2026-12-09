@@ -21,6 +21,7 @@ import {
 import { createStore } from "zustand/vanilla";
 import { NestableScrollContainer } from "react-native-draggable-flatlist";
 import { StyleSheet } from "react-native-unistyles";
+import { useSidebarJump } from "./sidebar-jump";
 import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
 import { getScrollOffsetToRevealItem } from "@/components/ui/scroll-reveal";
 import { isNative } from "@/constants/platform";
@@ -71,7 +72,12 @@ export function useSidebarRevealRow(key: string, dragRef?: (node: unknown) => vo
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(async () => {
         const view = node.current;
-        const current = () => active && node.current === view && readTarget() === target;
+        // A newer jump may already be queued before the panel commits its new target.
+        const current = () =>
+          active &&
+          node.current === view &&
+          readTarget() === target &&
+          !useSidebarJump.getState().pending;
         if (view && !target.complete && (await reveal(view, current))) target.complete = true;
       });
     };
@@ -245,6 +251,7 @@ export function SidebarListScroll({
   const scrollRef = useRef<ScrollView>(null);
   const extent = useRowsPastBottomReporter();
   const bottomOverlap = useContext(BottomOverlapContext);
+  const overlapRef = useRef(bottomOverlap);
   const overlapStyle = useMemo(() => ({ height: bottomOverlap }), [bottomOverlap]);
   const {
     scrolledTo,
@@ -256,20 +263,28 @@ export function SidebarListScroll({
   // Opening a workspace can resize the list again after the row first appears (e.g. Archived
   // measures its footer). Keep that row visible across the resize until the user scrolls away.
   const lastReveal = useRef<{ block: View; current: () => boolean; offset: number } | null>(null);
+  const measurement = useRef(0);
   const reveal = useCallback(
     async (block: View, isCurrent?: () => boolean) => {
+      const revision = ++measurement.current;
       const [viewport, content, group] = await Promise.all([
         measure(viewportRef.current),
         measure(contentRef.current),
         measure(block),
       ]);
-      if (!viewport?.height || !content || !group?.height || (isCurrent && !isCurrent()))
+      if (
+        revision !== measurement.current ||
+        !viewport?.height ||
+        !content ||
+        !group?.height ||
+        (isCurrent && !isCurrent())
+      )
         return false;
       const offset = viewport.y - content.y;
       const next = isCurrent
         ? getScrollOffsetToRevealItem({
             currentOffset: offset,
-            viewportHeight: Math.max(0, viewport.height - bottomOverlap),
+            viewportHeight: Math.max(0, viewport.height - overlapRef.current),
             itemTop: group.y - content.y,
             itemHeight: group.height,
           })
@@ -285,39 +300,47 @@ export function SidebarListScroll({
       }
       return true;
     },
-    [scrolledTo, bottomOverlap],
+    [scrolledTo],
   );
+
+  const followLastReveal = useCallback(() => {
+    const last = lastReveal.current;
+    if (last?.current()) void reveal(last.block, last.current);
+  }, [reveal]);
+  useLayoutEffect(() => {
+    const previous = overlapRef.current;
+    overlapRef.current = bottomOverlap;
+    if (bottomOverlap > previous) followLastReveal();
+  }, [bottomOverlap, followLastReveal]);
 
   const onNativeContentSizeChange = useCallback(
     (width: number, height: number) => {
       reportContentSize(width, height);
       // As the native window fills around a distant destination, measured cells replace
       // estimated spacer heights. Re-check the row until the user takes over the scroll.
-      const last = lastReveal.current;
-      if (last?.current()) void reveal(last.block, last.current);
+      followLastReveal();
     },
-    [reportContentSize, reveal],
+    [reportContentSize, followLastReveal],
   );
   const stopFollowing = useCallback(() => {
+    ++measurement.current;
     lastReveal.current = null;
   }, []);
 
   const onViewportLayout = useCallback(
     (event: LayoutChangeEvent) => {
       reportViewport(event);
-      const last = lastReveal.current;
-      if (last?.current()) void reveal(last.block, last.current);
+      followLastReveal();
     },
-    [reportViewport, reveal],
+    [reportViewport, followLastReveal],
   );
   const onScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const last = lastReveal.current;
-      if (last && Math.abs(event.nativeEvent.contentOffset.y - last.offset) > 1)
-        lastReveal.current = null;
+      if (last && Math.abs(event.nativeEvent.contentOffset.y - last.offset) > 1) stopFollowing();
       reportScroll(event);
     },
-    [reportScroll],
+    [reportScroll, stopFollowing],
   );
 
   const content = (

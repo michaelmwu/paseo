@@ -569,7 +569,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
         <WorkspaceArchiveUndoShortcutHost />
-        <CommandCenter />
+        <CommandCenter canRevealProjects={chromeEnabled} />
         <WorkspaceSwitcherHud />
         <AddProjectFlowHost />
         <HostChooserModal />

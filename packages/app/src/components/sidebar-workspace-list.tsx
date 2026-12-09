@@ -1,4 +1,4 @@
-import { useSidebarJump } from "./sidebar/sidebar-jump";
+import { takeSidebarJump, useSidebarJump } from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import { SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
@@ -2033,19 +2033,12 @@ export function SidebarWorkspaceList({
       return;
     }
     if (!pending) return;
-    if (pending.kind === "project") {
-      if (groupMode !== "project") return;
-      revealStore.setState({
-        request: { key: `project:${pending.key}`, projectKey: pending.key, complete: false },
-      });
-      useSidebarJump.setState({ pending: null });
-      return;
-    }
-    if (workspaceKey !== pending.key || !targetWorkspace) return;
-    useSidebarJump.setState({ pending: null });
-    revealStore.setState({
-      request: { key: `workspace:${workspaceKey}`, projectKey, complete: false },
+    const revealed = takeSidebarJump(pending, revealStore, {
+      groupMode,
+      visibleWorkspaceKey: targetWorkspace ? workspaceKey : null,
+      projectKey,
     });
+    if (!revealed || pending.kind === "project") return;
     const sections = useSidebarCollapsedSectionsStore.getState();
     if (pinned) {
       if (sections.collapsedPinned) sections.togglePinnedCollapsed();
