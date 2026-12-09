@@ -2984,7 +2984,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
           result.exitCode === 0 && !result.truncated
             ? new Set(
                 result.stdout
-                  .split("\n")
+                  .split(/\r?\n/)
                   .filter((ref) => ref.startsWith(prefix))
                   .map((ref) => ref.slice(prefix.length)),
               )
