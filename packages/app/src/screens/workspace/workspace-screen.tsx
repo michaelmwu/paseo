@@ -2918,11 +2918,15 @@ function WorkspaceScreenContent({
     workspaceKey: persistenceKey,
   });
 
-  const workspaceRunControls = resolveWorkspaceRunControls({
-    scriptCount: workspaceScripts.length,
-    launches: workspaceLaunches,
-    launchManagementAvailable: workspaceLaunchManagementAvailable,
-  });
+  const workspaceRunControls = useMemo(
+    () =>
+      resolveWorkspaceRunControls({
+        scriptCount: workspaceScripts.length,
+        launches: workspaceLaunches,
+        launchManagementAvailable: workspaceLaunchManagementAvailable,
+      }),
+    [workspaceScripts.length, workspaceLaunches, workspaceLaunchManagementAvailable],
+  );
   const explorerControls = useWorkspaceExplorerControls({
     hasWorkspace: !!workspaceDirectory,
     compact: isMobile,

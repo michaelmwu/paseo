@@ -51,6 +51,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useToast } from "@/contexts/toast-context";
 import { forgeFromRemoteUrl } from "@/git/forge";
 import { buildForgeRepositoryUrl } from "@/git/forge-url";
+import { useCheckoutGitActionsStore } from "@/git/actions-store";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -384,11 +385,17 @@ function ProjectDetailsGroup({ selectedHost }: { selectedHost: ProjectHostEntry 
     serverId,
     cwd: repoRoot,
   });
-  // Project roots without an active workspace do not receive checkout status pushes.
+  const supportsCheckoutRefresh = useHostFeature(serverId, "checkoutRefresh");
+  const refreshCheckout = useCheckoutGitActionsStore((state) => state.refresh);
+  // Project roots can be unobserved, leaving a cached remote URL on the host.
   useFocusEffect(
     useCallback(() => {
-      void refetchCheckoutStatus({ cancelRefetch: false });
-    }, [refetchCheckoutStatus]),
+      if (supportsCheckoutRefresh) {
+        void refreshCheckout({ serverId, cwd: repoRoot }).catch(() => undefined);
+      } else {
+        void refetchCheckoutStatus({ cancelRefetch: false });
+      }
+    }, [refetchCheckoutStatus, refreshCheckout, repoRoot, serverId, supportsCheckoutRefresh]),
   );
   const repositoryUrl = status?.isGit
     ? buildForgeRepositoryUrl(forgeFromRemoteUrl(status.remoteUrl), status)
