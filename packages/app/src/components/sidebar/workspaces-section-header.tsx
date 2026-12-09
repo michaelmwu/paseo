@@ -1,4 +1,4 @@
-import { Text, View } from "react-native";
+import { Text, View, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import {
   SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE,
@@ -7,17 +7,26 @@ import {
 import { trailingRailMargin } from "@/components/sidebar/sidebar-metrics";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isWeb } from "@/constants/platform";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+
+const stickyPosition = { position: "sticky", top: 0 } as unknown as ViewStyle;
 
 /**
  * The Workspaces section header. It carries the display menu, which is the way back out of a
  * filter, so a list that a filter emptied still shows it. `ruled` is false when nothing sits
  * above it in the list and the nav separator already draws the line.
  */
-export function WorkspacesSectionHeader({ ruled }: { ruled: boolean }) {
+export function WorkspacesSectionHeader({
+  ruled,
+  sticky = false,
+}: {
+  ruled: boolean;
+  sticky?: boolean;
+}) {
   const collapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedWorkspaces);
   const toggle = useSidebarCollapsedSectionsStore((state) => state.toggleWorkspacesCollapsed);
-  return (
+  const header = (
     <SidebarSectionHeader
       title="Workspaces"
       collapsed={collapsed}
@@ -26,6 +35,11 @@ export function WorkspacesSectionHeader({ ruled }: { ruled: boolean }) {
       testID="sidebar-workspaces-section-header"
       actions={displayMenuAction}
     />
+  );
+  return isWeb && sticky ? (
+    <View style={[styles.stickySurface, stickyPosition]}>{header}</View>
+  ) : (
+    header
   );
 }
 
@@ -48,6 +62,12 @@ function DisplayMenuAction() {
 const displayMenuAction = <DisplayMenuAction />;
 
 const styles = StyleSheet.create((theme) => ({
+  stickySurface: {
+    zIndex: 1,
+    marginHorizontal: -theme.spacing[2],
+    paddingHorizontal: theme.spacing[2],
+    backgroundColor: theme.colors.surfaceSidebar,
+  },
   // The menu's icon sits on the trailing glyph rail with the group chevrons and row kebabs.
   railSlot: {
     marginRight: trailingRailMargin({
