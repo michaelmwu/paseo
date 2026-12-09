@@ -1398,21 +1398,6 @@ export class AgentMessageSendError extends Error {
 }
 class DaemonClientClosedError extends Error {}
 
-export class DaemonConnectionError extends Error {
-  readonly serverId?: string;
-  readonly outcome?: "unknown";
-  constructor(
-    message: string,
-    readonly code: "DAEMON_CONNECTION_LOST" | "DAEMON_REQUEST_TIMEOUT" = "DAEMON_CONNECTION_LOST",
-    context?: { serverId?: string; outcome?: "unknown"; cause?: Error },
-  ) {
-    super(message, context?.cause ? { cause: context.cause } : undefined);
-    this.serverId = context?.serverId;
-    this.outcome = context?.outcome;
-    this.name = "DaemonConnectionError";
-  }
-}
-
 /** Creation failed locally before handing any creation to the transport. */
 export class CreationNotSentError extends Error {
   constructor(cause: unknown) {
@@ -1490,6 +1475,7 @@ const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
 const RECENT_PROVIDER_SESSIONS_TIMEOUT_MS = 100_000;
 
 // A send waits for host preparation and provider admission (Codex alone allows 90s).
+const AGENT_QUEUE_PROMOTE_TIMEOUT_MS = 150_000;
 const AGENT_MESSAGE_ACK_TIMEOUT_MS = 180_000;
 const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
@@ -4961,7 +4947,7 @@ export class DaemonClientCore {
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.promote.response">({
         requestId: options.requestId,
-        timeout: options.timeout ?? SEND_AGENT_MESSAGE_TIMEOUT_MS,
+        timeout: options.timeout ?? AGENT_QUEUE_PROMOTE_TIMEOUT_MS,
         message: {
           type: "agent.queue.promote.request",
           agentId,
