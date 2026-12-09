@@ -4,7 +4,7 @@ import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useScheduleMutations } from "@/hooks/use-schedule-mutations";
-import { useHostSchedules } from "@/hooks/use-schedules";
+import { useSchedules } from "@/hooks/use-schedules";
 import { useHostFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 
@@ -58,18 +58,27 @@ function QuotaResetActions({
   resetsAt,
 }: QuotaResetCalloutProps & { messageId: string; resetsAt: number }) {
   const { t, i18n } = useTranslation();
-  const { loadState, isError, refetch } = useHostSchedules(serverId);
+  const { loadState, hostWarnings, isError, refetch } = useSchedules();
+  const hostWarning = hostWarnings.find((warning) => warning.serverId === serverId);
+  const loadFailed = isError || hostWarning?.reason === "request-failed";
+  const loaded = loadState.status === "loaded" && !hostWarning;
   const { createSchedule, deleteSchedule, isCreating, isDeleting } = useScheduleMutations({
     serverId,
   });
   const [actionFailed, setActionFailed] = useState(false);
   const schedule =
     loadState.status === "loaded"
-      ? loadState.data.find((item) => item.quotaReset?.messageId === messageId)
+      ? loadState.data.find(
+          (item) =>
+            item.serverId === serverId &&
+            item.target.type === "agent" &&
+            item.target.agentId === agentId &&
+            item.quotaReset?.messageId === messageId,
+        )
       : undefined;
   const onPress = useCallback(() => {
     setActionFailed(false);
-    if (isError) {
+    if (loadFailed) {
       refetch();
       return;
     }
@@ -86,14 +95,14 @@ function QuotaResetActions({
           maxRuns: 1,
         });
     void operation.catch(() => setActionFailed(true));
-  }, [agentId, createSchedule, deleteSchedule, isError, messageId, refetch, schedule]);
+  }, [agentId, createSchedule, deleteSchedule, loadFailed, messageId, refetch, schedule]);
 
   if (schedule?.status === "completed" || (!schedule && resetsAt <= Date.now())) return null;
   const time = new Intl.DateTimeFormat(i18n.language, {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(schedule?.quotaReset ? Date.parse(schedule.quotaReset.runAt) : resetsAt);
-  const error = actionFailed || isError;
+  const error = actionFailed || loadFailed;
   const action = schedule ? "common.actions.cancel" : "composer.quotaReset.action";
   return (
     <Alert
@@ -105,12 +114,10 @@ function QuotaResetActions({
         variant="secondary"
         size="sm"
         onPress={onPress}
-        disabled={
-          !connected || (!isError && loadState.status !== "loaded") || isCreating || isDeleting
-        }
+        disabled={!connected || (!loadFailed && !loaded) || isCreating || isDeleting}
         testID="composer-quota-reset"
       >
-        {t(isError ? "common.actions.retry" : action)}
+        {t(loadFailed ? "common.actions.retry" : action)}
       </Button>
     </Alert>
   );
