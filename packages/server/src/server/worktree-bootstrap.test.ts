@@ -18,7 +18,6 @@ import {
   releaseWorkspaceServicePortPlan,
 } from "./workspace-service-port-registry.js";
 import { WorkspaceRuntimeEnvironmentService } from "./workspace-runtime-environment.js";
-import { ScriptRouteStore } from "./script-proxy.js";
 import { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
 import {
   createWorktree as createWorktreePrimitive,
@@ -442,7 +441,7 @@ describe("runWorktreeAutoTerminals", () => {
     commitPaseoConfig({ scripts }, message);
   }
 
-  it("spawns plain scripts in persistent shell terminals without env injection", async () => {
+  it("spawns plain scripts in persistent shell terminals without env injection or routes", async () => {
     commitPaseoScripts({
       web: {
         command: "npm run dev",
@@ -490,7 +489,6 @@ describe("runWorktreeAutoTerminals", () => {
       },
     });
 
-    const routeStore = new ScriptRouteStore();
     const runtimeStore = new WorkspaceScriptRuntimeStore();
     const createTerminalCalls: CreateTerminalCall[] = [];
     const terminalRecords: StubTerminalRecord[] = [];
@@ -513,11 +511,8 @@ describe("runWorktreeAutoTerminals", () => {
     await spawnWorkspaceScript({
       repoRoot: repoDir,
       workspaceId: "workspace-runtime-env",
-      projectSlug: "repo",
       branchName: "feature-runtime-env",
       scriptName: "compose",
-      daemonPort: null,
-      serviceProxy: routeStore,
       runtimeStore,
       terminalManager: createStubTerminalManager(createTerminalCalls, terminalRecords),
       workspaceRuntimeEnvironment: { ensure },
@@ -564,7 +559,6 @@ describe("runWorktreeAutoTerminals", () => {
       },
     });
 
-    const routeStore = new ScriptRouteStore();
     const runtimeStore = new WorkspaceScriptRuntimeStore();
     const createTerminalCalls: CreateTerminalCall[] = [];
     let ensureCalls = 0;
@@ -578,11 +572,8 @@ describe("runWorktreeAutoTerminals", () => {
     await spawnWorkspaceScript({
       repoRoot: repoDir,
       workspaceId: "workspace-legacy-service-ports",
-      projectSlug: "repo",
       branchName: "feature-legacy-service-ports",
       scriptName: "compose",
-      daemonPort: null,
-      serviceProxy: routeStore,
       runtimeStore,
       terminalManager: createStubTerminalManager(createTerminalCalls),
       workspaceRuntimeEnvironment,
@@ -590,11 +581,8 @@ describe("runWorktreeAutoTerminals", () => {
     await spawnWorkspaceScript({
       repoRoot: repoDir,
       workspaceId: "workspace-legacy-service-ports",
-      projectSlug: "repo",
       branchName: "feature-legacy-service-ports",
       scriptName: "api",
-      daemonPort: null,
-      serviceProxy: routeStore,
       runtimeStore,
       terminalManager: createStubTerminalManager(createTerminalCalls),
       workspaceRuntimeEnvironment,
@@ -628,7 +616,6 @@ describe("runWorktreeAutoTerminals", () => {
       },
     });
 
-    const routeStore = new ScriptRouteStore();
     const runtimeStore = new WorkspaceScriptRuntimeStore();
     const createTerminalCalls: CreateTerminalCall[] = [];
     const workspaceRuntimeEnvironment = {
@@ -642,11 +629,8 @@ describe("runWorktreeAutoTerminals", () => {
       spawnWorkspaceScript({
         repoRoot: repoDir,
         workspaceId: "workspace-service-after-launch",
-        projectSlug: "repo",
         branchName: "feature-service-after-launch",
         scriptName: "api",
-        daemonPort: null,
-        serviceProxy: routeStore,
         runtimeStore,
         terminalManager: createStubTerminalManager(createTerminalCalls),
         workspaceRuntimeEnvironment,
@@ -666,7 +650,6 @@ describe("runWorktreeAutoTerminals", () => {
         api: { type: "service", command: "./bin/api", port: 43_004 },
       },
     });
-    const serviceProxy = new ScriptRouteStore();
     const createTerminalCalls: CreateTerminalCall[] = [];
     const workspaceRuntimeEnvironment = new WorkspaceRuntimeEnvironmentService({
       random: () => 0,
@@ -676,12 +659,9 @@ describe("runWorktreeAutoTerminals", () => {
     const result = await spawnWorkspaceScript({
       repoRoot: repoDir,
       workspaceId: repoDir,
-      projectSlug: "repo",
       branchName: "feature-superseded-service",
       scriptName: "api",
       suppressedScriptNames: new Set(["dev"]),
-      daemonPort: 6767,
-      serviceProxy,
       runtimeStore: new WorkspaceScriptRuntimeStore(),
       terminalManager: createStubTerminalManager(createTerminalCalls),
       workspaceRuntimeEnvironment,
@@ -697,7 +677,6 @@ describe("runWorktreeAutoTerminals", () => {
     });
     expect(createTerminalCalls[0]?.env).not.toHaveProperty("PASEO_SERVICE_DEV_PORT");
     expect(createTerminalCalls[0]?.env).not.toHaveProperty("PASEO_SERVICE_DEV_URL");
-    expect(serviceProxy.listRoutes().map((route) => route.scriptName)).toEqual(["api"]);
   });
 
   it("releases an idle suppressed service lease before allocating a script block", async () => {
@@ -723,12 +702,9 @@ describe("runWorktreeAutoTerminals", () => {
       await spawnWorkspaceScript({
         repoRoot: repoDir,
         workspaceId,
-        projectSlug: "repo",
         branchName: "feature-superseded-service",
         scriptName: "inspect",
         suppressedScriptNames: new Set(["dev"]),
-        daemonPort: null,
-        serviceProxy: new ScriptRouteStore(),
         runtimeStore: new WorkspaceScriptRuntimeStore(),
         terminalManager: createStubTerminalManager(createTerminalCalls),
         workspaceRuntimeEnvironment,
@@ -810,12 +786,9 @@ describe("runWorktreeAutoTerminals", () => {
           spawnWorkspaceScript({
             repoRoot: repoDir,
             workspaceId,
-            projectSlug: "repo",
             branchName: "feature-superseded-service",
             scriptName: "inspect",
             suppressedScriptNames: new Set(["dev"]),
-            daemonPort: null,
-            serviceProxy: new ScriptRouteStore(),
             runtimeStore,
             terminalManager,
             workspaceRuntimeEnvironment,
@@ -856,11 +829,8 @@ describe("runWorktreeAutoTerminals", () => {
       spawnWorkspaceScript({
         repoRoot: repoDir,
         workspaceId: "workspace-explicit-service-after-launch",
-        projectSlug: "repo",
         branchName: "feature-explicit-service-after-launch",
         scriptName: "api",
-        daemonPort: null,
-        serviceProxy: new ScriptRouteStore(),
         runtimeStore: new WorkspaceScriptRuntimeStore(),
         terminalManager: createStubTerminalManager(createTerminalCalls),
         workspaceRuntimeEnvironment,
@@ -901,11 +871,8 @@ describe("runWorktreeAutoTerminals", () => {
       await spawnWorkspaceScript({
         repoRoot: repoDir,
         workspaceId,
-        projectSlug: "repo",
         branchName: "feature-script-block",
         scriptName: "compose",
-        daemonPort: null,
-        serviceProxy: new ScriptRouteStore(),
         runtimeStore: new WorkspaceScriptRuntimeStore(),
         terminalManager: createStubTerminalManager(createTerminalCalls),
         workspaceRuntimeEnvironment: runtimeEnvironment,
@@ -971,11 +938,8 @@ describe("runWorktreeAutoTerminals", () => {
     const input = {
       repoRoot: repoDir,
       workspaceId: repoDir,
-      projectSlug: "repo",
       branchName: null,
       scriptName: "check",
-      daemonPort: null,
-      serviceProxy: new ScriptRouteStore(),
       runtimeStore: new WorkspaceScriptRuntimeStore(),
       terminalManager,
       workspaceRuntimeEnvironment,

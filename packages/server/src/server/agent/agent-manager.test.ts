@@ -10188,7 +10188,7 @@ test("subscribe error isolation: throwing subscriber does not break event flow",
 
   expect(receivedEvents).toContain("turn_started");
   expect(receivedEvents).toContain("timeline");
-  expect(receivedEvents).toContain("turn_completed");
+  await vi.waitFor(() => expect(receivedEvents).toContain("turn_completed"));
   expect(await manager.getTimeline(snapshot.id)).toContainEqual({
     type: "assistant_message",
     text: "EVENT_AFTER_ERROR",
@@ -17831,6 +17831,11 @@ for (const origin of [
       messageAcceptanceStore: new MessageAcceptanceStore(acceptancePath),
       logger,
     });
+    const agentMessages = createTestAgentMessages({
+      agentManager: first,
+      agentStorage: storageBeforeRestart,
+      logger,
+    });
     let restored: AgentManager | null = null;
     let agentId: string | null = null;
     try {
@@ -17848,6 +17853,7 @@ for (const origin of [
             await beforeDispatch();
             await sendPromptToAgent({
               agentManager: first,
+              agentMessages,
               agentStorage: storageBeforeRestart,
               agentId: agent.id,
               prompt: origin.prompt,
@@ -17869,11 +17875,11 @@ for (const origin of [
         messageAcceptanceStore: new MessageAcceptanceStore(acceptancePath),
         logger,
       });
-      expect(restored.getLoadedTimelineHead(agent.id)).toBeNull();
+      await expect(restored.getLoadedTimelineHead(agent.id)).resolves.toBeNull();
       const readsBeforeLookup = historyReads;
       await expect(restored.hasAcceptedSubmittedMessage(identity)).resolves.toBe(true);
       expect(historyReads).toBe(readsBeforeLookup);
-      expect(restored.getLoadedTimelineHead(agent.id)).toBeNull();
+      await expect(restored.getLoadedTimelineHead(agent.id)).resolves.toBeNull();
       await ensureAgentLoaded(agent.id, { agentManager: restored, agentStorage: storage, logger });
       const readsAfterReplay = historyReads;
       const manager = restored;
@@ -17904,6 +17910,7 @@ for (const origin of [
         }),
       ).resolves.toBe(false);
     } finally {
+      await agentMessages.close();
       if (restored && agentId) await restored.closeAgent(agentId);
       await first.flush();
       await restored?.flush();
@@ -18003,20 +18010,20 @@ test("batched agent messages retain each original payload's acceptance identity"
       workspaceId: undefined,
     });
     agentId = agent.id;
-    const first = delivery.enqueue({
+    const first = await delivery.enqueue({
       recipientId: agent.id,
       messageId: "batch-first",
-      prompt: "first payload",
+      text: "first payload",
       source: { kind: "agent-message", agentId: "sender-one" },
     });
-    const second = delivery.enqueue({
+    const second = await delivery.enqueue({
       recipientId: agent.id,
       messageId: "batch-second",
-      prompt: "second payload",
+      text: "second payload",
       source: { kind: "agent-message", agentId: "sender-two" },
     });
-    await delivery.close();
     await Promise.all([first.dispatched, second.dispatched]);
+    await delivery.close();
     // Reconstructed evidence has no dependency on either the batch envelope or live rows.
     const evidence = new MessageAcceptanceStore(acceptancePath);
     await expect(

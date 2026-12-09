@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ChunkedTransport, ChunkedTransportCapacityError } from "./chunked-transport.js";
+import { ChunkedTransport } from "./chunked-transport.js";
+import { FrameTransportCapacityError } from "./frame-transport.js";
 
 describe("chunked transport", () => {
   it("delivers a large UTF-8 logical message once, preserving order", async () => {
@@ -142,7 +143,7 @@ it("bounds logical messages waiting behind a blocked writer", async () => {
   });
   const first = transport.send(new Uint8Array(100 * 1024 * 1024));
   try {
-    expect(() => transport.send("one more byte")).toThrow(ChunkedTransportCapacityError);
+    expect(() => transport.send("one more byte")).toThrow(FrameTransportCapacityError);
   } finally {
     drain();
     await first;
@@ -213,12 +214,12 @@ it("rejects queue overflow before admission and notifies the socket owner", asyn
     },
   });
   const first = transport.send(new Uint8Array(100 * 1024 * 1024));
-  expect(() => transport.send("extra")).toThrow(ChunkedTransportCapacityError);
+  expect(() => transport.send("extra")).toThrow(FrameTransportCapacityError);
   expect(writes).toBe(1);
   drain();
   await first;
   expect(failures).toHaveLength(1);
-  expect(failures[0]).toBeInstanceOf(ChunkedTransportCapacityError);
+  expect(failures[0]).toBeInstanceOf(FrameTransportCapacityError);
 });
 
 it("bounds retained reassembly memory for many one-byte chunks", async () => {

@@ -1051,16 +1051,16 @@ test("default branch ref follows a rename before the Git metadata watcher starts
   });
 
   expect((await service.getSnapshot(repo, { includeForge: false })).git.currentBranch).toBe("main");
-  expect((await service.getSnapshot(repo, { includeForge: false })).git.defaultBranchRef).toBe(
+  expect((await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef).toBe(
     "refs/heads/main",
   );
   git("branch", "-m", "trunk");
-  expect((await readCheckoutStatus(repo)).defaultBranchRef).toBe("refs/heads/trunk");
+  expect((await readCheckoutStatus(repo)).defaultBaseRef).toBe("refs/heads/trunk");
   metadataWatchGate.resolve();
 
   await expect
     .poll(
-      async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBranchRef,
+      async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef,
       { timeout: 10_000 },
     )
     .toBe("refs/heads/trunk");
@@ -1716,7 +1716,7 @@ test("atomic branch replacements refresh only their dependent checkout", async (
 });
 
 test.each([false, true])(
-  "default branch ref lookup is shared across worktrees and caches null (ambiguous: %s)",
+  "resolves each checkout default with and without a conventional branch (unconventional: %s)",
   async (ambiguous) => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "paseo-default-ref-cache-")));
     const repo = path.join(root, "repo");
@@ -1755,11 +1755,10 @@ test.each([false, true])(
       const snapshots = await Promise.all(
         [repo, worktree].map((cwd) => service.getSnapshot(cwd, { includeForge: false })),
       );
-      const expected = ambiguous ? null : "refs/heads/main";
-      expect(snapshots.map((snapshot) => snapshot.git.defaultBranchRef)).toEqual([
-        expected,
-        expected,
-      ]);
+      const expected = ambiguous
+        ? ["refs/heads/integration", "refs/heads/feature/agent"]
+        : ["refs/heads/main", "refs/heads/main"];
+      expect(snapshots.map((snapshot) => snapshot.git.defaultBaseRef)).toEqual(expected);
       await service.getSnapshot(worktree, {
         force: true,
         reason: "cache-proof",
@@ -1768,9 +1767,11 @@ test.each([false, true])(
       await service.getCheckout(repo);
       const initial = stopGitCommandMetrics();
       const lookups = initial.commands.filter((command) =>
-        command.args.includes("--format=%(refname)%00%(symref)%00%(upstream)"),
+        command.args.includes(
+          "--format=%(refname)%00%(symref)%00%(upstream)%00%(upstream:remoteref)",
+        ),
       );
-      expect(lookups).toHaveLength(1);
+      expect(lookups.map((lookup) => lookup.cwd)).toEqual(expect.arrayContaining([repo, worktree]));
 
       git("update-ref", "refs/remotes/company/trunk", "HEAD");
       git("symbolic-ref", "refs/remotes/company/HEAD", "refs/remotes/company/trunk");
@@ -1780,7 +1781,7 @@ test.each([false, true])(
         reason: "cache-expired",
         includeForge: false,
       });
-      expect(updated.git.defaultBranchRef).toBe("refs/remotes/company/trunk");
+      expect(updated.git.defaultBaseRef).toBe("refs/remotes/company/trunk");
     } finally {
       stopGitCommandMetrics();
     }
@@ -1825,7 +1826,7 @@ test("default branch ref cache invalidates when observed remote HEAD changes", a
   });
   startGitCommandMetrics();
   try {
-    expect((await service.getSnapshot(repo, { includeForge: false })).git.defaultBranchRef).toBe(
+    expect((await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef).toBe(
       "refs/remotes/company/main",
     );
     await expect.poll(() => service.getMetrics().workspaceObservationSetupInFlightCount).toBe(0);
@@ -1833,7 +1834,7 @@ test("default branch ref cache invalidates when observed remote HEAD changes", a
     git("symbolic-ref", "refs/remotes/company/HEAD", "refs/remotes/company/trunk");
     await expect
       .poll(
-        async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBranchRef,
+        async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef,
         { timeout: 10_000 },
       )
       .toBe("refs/remotes/company/trunk");
@@ -1841,7 +1842,7 @@ test("default branch ref cache invalidates when observed remote HEAD changes", a
     git("update-ref", "-d", "refs/remotes/company/trunk");
     await expect
       .poll(
-        async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBranchRef,
+        async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef,
         { timeout: 10_000 },
       )
       .toBe("refs/heads/main");
@@ -1851,7 +1852,7 @@ test("default branch ref cache invalidates when observed remote HEAD changes", a
 }, 30_000);
 
 test.each([true, false])(
-  "default branch ref uses shared config regardless of the first checkout (linked first: %s)",
+  "default branch ref preserves per-worktree config regardless of the first checkout (linked first: %s)",
   async (linkedFirst) => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "paseo-default-ref-config-")));
     const repo = path.join(root, "repo");
@@ -1888,7 +1889,9 @@ test.each([true, false])(
     const checkouts = linkedFirst ? [worktree, repo] : [repo, worktree];
     for (const cwd of checkouts) {
       const snapshot = await service.getSnapshot(cwd, { includeForge: false });
-      expect(snapshot.git.defaultBranchRef).toBe("refs/remotes/company/main");
+      expect(snapshot.git.defaultBaseRef).toBe(
+        cwd === worktree ? "refs/remotes/upstream/main" : "refs/remotes/company/main",
+      );
     }
     for (const cwd of checkouts) service.registerWorkspace({ cwd }, () => {});
     await expect.poll(() => service.getMetrics().workspaceObservationSetupInFlightCount).toBe(0);
@@ -1901,7 +1904,7 @@ test.each([true, false])(
           const snapshots = await Promise.all(
             checkouts.map((cwd) => service.getSnapshot(cwd, { includeForge: false })),
           );
-          return snapshots.map((snapshot) => snapshot.git.defaultBranchRef);
+          return snapshots.map((snapshot) => snapshot.git.defaultBaseRef);
         },
         { timeout: 10_000 },
       )
@@ -1910,7 +1913,7 @@ test.each([true, false])(
   30_000,
 );
 
-test("default branch ref refreshes linked checkouts when canonical HEAD changes config includes", async () => {
+test("default branch ref refreshes the checkout whose HEAD changes config includes", async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "paseo-default-ref-config-")));
   const repo = path.join(root, "repo");
   const worktree = path.join(root, "worktree");
@@ -1948,25 +1951,25 @@ test("default branch ref refreshes linked checkouts when canonical HEAD changes 
   const checkouts = [repo, worktree];
   for (const cwd of checkouts) {
     const snapshot = await service.getSnapshot(cwd, { includeForge: false });
-    expect(snapshot.git.defaultBranchRef).toBe("refs/remotes/company/main");
+    expect(snapshot.git.defaultBaseRef).toBe("refs/remotes/company/main");
   }
   for (const cwd of checkouts) service.registerWorkspace({ cwd }, () => {});
   await expect.poll(() => service.getMetrics().workspaceObservationSetupInFlightCount).toBe(0);
   await expect.poll(() => service.getMetrics().fetchInFlightCount).toBe(0);
   await expect.poll(() => service.getMetrics().workspaceRefreshInFlightCount).toBe(0);
   git("switch", "release");
-  expect((await readCheckoutStatus(repo)).defaultBranchRef).toBe("refs/remotes/upstream/main");
+  expect((await readCheckoutStatus(repo)).defaultBaseRef).toBe("refs/remotes/upstream/main");
   await expect
     .poll(
       async () => {
         const snapshots = await Promise.all(
           checkouts.map((cwd) => service.getSnapshot(cwd, { includeForge: false })),
         );
-        return snapshots.map((snapshot) => snapshot.git.defaultBranchRef);
+        return snapshots.map((snapshot) => snapshot.git.defaultBaseRef);
       },
       { timeout: 10_000 },
     )
-    .toEqual(["refs/remotes/upstream/main", "refs/remotes/upstream/main"]);
+    .toEqual(["refs/remotes/upstream/main", "refs/remotes/company/main"]);
 }, 30_000);
 
 test("default branch ref cache invalidates when fetch snapshots consume prune events", async () => {
@@ -2036,7 +2039,7 @@ test("default branch ref cache invalidates when fetch snapshots consume prune ev
     await service.dispose();
     rmSync(root, { recursive: true, force: true });
   });
-  expect((await service.getSnapshot(repo, { includeForge: false })).git.defaultBranchRef).toBe(
+  expect((await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef).toBe(
     "refs/remotes/origin/main",
   );
   await enteredFetch.promise;
@@ -2044,10 +2047,10 @@ test("default branch ref cache invalidates when fetch snapshots consume prune ev
   git("--git-dir", remote, "update-ref", "-d", "refs/heads/main");
   releaseFetch.resolve();
   expect((await fetched.promise).error).toBeNull();
-  expect((await readCheckoutStatus(repo)).defaultBranchRef).toBe("refs/heads/main");
+  expect((await readCheckoutStatus(repo)).defaultBaseRef).toBe("refs/heads/main");
   await expect
     .poll(
-      async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBranchRef,
+      async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef,
       { timeout: 10_000 },
     )
     .toBe("refs/heads/main");
@@ -2082,7 +2085,7 @@ test.each([true, false])(
     const observer = createFileObserver();
     const enteredFetch = Promise.withResolvers<void>();
     const releaseFetch = Promise.withResolvers<void>();
-    const observedHead = Promise.withResolvers<void>();
+    const repoCallback = Promise.withResolvers<Parameters<typeof observer.subscribe>[1]>();
     const fetched = Promise.withResolvers<WorkspaceGitFetchResult>();
     const service = new WorkspaceGitServiceImpl({
       logger: pino({ enabled: false }),
@@ -2090,30 +2093,27 @@ test.each([true, false])(
       fileObserver: observer,
       deps: {
         now: () => new Date(0),
-        subscribe: async (directory, callback, options) =>
-          observer.subscribe(
-            directory,
-            (error, events) => {
-              callback(error, events);
-              if (
-                events.some((event) =>
-                  event.path.replaceAll("\\", "/").endsWith("/refs/remotes/origin/HEAD"),
-                )
-              )
-                observedHead.resolve();
-            },
-            options,
-          ),
+        subscribe: async (directory, callback, options) => {
+          const subscription = await observer.subscribe(directory, callback, options);
+          if (directory === path.join(repo, ".git")) repoCallback.resolve(callback);
+          return subscription;
+        },
         runGitFetch: async (cwd, fetchObserver, run) => {
           const result = await fetchWorkspaceGitRemote(
             cwd,
             fetchObserver,
             async (args, options) => {
-              if (args[0] === "fetch") {
+              if (args.includes("fetch") && args.includes("--dry-run")) {
                 enteredFetch.resolve();
                 await releaseFetch.promise;
                 git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
-                await observedHead.promise;
+                const dispatchRepoEvent = await repoCallback.promise;
+                dispatchRepoEvent(null, [
+                  {
+                    path: path.join(repo, ".git", "refs", "remotes", "origin", "HEAD"),
+                    type: "update",
+                  },
+                ]);
               }
               return run(args, options);
             },
@@ -2123,22 +2123,21 @@ test.each([true, false])(
         },
       },
     });
+    for (const cwd of [repo, worktree]) {
+      expect((await service.getSnapshot(cwd, { includeForge: false })).git.defaultBaseRef).toBe(
+        "refs/remotes/origin/main",
+      );
+    }
     const subscriptions = [repo, worktree].map((cwd) =>
       service.registerWorkspace({ cwd }, () => {}),
     );
     cleanup.push(async () => {
       releaseFetch.resolve();
-      observedHead.resolve();
       for (const subscription of subscriptions) subscription.unsubscribe();
       await service.dispose();
       await observer.close();
       rmSync(root, { recursive: true, force: true });
     });
-    for (const cwd of [repo, worktree]) {
-      expect((await service.getSnapshot(cwd, { includeForge: false })).git.defaultBranchRef).toBe(
-        "refs/remotes/origin/main",
-      );
-    }
     await enteredFetch.promise;
     await expect.poll(() => service.getMetrics().workspaceObservationSetupInFlightCount).toBe(0);
     await expect.poll(() => service.getMetrics().workspaceRefreshInFlightCount).toBe(0);
@@ -2146,14 +2145,14 @@ test.each([true, false])(
     const result = await fetched.promise;
     expect(result.error).toBeNull();
     expect(result.changes?.map((change) => change.kind)).toEqual(sameTip ? [] : ["moved"]);
-    expect((await readCheckoutStatus(repo)).defaultBranchRef).toBe("refs/remotes/origin/develop");
+    expect((await readCheckoutStatus(repo)).defaultBaseRef).toBe("refs/remotes/origin/develop");
     await expect
       .poll(
         async () => {
           const snapshots = await Promise.all(
             [repo, worktree].map((cwd) => service.getSnapshot(cwd, { includeForge: false })),
           );
-          return snapshots.map((snapshot) => snapshot.git.defaultBranchRef);
+          return snapshots.map((snapshot) => snapshot.git.defaultBaseRef);
         },
         { timeout: 10_000 },
       )
@@ -2228,7 +2227,7 @@ test.each([
       cleanup.push(() => service.dispose());
       for (const cwd of checkouts) {
         const snapshot = await service.getSnapshot(cwd, { includeForge: false });
-        expect(snapshot.git.defaultBranchRef).toBe("refs/heads/main");
+        expect(snapshot.git.defaultBaseRef).toBe("refs/heads/main");
       }
     }
   },

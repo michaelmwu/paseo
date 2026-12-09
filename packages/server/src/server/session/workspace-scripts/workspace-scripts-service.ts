@@ -244,7 +244,11 @@ export function createWorkspaceScriptsService(deps: {
     await closeServiceTunnel(tunnelManager, input.workspaceId, input.scriptName);
     await available.terminalManager.killTerminalAndWait(runtime.terminalId);
 
-    const script = await buildScriptPayload(workspace, input.scriptName);
+    // A project launch can supersede an already-running script. Its stop response still
+    // contains the stopped runtime, while the normal workspace snapshot keeps it hidden.
+    const script = await buildScriptPayload(workspace, input.scriptName, {
+      includeSuppressed: true,
+    });
     void emitStatusUpdate(workspace.workspaceId, workspace.cwd);
     return script;
   }
@@ -252,10 +256,12 @@ export function createWorkspaceScriptsService(deps: {
   async function buildScriptPayload(
     workspace: PersistedWorkspaceRecord,
     scriptName: string,
+    options?: { includeSuppressed: boolean },
   ): Promise<WorkspaceScriptPayload> {
-    const script = (await buildSnapshot(workspace)).find(
-      (entry) => entry.scriptName === scriptName,
-    );
+    const scripts = options?.includeSuppressed
+      ? await projectScripts({ workspace, suppressedScriptNames: new Set() })
+      : await buildSnapshot(workspace);
+    const script = scripts.find((entry) => entry.scriptName === scriptName);
     if (!script) {
       throw new Error(`Script '${scriptName}' did not produce a status record`);
     }

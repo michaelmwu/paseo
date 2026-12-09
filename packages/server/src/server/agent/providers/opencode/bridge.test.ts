@@ -274,7 +274,8 @@ describe("OpenCodeBridge", () => {
     };
     const bridge = new OpenCodeBridge({ paseoHome, logger });
     await bridge.start();
-    bridge.setManifestCatalogFactory(() => createPaseoAgentToolManifest(dependencies));
+    const agentManifest = createPaseoAgentToolManifest(dependencies);
+    bridge.setManifestCatalogFactory(() => agentManifest);
     try {
       const parent = await agentManager.createAgent(
         { provider: "codex", cwd: paseoHome },

@@ -508,7 +508,9 @@ describe("AgentManager provider switching", () => {
     codex.onStartTurn = () => {
       if (failFirstCodexTurn) {
         failFirstCodexTurn = false;
-        throw new Error("Transient Codex start error");
+        throw Object.assign(new Error("Transient Codex start error"), {
+          deliveryOutcome: "not_submitted" as const,
+        });
       }
     };
 

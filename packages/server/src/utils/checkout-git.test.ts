@@ -658,7 +658,7 @@ describe("checkout git utilities", () => {
   });
 
   it.each(["main", "develop"])(
-    "exposes the remote default %s independently of the current branch and stored base",
+    "exposes the remote default %s independently of the current branch",
     async (defaultBranch) => {
       execFileSync("git", ["update-ref", `refs/remotes/origin/${defaultBranch}`, "HEAD"], {
         cwd: repoDir,
@@ -669,11 +669,10 @@ describe("checkout git utilities", () => {
         { cwd: repoDir },
       );
       execFileSync("git", ["checkout", "-b", "feature/unrelated"], { cwd: repoDir });
-      await writePaseoWorktreeMetadata(repoDir, { baseRefName: "feature/unrelated" });
 
       const status = await getCheckoutStatus(repoDir);
       expect(status.currentBranch).toBe("feature/unrelated");
-      expect(status.defaultBranchRef).toBe(`refs/remotes/origin/${defaultBranch}`);
+      expect(status.defaultBaseRef).toBe(`refs/remotes/origin/${defaultBranch}`);
     },
   );
 
@@ -681,16 +680,16 @@ describe("checkout git utilities", () => {
     "uses a sole local %s branch without assuming main",
     async (branch) => {
       execFileSync("git", ["branch", "-m", branch], { cwd: repoDir });
-      expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBe(`refs/heads/${branch}`);
+      expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe(`refs/heads/${branch}`);
       execFileSync("git", ["branch", "feature/agent"], { cwd: repoDir });
-      expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBe(`refs/heads/${branch}`);
+      expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe(`refs/heads/${branch}`);
     },
   );
 
-  it("leaves multiple unconventional local branches unresolved", async () => {
+  it("uses the current local branch when there is no conventional default", async () => {
     execFileSync("git", ["branch", "-m", "integration"], { cwd: repoDir });
     execFileSync("git", ["branch", "feature/other"], { cwd: repoDir });
-    expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBeNull();
+    expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe("refs/heads/integration");
   });
 
   it("keeps the local default when main tracks an unrelated local branch", async () => {
@@ -710,7 +709,7 @@ describe("checkout git utilities", () => {
     const status = await getCheckoutStatus(repoDir);
     expect(status.currentBranch).toBe("work");
     expect(status.upstreamRef).toBe("refs/heads/main");
-    expect(status.defaultBranchRef).toBe("refs/heads/main");
+    expect(status.defaultBaseRef).toBe("refs/heads/main");
   });
 
   it("uses a non-origin remote-tracking upstream when remote HEAD is unavailable", async () => {
@@ -724,7 +723,7 @@ describe("checkout git utilities", () => {
       ["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "local only"],
       { cwd: repoDir },
     );
-    expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBe("refs/remotes/company/main");
+    expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe("refs/remotes/company/main");
   });
 
   it.each(["upstream", "company"])("uses the default on a remote named %s", async (remote) => {
@@ -734,9 +733,7 @@ describe("checkout git utilities", () => {
       ["symbolic-ref", `refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/trunk`],
       { cwd: repoDir },
     );
-    expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBe(
-      `refs/remotes/${remote}/trunk`,
-    );
+    expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe(`refs/remotes/${remote}/trunk`);
   });
 
   it("prefers origin HEAD when another remote advertises a different default", async () => {
@@ -750,19 +747,24 @@ describe("checkout git utilities", () => {
         { cwd: repoDir },
       );
     }
-    expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBe("refs/remotes/origin/origin");
+    expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe("refs/remotes/origin/origin");
   });
 
-  it("requires a choice when multiple non-origin remotes advertise different defaults", async () => {
-    for (const remote of ["company", "upstream"]) {
-      execFileSync("git", ["update-ref", `refs/remotes/${remote}/main`, "HEAD"], { cwd: repoDir });
+  it("uses upstream when multiple non-origin remotes advertise different defaults", async () => {
+    for (const [remote, branch] of [
+      ["company", "main"],
+      ["upstream", "trunk"],
+    ]) {
+      execFileSync("git", ["update-ref", `refs/remotes/${remote}/${branch}`, "HEAD"], {
+        cwd: repoDir,
+      });
       execFileSync(
         "git",
-        ["symbolic-ref", `refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/main`],
+        ["symbolic-ref", `refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/${branch}`],
         { cwd: repoDir },
       );
     }
-    expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBeNull();
+    expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe("refs/remotes/upstream/trunk");
   });
 
   it("uses the local default when origin/HEAD is stale", async () => {
@@ -770,7 +772,7 @@ describe("checkout git utilities", () => {
       cwd: repoDir,
     });
     execFileSync("git", ["checkout", "-b", "feature/unrelated"], { cwd: repoDir });
-    expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBe("refs/heads/main");
+    expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe("refs/heads/main");
   });
 
   it("resolves the remote default when there is no matching local branch", async () => {
@@ -782,7 +784,7 @@ describe("checkout git utilities", () => {
         cwd: repoDir,
       },
     );
-    expect((await getCheckoutStatus(repoDir)).defaultBranchRef).toBe("refs/remotes/origin/develop");
+    expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe("refs/remotes/origin/develop");
   });
 
   it("handles status/diff/commit in a normal repo", async () => {
@@ -793,7 +795,7 @@ describe("checkout git utilities", () => {
     expect(status.currentBranch).toBe("main");
     expect(status.isDirty).toBe(true);
     expect(status.hasRemote).toBe(false);
-    expect(status.defaultBranchRef).toBe("refs/heads/main");
+    expect(status.defaultBaseRef).toBe("refs/heads/main");
 
     const diff = await getCheckoutDiff(repoDir, { mode: "uncommitted" });
     expect(diff.diff).toContain("-hello");

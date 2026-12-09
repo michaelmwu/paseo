@@ -1959,6 +1959,7 @@ test("tracks run lifecycle transitions for success, error, and interrupt", async
     mock.interrupt.mockImplementation(async () => {
       interruptRequested = true;
     });
+    Object.assign(mock, { cancelAsyncMessage: vi.fn(async () => false) });
     return mock;
   });
 

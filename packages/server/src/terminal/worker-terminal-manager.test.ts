@@ -1969,7 +1969,7 @@ it("preserves retained terminal output when stopping its foreground process", as
   expect(manager.getTerminal(session.id)).toBeUndefined();
 });
 
-it("uses the previous-protocol stop adapter while draining an older worker", async () => {
+it("uses the destructive stop adapter when an older worker lacks retained terminals", async () => {
   const worker = new FakeTerminalWorker();
   manager = createWorkerTerminalManager({
     requestTimeoutMs: 50,
@@ -1984,7 +1984,6 @@ it("uses the previous-protocol stop adapter while draining an older worker", asy
       cwd: "/workspace",
       workspaceId: "ws-test",
       activity: null,
-      retainOnExit: true,
     },
     state: createTerminalState(),
   });
