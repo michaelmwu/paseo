@@ -5,8 +5,8 @@ import {
   formatAgentMessage,
   formatSystemNotificationPrompt,
 } from "./agent-messages/index.js";
-import { expect, test, vi, onTestFinished } from "vitest";
-import { spawn } from "node:child_process";
+import { describe, expect, test, vi, onTestFinished } from "vitest";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -36,6 +36,7 @@ import { CopilotACPAgentClient } from "./providers/copilot-acp-agent.js";
 import { OpenCodeRuntimeClient } from "./providers/opencode/runtime-client.js";
 import { PiRpcAgentClient } from "./providers/pi/agent.js";
 import { FakePi } from "./providers/pi/test-utils/fake-pi.js";
+import * as turnChanges from "./turn-changes.js";
 import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
 import { buildStoredAgentPayload, toAgentPayload } from "./agent-projections.js";
 import { createChangeRequestWatches } from "./change-request-watches/index.js";
@@ -59,6 +60,7 @@ import {
   ensureUnarchivedAgentLoaded,
   loadAgentHistory,
 } from "./agent-loading.js";
+import { wrapSessionProvider } from "./provider-registry.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
 import type {
   AgentClient,
@@ -67,6 +69,9 @@ import type {
   AgentOptionControl,
   AgentLaunchContext,
   AgentMetric,
+  AgentPermissionRequest,
+  AgentPermissionResolutionOptions,
+  AgentPermissionResponse,
   AgentPromptInput,
   AgentProvider,
   AgentPersistenceHandle,
@@ -456,7 +461,7 @@ class TestAgentSession implements AgentSession {
 
   async *streamHistory(): AsyncGenerator<AgentStreamEvent> {}
 
-  async getRuntimeInfo() {
+  async getRuntimeInfo(): Promise<AgentRuntimeInfo> {
     return {
       provider: this.provider,
       sessionId: this.id,
@@ -469,13 +474,13 @@ class TestAgentSession implements AgentSession {
     return [];
   }
 
-  async getCurrentMode() {
+  async getCurrentMode(): Promise<string | null> {
     return null;
   }
 
   async setMode(): Promise<void> {}
 
-  getPendingPermissions() {
+  getPendingPermissions(): AgentPermissionRequest[] {
     return [];
   }
 
@@ -13092,6 +13097,389 @@ test("permission request notifies once without forcing unread attention state", 
   expect(attentionReasons).toContain("permission");
 });
 
+test.each([
+  ["claude", "claude", "success"],
+  ["claude", "claude", "revision"],
+  ["codex", "codex", "revision startup failed"],
+  ["codex", "codex", "replace revision startup"],
+  ["codex", "codex", "replace implementation startup"],
+  ["codex", "codex", "success"],
+  ["claude", "custom-claude", "success"],
+  ["codex", "custom-codex", "success"],
+  ["claude", "claude", "startup failed"],
+  ["codex", "codex", "startup failed"],
+  ["codex", "codex", "stopped"],
+  ["claude", "claude", "stopped"],
+  ["claude", "claude", "reloaded"],
+] as const)(
+  "plan review for %s as %s with outcome %s",
+  async (provider, configuredProvider, outcome) => {
+    const startingRevision = deferred<void>();
+    const releaseRevision = deferred<void>();
+    const startingImplementation = deferred<AbortSignal>();
+    const releaseImplementation = deferred<void>();
+    const releasePlanningTurn = deferred<void>();
+    const permissionAnswered = deferred<void>();
+    const calls: string[] = [];
+    let mode = "plan";
+    let implementationAttempts = 0;
+    const replacing = outcome.startsWith("replace ");
+    let request: AgentPermissionRequest | undefined = {
+      id: "plan-request",
+      provider,
+      kind: "plan",
+      name: provider === "claude" ? "ExitPlanMode" : "CodexPlanApproval",
+      input: { plan: "Add the original text." },
+    };
+
+    class ReviewSession extends TestAgentSession {
+      override getPendingPermissions() {
+        return request ? [request] : [];
+      }
+
+      override async getCurrentMode() {
+        return mode;
+      }
+
+      override async getRuntimeInfo() {
+        return { provider, sessionId: this.id, model: null, modeId: mode };
+      }
+
+      override async setMode(modeId = "acceptEdits") {
+        mode = modeId;
+        calls.push(`mode:${mode}`);
+      }
+
+      async applyOptions(options: ProviderOptions) {
+        calls.push(`plan-mode:${options.plan_mode}`);
+      }
+
+      override async startTurn(prompt?: AgentPromptInput, options?: AgentRunOptions) {
+        if (prompt === "prepare") {
+          if (request) this.pushEvent({ type: "permission_requested", provider, request });
+          void (async () => {
+            await releasePlanningTurn.promise;
+            this.pushEvent({ type: "turn_completed", provider, turnId: "planning" });
+          })();
+          return { turnId: "planning" };
+        }
+        if (prompt === "Composer replacement") {
+          calls.push(prompt);
+          this.pushEvent({ type: "turn_completed", provider, turnId: "replacement" });
+          return { turnId: "replacement" };
+        }
+        if (outcome === "revision startup failed") {
+          startingRevision.resolve();
+          await releaseRevision.promise;
+          throw new Error("Codex rejected the revision");
+        }
+        if (++implementationAttempts === 1) {
+          startingImplementation.resolve(options!.planReview!.signal);
+          await releaseImplementation.promise;
+          options!.planReview!.signal.throwIfAborted();
+          if (outcome === "startup failed") throw new Error("The provider rejected implementation");
+        }
+        calls.push(JSON.stringify(prompt));
+        if (!request) throw new Error("No permission proposal available at admission");
+        await this.respondToPermission(request.id, {
+          behavior: "allow",
+          selectedActionId: "implement_with_notes",
+        });
+        this.pushEvent({ type: "turn_completed", provider, turnId: "implement" });
+        return { turnId: "implement" };
+      }
+
+      async steerActiveTurn(prompt: AgentPromptInput) {
+        calls.push(JSON.stringify(prompt));
+        return { status: "accepted" as const };
+      }
+
+      override async interrupt() {
+        releasePlanningTurn.resolve();
+        releaseImplementation.resolve();
+      }
+
+      override async respondToPermission(
+        _requestId?: string,
+        response?: AgentPermissionResponse,
+        options?: AgentPermissionResolutionOptions,
+      ) {
+        if (!request || !response) throw new Error("No permission response available");
+        if (options?.deferPlanApproval) {
+          expect(response).toMatchObject({ behavior: "deny", interrupt: true });
+          permissionAnswered.resolve();
+          return;
+        }
+        this.pushEvent({
+          type: "permission_resolved",
+          provider,
+          requestId: request.id,
+          resolution: response,
+        });
+        request = undefined;
+      }
+    }
+
+    class ReviewClient extends TestAgentClient {
+      override async createSession(config: AgentSessionConfig) {
+        return wrapSessionProvider(configuredProvider, new ReviewSession(config));
+      }
+    }
+
+    const manager = new AgentManager({
+      clients: { [configuredProvider]: new ReviewClient(configuredProvider) },
+      logger,
+      rescueTimeouts: replacing ? { interruptSessionMs: 25 } : undefined,
+    });
+    const agent = await manager.createAgent(
+      {
+        provider: configuredProvider,
+        cwd: process.cwd(),
+        modeId: "plan",
+        providerOptions: provider === "codex" ? { plan_mode: true } : undefined,
+      },
+      undefined,
+      { workspaceId: undefined },
+    );
+    const delivery = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
+      isRunning: (id) => manager.hasInFlightRun(id),
+      schedule: () => () => {},
+      dispatch: async () => {
+        throw new Error("The queued message must wait behind the plan review.");
+      },
+      onError: (error) => {
+        throw error;
+      },
+    });
+    const attachment = {
+      type: "uploaded_file" as const,
+      role: "image" as const,
+      id: "queued-screenshot",
+      fileName: "screenshot.png",
+      mimeType: "image/png",
+      size: 8,
+      path: "/uploads/queued-screenshot/screenshot.png",
+    };
+    const queueScreenshot = () =>
+      delivery.enqueue({
+        recipientId: agent.id,
+        text: "Keep the existing migration helper.",
+        attachments: [attachment],
+        source: { kind: "agent-message", agentId: "earlier-agent" },
+      });
+    const expectQueuedScreenshot = async () => {
+      const { items } = await delivery.list(agent.id);
+      expect(items).toEqual([
+        expect.objectContaining({
+          state: "queued",
+          text: "Keep the existing migration helper.",
+          attachments: [attachment],
+        }),
+      ]);
+    };
+    const events: AgentStreamEvent[] = [];
+    const unsubscribe = manager.subscribe(
+      (event) => {
+        if (event.type === "agent_stream") events.push(event.event);
+      },
+      { agentId: agent.id, replayState: false },
+    );
+    const expectComposerReplacement = async () => {
+      const review = manager.reviewPlan(
+        {
+          agentId: agent.id,
+          permissionRequestId: "plan-request",
+          action:
+            outcome === "replace revision startup" ? "request_changes" : "implement_with_notes",
+          text: "Use the feedback.",
+        },
+        delivery,
+      );
+      const rejected = expect(review).rejects.toThrow("The plan review was canceled");
+      const signal = await startingImplementation.promise;
+      const replacement = delivery.sendDirect(
+        {
+          recipientId: agent.id,
+          prompt: "Composer replacement",
+          activeTurnBehavior: "interrupt",
+        },
+        (joined) =>
+          startAgentRun(manager, agent.id, joined.prompt, logger, {
+            replaceRunning: true,
+          }),
+      );
+      // The provider's only way out of its startup barrier is the interruption.
+      await vi.waitFor(() => expect(signal.aborted).toBe(true));
+      await rejected;
+      const result = await replacement;
+      expect(result.disposition).toBe("turn_started");
+      if (result.disposition === "turn_started") await result.started;
+      expect(calls.filter((call) => !call.startsWith("plan-mode:"))).toEqual([
+        "Composer replacement",
+      ]);
+    };
+    const planning = manager.runAgent(agent.id, "prepare");
+    try {
+      await vi.waitFor(() => expect(agent.pendingPermissions.has("plan-request")).toBe(true));
+      if (provider === "codex") {
+        releasePlanningTurn.resolve();
+        await planning;
+      }
+      if (replacing) {
+        await expectComposerReplacement();
+        return;
+      }
+      if (outcome === "revision startup failed") {
+        const proposal = request;
+        const rejected = expect(
+          manager.reviewPlan(
+            {
+              agentId: agent.id,
+              permissionRequestId: "plan-request",
+              action: "request_changes",
+              text: "Use a smaller migration.",
+            },
+            delivery,
+          ),
+        ).rejects.toThrow("Codex rejected the revision");
+        await startingRevision.promise;
+        for (const behavior of ["allow", "deny"] as const) {
+          await expect(
+            manager.respondToPermission(agent.id, "plan-request", { behavior }),
+          ).rejects.toThrow("A plan review is already being submitted.");
+        }
+        releaseRevision.resolve();
+        await rejected;
+        expect(manager.getPendingPermissions(agent.id)).toEqual([proposal]);
+        await manager.respondToPermission(agent.id, "plan-request", { behavior: "deny" });
+        expect(manager.getPendingPermissions(agent.id)).toEqual([]);
+        return;
+      }
+      if (outcome === "revision") {
+        await queueScreenshot();
+        await manager.reviewPlan(
+          {
+            agentId: agent.id,
+            permissionRequestId: "plan-request",
+            action: "request_changes",
+            text: "Use a smaller migration.",
+          },
+          delivery,
+        );
+        expect(calls).toEqual([
+          expect.stringMatching(/Revise the proposed plan.*Use a smaller migration\./s),
+        ]);
+        await expectQueuedScreenshot();
+        expect(await manager.getTimeline(agent.id)).toContainEqual(
+          expect.objectContaining({
+            type: "user_message",
+            text: expect.stringContaining("Use a smaller migration."),
+          }),
+        );
+        return;
+      }
+
+      const input = {
+        agentId: agent.id,
+        permissionRequestId: "plan-request",
+        action: "implement_with_notes" as const,
+        text: "Use the replacement text.",
+      };
+      await expect(manager.reviewPlan({ ...input, text: "  " }, delivery)).rejects.toThrow(
+        "Enter feedback",
+      );
+      if (outcome === "success") await queueScreenshot();
+      const review = manager.reviewPlan(input, delivery);
+      const outcomeCheck =
+        outcome === "success"
+          ? expect(review).resolves.toBeUndefined()
+          : expect(review).rejects.toThrow(
+              outcome === "startup failed"
+                ? "The provider rejected implementation"
+                : "The plan review was canceled",
+            );
+      if (provider === "claude") await permissionAnswered.promise;
+      await expect(manager.reviewPlan(input, delivery)).rejects.toThrow(
+        "A plan review is already being submitted.",
+      );
+      if (outcome === "reloaded") {
+        await manager.reloadAgentSession(agent.id);
+        await outcomeCheck;
+        expect(calls).toEqual([]);
+        return;
+      }
+      if (provider === "claude") {
+        expect(calls).toEqual([]);
+        releasePlanningTurn.resolve();
+        await planning;
+      }
+      const signal = await startingImplementation.promise;
+      await expect(
+        manager.respondToPermission(agent.id, "plan-request", { behavior: "deny" }),
+      ).rejects.toThrow("A plan review is already being submitted.");
+      if (outcome === "stopped") {
+        await expect(manager.cancelAgentRun(agent.id)).resolves.toEqual({ status: "settled" });
+        expect(signal.aborted).toBe(true);
+      } else {
+        releaseImplementation.resolve();
+      }
+      await outcomeCheck;
+      if (outcome !== "success") {
+        expect(calls).toEqual(
+          provider === "claude"
+            ? ["mode:acceptEdits", "mode:plan"]
+            : ["plan-mode:false", "plan-mode:true"],
+        );
+        expect(manager.getPendingPermissions(agent.id)).toEqual([request]);
+        if (outcome === "stopped") {
+          expect(manager.getAgent(agent.id)).toMatchObject({
+            lifecycle: "idle",
+            lastError: undefined,
+          });
+          expect(
+            events.filter(
+              (event) => event.type === "turn_canceled" || event.type === "turn_failed",
+            ),
+          ).toEqual([expect.objectContaining({ type: "turn_canceled", reason: "interrupted" })]);
+          expect(
+            (await manager.getTimeline(agent.id)).filter(
+              (item) => item.type === "assistant_message",
+            ),
+          ).toEqual([]);
+        }
+        await manager.reviewPlan(input, delivery);
+        expect(calls.at(-1)).toContain("Use the replacement text.");
+        expect(manager.getPendingPermissions(agent.id)).toEqual([]);
+        return;
+      }
+      await expect(manager.reviewPlan(input, delivery)).rejects.toThrow(
+        "no longer awaiting review",
+      );
+      expect(calls).toEqual([
+        provider === "claude" ? "mode:acceptEdits" : "plan-mode:false",
+        expect.stringContaining("Add the original text."),
+      ]);
+      expect(calls[1]).toContain("Use the replacement text.");
+      await expectQueuedScreenshot();
+      expect(await manager.getTimeline(agent.id)).toContainEqual(
+        expect.objectContaining({
+          type: "user_message",
+          text: expect.stringContaining("Use the replacement text."),
+        }),
+      );
+    } finally {
+      unsubscribe();
+      releaseRevision.resolve();
+      releaseImplementation.resolve();
+      releasePlanningTurn.resolve();
+      await planning.catch(() => undefined);
+      await delivery.close();
+      await manager.closeAgent(agent.id);
+    }
+  },
+);
+
 test("respondToPermission updates currentModeId after plan approval", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
   const storagePath = join(workdir, "agents");
@@ -17940,6 +18328,204 @@ test.each(["turn_completed", "turn_failed", "turn_canceled"] as const)(
   },
 );
 
+test("queued delivery steers a passive turn and stays queued when the model is active", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-queued-deferred-"));
+  class DeferredSession extends SteeringTestSession {
+    passive = false;
+    canSteerDeferredTurn(turnId: string): boolean {
+      return this.passive && turnId === "active-turn-1";
+    }
+
+    override async steerActiveTurn(...args: Parameters<SteeringTestSession["steerActiveTurn"]>) {
+      expect(args[1].deferredOnly).toBe(true);
+      this.passive = false;
+      return super.steerActiveTurn(...args);
+    }
+  }
+  const session = new DeferredSession({ provider: "codex", cwd: workdir });
+  const client = new (class extends TestAgentClient {
+    override async createSession(): Promise<AgentSession> {
+      return wrapSessionProvider("codex", session);
+    }
+  })();
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  let tick = () => {};
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    isRunning: (id) => manager.hasInFlightRun(id),
+    canSteerDeferredTurn: (id) => manager.canSteerDeferredTurn(id),
+    schedule: (_delay, callback) => {
+      tick = callback;
+      return () => {};
+    },
+    dispatch: async (request) =>
+      (
+        await sendPreparedPromptToAgent({
+          agentManager: manager,
+          agentStorage: storage,
+          agentId: request.recipientId,
+          prompt: request.prompt,
+          idleOnly: request.idleOnly,
+          admit: request.admit,
+          activeTurnBehavior: request.activeTurnBehavior,
+          runOptions: { clientMessageId: request.messageIds[0] },
+          logger,
+        })
+      ).disposition,
+    onError: (error) => {
+      throw error;
+    },
+  });
+  try {
+    await startAgentRun(manager, agent.id, "original", logger);
+    await manager.waitForAgentRunStart(agent.id);
+    const peer = await delivery.enqueue({
+      recipientId: agent.id,
+      text: "peer report",
+      activeTurnBehavior: "queue",
+      source: { kind: "agent-message", agentId: "child" },
+    });
+    tick();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(session.steerCount).toBe(0);
+    expect(delivery.hasPending(agent.id)).toBe(true);
+
+    session.passive = true;
+    tick();
+    await expect(peer.dispatched).resolves.toBe("steered");
+
+    const user = await delivery.enqueue({ recipientId: agent.id, text: "user follow-up" });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(session.steerCount).toBe(1);
+    expect(delivery.hasPending(agent.id)).toBe(true);
+
+    session.passive = true;
+    tick();
+    await expect(user.dispatched).resolves.toBe("steered");
+    expect(manager.hasInFlightRun(agent.id)).toBe(true);
+    expect(session.startCount).toBe(1);
+    expect(session.interruptCount).toBe(0);
+  } finally {
+    await delivery.close();
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a queued mode change waits out a passive turn and applies at idle", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-queued-deferred-mode-"));
+  class DeferredModeSession extends SteeringTestSession {
+    mode = "plan";
+    busy = false;
+    startedModes: string[] = [];
+    canSteerDeferredTurn(): boolean {
+      return this.busy;
+    }
+    override async setMode(mode?: string) {
+      if (!mode) throw new Error("Mode required");
+      if (this.busy) throw new Error("Finish or stop the current turn before switching modes.");
+      this.mode = mode;
+    }
+    override async getCurrentMode() {
+      return this.mode;
+    }
+    override async startTurn(prompt: AgentPromptInput) {
+      this.busy = true;
+      this.startedModes.push(this.mode);
+      return super.startTurn(prompt);
+    }
+    finish() {
+      this.busy = false;
+      this.pushEvent({ type: "turn_completed", provider: this.provider, turnId: "active-turn-1" });
+    }
+  }
+  const session = new DeferredModeSession({ provider: "codex", cwd: workdir });
+  const client = new (class extends TestAgentClient {
+    override async createSession(): Promise<AgentSession> {
+      return session;
+    }
+  })();
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  await manager.setAgentMode(agent.id, "plan");
+  let tick = () => {};
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    isRunning: (id) => manager.hasInFlightRun(id),
+    canSteerDeferredTurn: (id) => manager.canSteerDeferredTurn(id),
+    schedule: (_delay, callback) => {
+      tick = callback;
+      return () => {};
+    },
+    dispatch: async (request) =>
+      (
+        await sendPreparedPromptToAgent({
+          agentManager: manager,
+          agentStorage: storage,
+          agentId: request.recipientId,
+          prompt: request.prompt,
+          idleOnly: request.idleOnly,
+          admit: request.admit,
+          sessionMode: request.sessionMode,
+          activeTurnBehavior: request.activeTurnBehavior,
+          runOptions: { clientMessageId: request.messageIds[0] },
+          logger,
+        })
+      ).disposition,
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const providerStarted = new Promise<void>((resolve) => {
+    const unsubscribe = session.subscribe((event) => {
+      if (event.type === "turn_started") {
+        unsubscribe();
+        resolve();
+      }
+    });
+  });
+  try {
+    await startAgentRun(manager, agent.id, "original", logger);
+    await manager.waitForAgentRunStart(agent.id);
+    // The turn must have started at the provider before this test can complete it.
+    await providerStarted;
+    const queued = await delivery.enqueue({
+      recipientId: agent.id,
+      text: "approved",
+      sessionMode: "full-access",
+    });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      tick();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    expect(session.steerCount).toBe(0);
+    expect(session.mode).toBe("plan");
+    expect(delivery.hasPending(agent.id)).toBe(true);
+
+    session.finish();
+    // A dispatch already preparing may see the idle recipient first; otherwise the next tick does.
+    await expect
+      .poll(() => {
+        tick();
+        return session.startedModes;
+      })
+      .toEqual(["plan", "full-access"]);
+    await expect(queued.dispatched).resolves.toBe("turn_started");
+    expect(session.steerCount).toBe(0);
+  } finally {
+    await delivery.close();
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("an idle-only prompt waits for idle and checks admission before handoff", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-queued-mode-"));
   class ModeSession extends SteeringTestSession {
@@ -18164,6 +18750,287 @@ test("importProviderSession keeps the stats the provider reported with its histo
     ["assistant_message", null],
   ]);
 });
+
+function pauseTurnTreeCapture() {
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const captureTurnTree = turnChanges.captureTurnTree;
+
+  return {
+    entered: entered.promise,
+    release: () => release.resolve(),
+    async capture(cwd: string) {
+      entered.resolve();
+      await release.promise;
+      return captureTurnTree(cwd);
+    },
+  };
+}
+
+test.each(["Stop", "plan review abort"] as const)(
+  "turn capture respects %s before provider dispatch",
+  async (reason) => {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-turn-capture-cancel-"));
+    execFileSync("git", ["init", "-b", "main"], { cwd: workdir });
+    writeFileSync(join(workdir, "file.txt"), "baseline\n");
+    const baseline = pauseTurnTreeCapture();
+    const capture = vi
+      .spyOn(turnChanges, "captureTurnTree")
+      .mockImplementationOnce(baseline.capture);
+    const interrupted = deferred<void>();
+    const start = vi.fn(async () => {
+      throw new Error("Canceled prompt reached the provider");
+    });
+    const client = new (class extends TestAgentClient {
+      override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+        return new (class extends TestAgentSession {
+          override startTurn = start;
+
+          override async interrupt() {
+            interrupted.resolve();
+          }
+        })(config);
+      }
+    })();
+    const manager = new AgentManager({
+      latestTurnChangesEnabled: true,
+      clients: { codex: client },
+      registry: new AgentStorage(join(workdir, "agents"), logger),
+      logger,
+    });
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    const review = new AbortController();
+    const run = drainAsyncGenerator(
+      manager.streamAgent(
+        agent.id,
+        "must not start",
+        reason === "Stop"
+          ? undefined
+          : {
+              planReview: { mode: "implement", permissionRequestId: "plan", signal: review.signal },
+            },
+      ),
+    );
+    const runError = run.catch((error: unknown) => error);
+    let stop: ReturnType<AgentManager["cancelAgentRun"]> | undefined;
+    try {
+      await baseline.entered;
+      if (reason === "plan review abort") {
+        review.abort(new Error("Plan review withdrawn"));
+        baseline.release();
+        await expect(run).rejects.toThrow("Plan review withdrawn");
+        expect(start).not.toHaveBeenCalled();
+        expect(
+          execFileSync("git", ["for-each-ref", "refs/paseo/turn-changes/"], {
+            cwd: workdir,
+            encoding: "utf8",
+          }),
+        ).toBe("");
+        return;
+      }
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      stop = manager.cancelAgentRun(agent.id);
+      await interrupted.promise;
+      baseline.release();
+      await runError;
+      expect(start).not.toHaveBeenCalled();
+      await expect(run).resolves.toBeUndefined();
+      await expect(stop).resolves.toEqual({ status: "settled" });
+    } finally {
+      baseline.release();
+      await runError;
+      if (vi.isFakeTimers()) {
+        await vi.runOnlyPendingTimersAsync();
+        vi.useRealTimers();
+      }
+      await stop;
+      capture.mockRestore();
+      await manager.closeAgent(agent.id);
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("turn capture serializes Stop behind an in-flight terminal snapshot", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-turn-capture-terminal-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: workdir, encoding: "utf8" });
+  git("init", "-b", "main");
+  writeFileSync(join(workdir, "file.txt"), "base\n");
+  const terminal = pauseTurnTreeCapture();
+  const captureTurnTree = turnChanges.captureTurnTree;
+  const capture = vi
+    .spyOn(turnChanges, "captureTurnTree")
+    .mockImplementationOnce(captureTurnTree)
+    .mockImplementationOnce(terminal.capture);
+  let session: TestAgentSession;
+  let starts = 0;
+  const client = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      session = new (class extends TestAgentSession {
+        override async startTurn() {
+          const turnId = `snapshot-turn-${++starts}`;
+          if (starts === 1) {
+            writeFileSync(join(workdir, "file.txt"), "changed\n");
+            this.pushEvent({ type: "turn_completed", provider: "codex", turnId });
+          }
+          return { turnId };
+        }
+      })(config);
+      return session;
+    }
+  })();
+  const manager = new AgentManager({
+    latestTurnChangesEnabled: true,
+    clients: { codex: client },
+    registry: new AgentStorage(join(workdir, "agents"), logger),
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const first = drainAsyncGenerator(manager.streamAgent(agent.id, "first"));
+  let stop: ReturnType<AgentManager["cancelAgentRun"]> | undefined;
+  try {
+    await terminal.entered;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let stopped = false;
+    stop = manager.cancelAgentRun(agent.id).then((result) => {
+      stopped = true;
+      return result;
+    });
+    // Run the cancellation rescue timer while the terminal snapshot is still held.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(stopped).toBe(false);
+    vi.useRealTimers();
+
+    terminal.release();
+    await first;
+    await expect(stop).resolves.toEqual({ status: "settled" });
+    const replacement = drainAsyncGenerator(manager.streamAgent(agent.id, "replacement"));
+    await manager.waitForAgentRunStart(agent.id);
+    expect(manager.getAgent(agent.id)?.activeForegroundTurnId).toBe("snapshot-turn-2");
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("running");
+    expect(git("for-each-ref", "--format=%(refname)", "refs/paseo/turn-changes/")).toContain(
+      "/pending",
+    );
+    session!.pushEvent({ type: "turn_completed", provider: "codex", turnId: "snapshot-turn-2" });
+    await replacement;
+  } finally {
+    vi.useRealTimers();
+    terminal.release();
+    await first;
+    await stop;
+    capture.mockRestore();
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32").each([" ", "\t"])(
+  "turn capture preserves checkout root suffix %j",
+  async (suffix) => {
+    const scratch = mkdtempSync(join(tmpdir(), "paseo-turn-path-"));
+    try {
+      const cwd = join(scratch, `repo${suffix}`);
+      const nested = join(cwd, "nested");
+      mkdirSync(nested, { recursive: true });
+      const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+      git("init", "-b", "main");
+      writeFileSync(join(cwd, "root.txt"), "captured from the checkout root\n");
+
+      const snapshot = await turnChanges.captureTurnTree(nested);
+
+      expect(git("show", `${snapshot}:root.txt`)).toBe("captured from the checkout root\n");
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["turn_completed", "turn_failed", "turn_canceled"] as const)(
+  "turn capture includes synchronous provider edits on %s and persists the settled turn",
+  async (type) => {
+    const scratch = mkdtempSync(join(tmpdir(), "paseo-turn-test-"));
+    const cwd = join(scratch, "repo");
+    mkdirSync(cwd);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    git("init", "-b", "main");
+    writeFileSync(join(cwd, ".gitignore"), "ignored.txt\n");
+    writeFileSync(join(cwd, "dirty.txt"), "index\n");
+    writeFileSync(join(cwd, "deleted.txt"), "remove me\n");
+    git("add", ".");
+    const staged = git("ls-files", "--stage");
+    writeFileSync(join(cwd, "dirty.txt"), "pre-existing edit\n");
+    const storagePath = join(scratch, "agents");
+    const storage = new AgentStorage(storagePath, logger);
+    const client = new (class extends TestAgentClient {
+      override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+        return new (class extends TestAgentSession {
+          private runs = 0;
+          override async startTurn() {
+            const turnId = `capture-${++this.runs}`;
+            if (this.runs === 1) {
+              writeFileSync(join(cwd, "new.txt"), "during the turn\n");
+              writeFileSync(join(cwd, "ignored.txt"), "not captured\n");
+              rmSync(join(cwd, "deleted.txt"));
+            }
+            const common = { provider: "codex", turnId } as const;
+            this.pushEvent({ ...common, type: "turn_started" });
+            if (type === "turn_failed") {
+              this.pushEvent({ ...common, type, error: "test failure" });
+            } else if (type === "turn_canceled") {
+              this.pushEvent({ ...common, type, reason: "interrupted" });
+            } else {
+              this.pushEvent({ ...common, type });
+            }
+            return { turnId };
+          }
+        })(config);
+      }
+    })();
+    const manager = new AgentManager({
+      clients: { codex: client },
+      registry: storage,
+      logger,
+      latestTurnChangesEnabled: true,
+    });
+    const agent = await manager.createAgent({ provider: "codex", cwd }, undefined, {
+      workspaceId: undefined,
+    });
+    try {
+      await drainAsyncGenerator(manager.streamAgent(agent.id, "first"));
+      const changes = manager.getAgent(agent.id)?.latestTurnChanges;
+      expect(changes?.turnId).toBe("capture-1");
+      expect(git("diff", "--name-status", changes!.before, changes!.after)).toBe(
+        "D\tdeleted.txt\nA\tnew.txt\n",
+      );
+      expect(git("ls-files", "--stage")).toBe(staged);
+
+      await drainAsyncGenerator(manager.streamAgent(agent.id, "second"));
+      const next = manager.getAgent(agent.id)?.latestTurnChanges;
+      expect(next?.turnId).toBe("capture-2");
+      expect(git("diff", next!.before, next!.after)).toBe("");
+      expect(
+        git("for-each-ref", "--format=%(objectname)", "refs/paseo/turn-changes/")
+          .trim()
+          .split("\n")
+          .sort(),
+      ).toEqual([next!.before, next!.after].sort());
+      await manager.closeAgent(agent.id);
+      await manager.flush();
+      const reopened = await new AgentStorage(storagePath, logger).get(agent.id);
+      expect(reopened?.latestTurnChanges).toEqual(next);
+      await manager.deleteAgentState(agent.id, cwd);
+      expect(git("for-each-ref", "refs/paseo/turn-changes/")).toBe("");
+    } finally {
+      await manager.closeAgent(agent.id).catch(() => undefined);
+      await manager.flush();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
 
 class LaunchWrapRecordingClient extends TestAgentClient {
   readonly sessions: CloseRecordingTestAgentSession[] = [];
