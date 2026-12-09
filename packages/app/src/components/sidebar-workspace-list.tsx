@@ -1,3 +1,4 @@
+import { useRetainedPanelActive } from "./retained-panel";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import { SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
 import { SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
@@ -18,6 +19,7 @@ import {
   useMemo,
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   type ReactNode,
   type MutableRefObject,
@@ -98,6 +100,9 @@ import {
   SidebarListExtentProvider,
   SidebarListScroll,
   useSidebarGroupReveal,
+  SidebarRowRevealContext,
+  createSidebarRowRevealStore,
+  useSidebarRevealRow,
 } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarArchivedGroup } from "@/sidebar-archived-group";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
@@ -1110,6 +1115,10 @@ function WorkspaceRowInner({
     onPressIn: interaction.handlePressIn,
   });
 
+  const revealRow = useSidebarRevealRow(
+    `workspace:${workspace.workspaceKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
   const rowSelected = isSelectionMode ? isBulkSelected : selected;
   const accessibilityState = useMemo(
     () => (isSelectionMode ? { checked: isBulkSelected } : { selected }),
@@ -1145,7 +1154,7 @@ function WorkspaceRowInner({
           <View
             {...dragAttributes}
             {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+            {...revealRow}
             style={styles.workspaceRowContainer}
             {...hoverHandlers}
           >
@@ -1995,6 +2004,41 @@ export function SidebarWorkspaceList({
   dragGestureHostActive,
 }: SidebarWorkspaceListProps) {
   const pathname = usePathname();
+  const panelActive = useRetainedPanelActive();
+  const selection = useActiveWorkspaceSelection();
+  const workspaceKey = panelActive && selection ? activeWorkspaceSelectionKey(selection) : null;
+  const targetWorkspace = workspaceKey ? workspaceEntriesByKey.get(workspaceKey) : null;
+  const pinned =
+    !!targetWorkspace && pinnedGroups.pinnedChats.some((row) => row.workspaceKey === workspaceKey);
+  const groupKey =
+    targetWorkspace && !pinned && groupMode !== "project"
+      ? workspaceGroups.find((group) => group.rows.some((row) => row.workspaceKey === workspaceKey))
+          ?.key
+      : undefined;
+  const projectKey =
+    targetWorkspace && !pinned && groupMode === "project"
+      ? targetWorkspace.projectViewKey
+      : undefined;
+  const targetKey = targetWorkspace ? `workspace:${workspaceKey}` : null;
+  const revealRequest = useMemo(
+    () => (targetKey ? { key: targetKey, complete: false } : null),
+    [targetKey],
+  );
+  const [revealStore] = useState(createSidebarRowRevealStore);
+  useLayoutEffect(() => {
+    revealStore.setState({ request: revealRequest });
+    if (!revealRequest) return;
+    const sections = useSidebarCollapsedSectionsStore.getState();
+    if (pinned) {
+      if (sections.collapsedPinned) sections.togglePinnedCollapsed();
+      return;
+    }
+    if (sections.collapsedWorkspaces) sections.toggleWorkspacesCollapsed();
+    if (projectKey && sections.collapsedProjectKeys.has(projectKey))
+      sections.setProjectCollapsed(projectKey, false);
+    if (groupKey && sections.collapsedWorkspaceGroupKeys.has(groupKey))
+      sections.toggleWorkspaceGroupCollapsed(groupKey);
+  }, [revealStore, revealRequest, pinned, groupKey, projectKey]);
   const hosts = useHosts();
   // The height the list and Archived share: Archived may take half of it.
   const [space, setSpace] = useState<number | null>(null);
@@ -2101,7 +2145,9 @@ export function SidebarWorkspaceList({
   return (
     <View style={styles.container} onLayout={handleLayout}>
       <SidebarListExtentProvider>
-        <View style={styles.listArea}>{content}</View>
+        <SidebarRowRevealContext.Provider value={revealStore}>
+          <View style={styles.listArea}>{content}</View>
+        </SidebarRowRevealContext.Provider>
         <SidebarArchivedGroup
           space={space}
           hostBadgeByServerId={hostBadgeByServerId}

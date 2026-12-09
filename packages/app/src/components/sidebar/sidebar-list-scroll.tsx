@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -16,12 +17,73 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
+import { createStore } from "zustand/vanilla";
 import { NestableScrollContainer } from "react-native-draggable-flatlist";
 import { StyleSheet } from "react-native-unistyles";
 import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
+import { getScrollOffsetToRevealItem } from "@/components/ui/scroll-reveal";
 import { isNative } from "@/constants/platform";
 
-const RevealContext = createContext<((block: View) => Promise<void>) | null>(null);
+interface RowReveal {
+  key: string;
+  complete: boolean;
+}
+
+export function createSidebarRowRevealStore() {
+  return createStore<{ request: RowReveal | null }>(() => ({ request: null }));
+}
+export const SidebarRowRevealContext = createContext<ReturnType<
+  typeof createSidebarRowRevealStore
+> | null>(null);
+const RevealContext = createContext<
+  ((block: View, isCurrent?: () => boolean) => Promise<boolean>) | null
+>(null);
+
+/** A request survives a folded section mounting its row, and is consumed only after layout. */
+export function useSidebarRevealRow(key: string, dragRef?: (node: unknown) => void) {
+  const store = useContext(SidebarRowRevealContext);
+  const readTarget = useCallback(() => {
+    const request = store?.getState().request;
+    return request?.key === key ? request : null;
+  }, [key, store]);
+  const target = useSyncExternalStore(
+    store?.subscribe ?? subscribeToNothing,
+    readTarget,
+    readTarget,
+  );
+  const reveal = useContext(RevealContext);
+  const node = useRef<View | null>(null);
+  const ref = useCallback(
+    (view: View | null) => {
+      node.current = view;
+      dragRef?.(view);
+    },
+    [dragRef],
+  );
+  const retry = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (!target || target.complete || !reveal) return;
+    let active = true;
+    let frame = 0;
+    const measureRow = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(async () => {
+        const view = node.current;
+        const current = () => active && node.current === view && readTarget() === target;
+        if (view && !target.complete && (await reveal(view, current))) target.complete = true;
+      });
+    };
+    retry.current = measureRow;
+    measureRow();
+    return () => {
+      active = false;
+      retry.current = null;
+      cancelAnimationFrame(frame);
+    };
+  }, [target, reveal, readTarget]);
+  const onLayout = useCallback(() => retry.current?.(), []);
+  return { ref, onLayout: target ? onLayout : undefined, collapsable: false };
+}
 
 /** The native container is a one-cell list, and that cell has to fill it like the content does. */
 function FillingCell({ children, style, onLayout }: CellRendererProps<number>) {
@@ -170,25 +232,59 @@ export function SidebarListScroll({
   const contentRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
   const extent = useRowsPastBottomReporter();
-  const { scrolledTo } = extent;
+  const { scrolledTo, onScroll: reportScroll, onViewportLayout: reportViewport } = extent;
 
+  // Opening a workspace can resize the list again after the row first appears (e.g. Archived
+  // measures its footer). Keep that row visible across the resize until the user scrolls away.
+  const lastReveal = useRef<{ block: View; current: () => boolean; offset: number } | null>(null);
   const reveal = useCallback(
-    async (block: View) => {
+    async (block: View, isCurrent?: () => boolean) => {
       const [viewport, content, group] = await Promise.all([
         measure(viewportRef.current),
         measure(contentRef.current),
         measure(block),
       ]);
-      if (!viewport || !content || !group) return;
-      // Scroll until the group's end is in view, but never so far that its header leaves the top.
-      const hidden = group.y + group.height - (viewport.y + viewport.height);
-      const distance = Math.min(hidden, group.y - viewport.y);
-      if (distance <= 0) return;
+      if (!viewport?.height || !content || !group?.height || (isCurrent && !isCurrent()))
+        return false;
       const offset = viewport.y - content.y;
-      scrollRef.current?.scrollTo({ y: offset + distance, animated: true });
-      scrolledTo(offset + distance);
+      const next = isCurrent
+        ? getScrollOffsetToRevealItem({
+            currentOffset: offset,
+            viewportHeight: viewport.height,
+            itemTop: group.y - content.y,
+            itemHeight: group.height,
+          })
+        : offset +
+          Math.max(
+            0,
+            Math.min(group.y + group.height - viewport.y - viewport.height, group.y - viewport.y),
+          );
+      lastReveal.current = isCurrent ? { block, current: isCurrent, offset: next } : null;
+      if (Math.abs(next - offset) > 0.5) {
+        scrollRef.current?.scrollTo({ y: next, animated: !isCurrent });
+        scrolledTo(next);
+      }
+      return true;
     },
     [scrolledTo],
+  );
+
+  const onViewportLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      reportViewport(event);
+      const last = lastReveal.current;
+      if (last?.current()) void reveal(last.block, last.current);
+    },
+    [reportViewport, reveal],
+  );
+  const onScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const last = lastReveal.current;
+      if (last && Math.abs(event.nativeEvent.contentOffset.y - last.offset) > 1)
+        lastReveal.current = null;
+      reportScroll(event);
+    },
+    [reportScroll],
   );
 
   const content = (
@@ -203,12 +299,7 @@ export function SidebarListScroll({
   );
 
   return (
-    <View
-      ref={viewportRef}
-      style={styles.viewport}
-      collapsable={false}
-      onLayout={extent.onViewportLayout}
-    >
+    <View ref={viewportRef} style={styles.viewport} collapsable={false} onLayout={onViewportLayout}>
       {isNative ? (
         <NestableScrollContainer
           {...nativeScrollProps}
@@ -219,8 +310,8 @@ export function SidebarListScroll({
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           onContentSizeChange={extent.onContentSizeChange}
-          onScrollEndDrag={extent.onScroll}
-          onMomentumScrollEnd={extent.onScroll}
+          onScrollEndDrag={onScroll}
+          onMomentumScrollEnd={onScroll}
           testID={testID}
         >
           {content}
@@ -232,7 +323,7 @@ export function SidebarListScroll({
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           onContentSizeChange={extent.onContentSizeChange}
-          onScroll={extent.onScroll}
+          onScroll={onScroll}
           scrollEventThrottle={16}
           testID={testID}
         >

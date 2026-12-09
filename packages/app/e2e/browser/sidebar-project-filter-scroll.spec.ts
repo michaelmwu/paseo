@@ -4,7 +4,10 @@ import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { openCommandCenter } from "../support/helpers/command-center";
+import { sidebarRow } from "../support/helpers/sidebar-sections";
+import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
+import { connectSeedClient, seedWorkspace } from "../support/helpers/seed-client";
 import {
   closeSidebarDisplayPreferences,
   openSidebarProjectFilter,
@@ -166,6 +169,45 @@ test("the project filter stays inside the window and scrolls to its last row", a
       await closeSidebarDisplayPreferences(page);
     });
   } finally {
+    await projects.cleanup();
+  }
+});
+
+test("a workspace jump opens its project and scrolls the row into the sidebar", async ({
+  page,
+}) => {
+  const projects = await seedManyProjects();
+  const subject = await seedWorkspace({ repoPrefix: "sidebar-jump-", title: "Navigation target" });
+  try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await gotoAppShell(page);
+    const scroll = page.getByTestId("sidebar-project-workspace-list-scroll");
+    const header = page.getByTestId(
+      `sidebar-project-row-${projectEquivalenceViewKey(subject.projectKey)}`,
+    );
+    if ((await header.getAttribute("aria-expanded")) === "true") await header.click();
+    await expect(header).toHaveAttribute("aria-expanded", "false");
+    // Start at the opposite end regardless of the directory's sort order.
+    await expect(scroll.locator('[data-testid^="sidebar-project-row-"]')).toHaveCount(
+      PROJECT_COUNT + 1,
+    );
+    const start = await requireBox(scroll);
+    const heading = await requireBox(header);
+    await scroll.evaluate((node, relativeY) => {
+      const position = node.scrollTop + relativeY;
+      node.scrollTop = position < node.scrollHeight / 2 ? node.scrollHeight : 0;
+    }, heading.y - start.y);
+    await expect(header).not.toBeInViewport();
+    const panel = await openCommandCenter(page);
+    await panel.getByTestId("command-center-input").fill("Navigation target");
+    await expect(panel.getByText("Navigation target", { exact: true })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(header).toHaveAttribute("aria-expanded", "true");
+    await expect(async () => {
+      await expectInsideFlyout(scroll, sidebarRow(page, subject.workspaceId));
+    }).toPass({ timeout: 10000 });
+  } finally {
+    await subject.cleanup();
     await projects.cleanup();
   }
 });
