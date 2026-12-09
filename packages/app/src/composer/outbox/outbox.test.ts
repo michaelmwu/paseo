@@ -390,6 +390,17 @@ it("retries a definite pre-dispatch rejection with exactly the same identity", a
 
 it("classifies image encoding failures as unsent and allows retry", async () => {
   const { store, item } = await saveMessage("image-error");
+  const { createMessageSubmissionWriter } = await import("@/composer/submission/writer");
+  const { createUserMessage } = await import("@/types/stream");
+  const { useSessionStore } = await import("@/stores/session-store");
+  createMessageSubmissionWriter(item.serverId).begin(
+    item.agentId,
+    createUserMessage({
+      clientMessageId: item.id,
+      text: item.text,
+      timestamp: new Date(item.createdAt),
+    }),
+  );
   const client = idleClient();
   const { deliverOutboxItem } = await import("./delivery");
   await deliverOutboxItem({
@@ -404,6 +415,9 @@ it("classifies image encoding failures as unsent and allows retry", async () => 
     error: "Cannot read image",
   });
   expect(client.sendAgentMessage).not.toHaveBeenCalled();
+  expect(
+    useSessionStore.getState().sessions[item.serverId]?.agentStreamTail.get(item.agentId),
+  ).toEqual([]);
   await deliverOutboxItem({ item, client });
   expect(client.sendAgentMessage).toHaveBeenCalledTimes(1);
 });
