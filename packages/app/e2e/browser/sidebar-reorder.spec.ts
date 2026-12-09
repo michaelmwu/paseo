@@ -430,7 +430,7 @@ for (const compact of [false, true]) {
         await waitForSidebarHydration(page);
 
         const projectScroll = page.getByTestId("sidebar-project-workspace-list-scroll");
-        await revealWorkspaces(compactProjectRows(page, seed).group, "Show more");
+        await revealWorkspaces(compactProjectRows(page, seed).group, "Show 5 more");
         const header = page.getByTestId("sidebar-workspaces-section-header");
         await projectScroll.evaluate((element) => {
           element.scrollTop = 0;
@@ -455,7 +455,7 @@ for (const compact of [false, true]) {
         await page.getByTestId("sidebar-grouping-status").click();
 
         const statusScroll = page.getByTestId("sidebar-status-list-scroll");
-        await revealWorkspaces(page.getByTestId("sidebar-status-group-rows-done"), "Show more");
+        await revealWorkspaces(page.getByTestId("sidebar-status-group-rows-done"), "Show 4 more");
         await expectStickyWorkspacesHeader(statusScroll);
       } finally {
         await seed.cleanup();

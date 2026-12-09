@@ -3704,6 +3704,9 @@ class ClaudeAgentSession implements AgentSession {
       "provider.claude.session_close.start",
     );
     this.closed = true;
+    // The pump may detach while close waits for history. Keep the owned handles for cleanup.
+    const closingQuery = this.query;
+    const closingInput = this.input;
     await this.historyReady?.catch(() => {});
     this.nativeStop = null;
     this.stopPendingSteers.clear();
@@ -3723,8 +3726,8 @@ class ClaudeAgentSession implements AgentSession {
     this.sidechainTracker.clear();
     this.settledSubagentToolCalls.clear();
     this.taskProtocolSource.reset();
-    this.input?.end();
-    this.query?.close?.();
+    closingInput?.end();
+    closingQuery?.close?.();
     // close() already terminates the SDK query. Its control plane is no longer
     // available; waiting for interrupt/return here delays our process-tree cleanup
     // beyond the daemon's close deadline when the provider stops answering.

@@ -712,6 +712,8 @@ describe("ClaudeAgentSession features", () => {
     });
     const queryMock = {
       close: vi.fn(),
+      interrupt: vi.fn(async () => undefined),
+      cancelAsyncMessage: vi.fn(async () => true),
       return: queryReturn,
       applyFlagSettings: vi.fn(async () => undefined),
       setModel: vi.fn(async () => undefined),
@@ -743,6 +745,7 @@ describe("ClaudeAgentSession features", () => {
       pending?.({ done: true, value: undefined });
       pending = null;
     };
+    mock.queryMock.cancelAsyncMessage.mockResolvedValue(false);
     mock.queryMock.close.mockImplementation(finish);
     mock.queryMock.return.mockImplementation(async () => finish());
     mock.queryMock[Symbol.asyncIterator] = () => ({
@@ -981,10 +984,11 @@ describe("ClaudeAgentSession features", () => {
         { signal: abort.signal, toolUseID: "tool-interrupted" },
       );
 
+      const rejected = expect(permission).rejects.toThrow("Permission request canceled");
       await session.interrupt();
       abort.abort();
 
-      await expect(permission).rejects.toThrow("Permission request canceled");
+      await rejected;
       expect(events.filter(isPermissionResolvedEvent)).toEqual([
         expect.objectContaining({
           provider: "claude",
@@ -2194,7 +2198,11 @@ describe("ClaudeAgentSession features", () => {
     ["custom model", "openrouter/anthropic/claude-opus-4-8", undefined, undefined],
     ["provider default", null, undefined, undefined],
   ])("reconciles Off when switching to a %s", async (_label, modelId, thinking, effort) => {
-    const { queryFactory, launches } = createQueryMock();
+    const launches: Array<{ options: Record<string, unknown> }> = [];
+    const queryFactory = vi.fn((input: { options: Record<string, unknown> }) => {
+      launches.push(input);
+      return createQueryMock().queryMock;
+    });
     const client = new ClaudeAgentClient({
       logger,
       queryFactory,

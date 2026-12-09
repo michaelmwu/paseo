@@ -28,6 +28,15 @@ import type {
 } from "../../worktree-bootstrap.js";
 import type { WorkspaceRuntimeStore } from "../../workspace-runtime-store/index.js";
 import { createWorkspaceScriptsService } from "./workspace-scripts-service.js";
+import {
+  createPersistedProjectRecord,
+  createPersistedWorkspaceRecord,
+} from "../../workspace-registry.js";
+
+// The production module reads only WorkspaceRuntimeStore.get,
+// WorkspaceRegistry.get, and forwards the launcher + opaque managers to the injected
+// spawnWorkspaceScript port. The fakes below implement exactly that slice; the service proxy and
+// runtime store are the real in-memory implementations, and spawning is injected so no process runs.
 
 const logger = pino({ level: "silent" });
 
@@ -62,6 +71,7 @@ function fakeRuntimeStore() {
 const availableTerminalManager = {} as unknown as TerminalManager;
 
 interface BuildOptions {
+  project?: PersistedProjectRecord | null;
   scriptRuntimeStore?: WorkspaceScriptRuntimeStore | null;
   terminalManager?: TerminalManager | null;
   tunnelManager?: TunnelManager | null;
@@ -92,6 +102,7 @@ function buildService(options: BuildOptions = {}) {
       options.terminalManager === undefined ? availableTerminalManager : options.terminalManager,
     tunnelManager: options.tunnelManager ?? null,
     workspaceRegistry: fakeWorkspaceRegistry(workspace),
+    projectRegistry: { get: async () => options.project ?? null },
     workspaceRuntimeStore: options.runtimeStore ?? fakeRuntimeStore(),
     getDaemonTcpHost: () => "127.0.0.1",
     resolveScriptHealth: null,
@@ -743,7 +754,7 @@ describe("start", () => {
     ]);
   });
 
-  test("spawns the script with resolved branch metadata and reports success", async () => {
+  test("spawns the script with resolved git metadata and reports success", async () => {
     const { service, emitted, published, spawnCalls } = buildService();
     await service.start(request);
 

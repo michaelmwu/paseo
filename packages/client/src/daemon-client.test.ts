@@ -10058,7 +10058,7 @@ test("sending a message preserves the daemon's run-start error", async () => {
   expect(client.isConnected).toBe(true);
 });
 
-test("sending a message times out after 150 seconds without a response", async () => {
+test("sending a message times out after 180 seconds without a response", async () => {
   useHeartbeatClock();
   const transport = createMockTransport();
   const client = new DaemonClient({
@@ -10078,13 +10078,13 @@ test("sending a message times out after 150 seconds without a response", async (
     settled = true;
     return undefined;
   });
-  await vi.advanceTimersByTimeAsync(149_999);
+  await vi.advanceTimersByTimeAsync(179_999);
   expect(settled).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(await outcome).toMatchObject({
     name: "DaemonConnectionError",
     code: "DAEMON_REQUEST_TIMEOUT",
-    message: "No response to send_agent_message_request after 150000ms",
+    message: "No response to send_agent_message_request after 180000ms",
   });
   expect(client.isConnected).toBe(true);
 });

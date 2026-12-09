@@ -1669,7 +1669,8 @@ describe("PiRpcAgentSession", () => {
 
     // Pi answers `prompt` after before_agent_start, where extensions inject hidden context.
     fakeSession.holdNextPrompt();
-    const { turnId } = await session.startTurn("hello", { clientMessageId: "client-hello" });
+    const admission = session.startTurn("hello", { clientMessageId: "client-hello" });
+    await waitForImmediate();
     fakeSession.emit({
       type: "message_end",
       message: {
@@ -1684,6 +1685,7 @@ describe("PiRpcAgentSession", () => {
     fakeSession.emit({ type: "agent_start" });
     fakeSession.emit({ type: "turn_start" });
     await answered;
+    const { turnId } = await admission;
     fakeSession.finishSubmittedUserMessage({ id: "entry-hello", parentId: null, text: "hello" });
 
     expect(events.turnCompletedEvents()).toHaveLength(0);
@@ -1707,7 +1709,8 @@ describe("PiRpcAgentSession", () => {
     const fakeSession = pi.latestSession();
 
     fakeSession.holdNextPrompt();
-    const { turnId } = await session.startTurn("hello");
+    const admission = session.startTurn("hello");
+    await waitForImmediate();
     fakeSession.emit({
       type: "message_end",
       message: {
@@ -1718,6 +1721,7 @@ describe("PiRpcAgentSession", () => {
     });
     fakeSession.state = { ...fakeSession.state, isStreaming: true };
     await fakeSession.answerHeldPrompt();
+    const { turnId } = await admission;
     await flushTurnScheduling();
     expect(events.turnCompletedEvents()).toHaveLength(0);
 
@@ -1732,7 +1736,8 @@ describe("PiRpcAgentSession", () => {
     const fakeSession = pi.latestSession();
 
     fakeSession.holdNextPrompt();
-    const { turnId } = await session.startTurn("show status");
+    const admission = session.startTurn("show status");
+    await waitForImmediate();
     fakeSession.emit({
       type: "message_end",
       message: { role: "custom", content: [{ type: "text", text: "Extension output" }] },
@@ -1740,6 +1745,7 @@ describe("PiRpcAgentSession", () => {
     expect(events.turnCompletedEvents()).toHaveLength(0);
 
     await fakeSession.answerHeldPrompt();
+    const { turnId } = await admission;
     expect(await events.nextTurnCompletion()).toMatchObject({ type: "turn_completed", turnId });
     await session.close();
   });

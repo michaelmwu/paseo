@@ -179,11 +179,9 @@ export class FrameTransport {
     };
 
     if (this.queuedBytes + byteLength > this.maxMessageBytes) {
-      const error = new Error("Logical output queue exceeded its byte limit");
+      const error = new FrameTransportCapacityError("Logical output queue exceeded its byte limit");
       this.fail(error);
-      const rejected = Promise.reject<void>(error);
-      void rejected.catch(() => {});
-      return rejected;
+      throw error;
     }
     this.queuedBytes += byteLength;
     let result: void | Promise<void>;

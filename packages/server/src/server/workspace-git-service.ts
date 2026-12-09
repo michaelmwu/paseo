@@ -719,7 +719,7 @@ interface RepoGitTarget {
     { change: WorkspaceGitRemoteRefChange; expiresAtMs: number }
   >;
   knownRemoteRefs: Set<string> | null;
-  knownRefs: Set<string> | null;
+  knownLocalRefs: Set<string> | null;
   closed: boolean;
 }
 
@@ -2816,7 +2816,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       bufferedFetchMetadataEvents: [],
       recentFetchRemoteRefChanges: new Map(),
       knownRemoteRefs: null,
-      knownRefs: null,
+      knownLocalRefs: null,
       closed: false,
     };
     this.repoTargets.set(repoGitRoot, repoTarget);
@@ -2975,19 +2975,22 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         return false;
       }
       try {
-        const { stdout } = await this.deps.runGitCommand(
-          ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
+        const result = await this.deps.runGitCommand(
+          ["for-each-ref", "--format=%(refname)", "refs/heads"],
           { cwd: target.cwd, envOverlay: READ_ONLY_GIT_ENV },
         );
-        target.knownRefs = new Set(stdout.split("\n").filter(Boolean));
-        target.knownRemoteRefs = new Set(
-          [...target.knownRefs]
-            .filter((ref) => ref.startsWith("refs/remotes/"))
-            .map((ref) => ref.slice("refs/remotes/".length)),
-        );
+        const prefix = "refs/heads/";
+        target.knownLocalRefs =
+          result.exitCode === 0 && !result.truncated
+            ? new Set(
+                result.stdout
+                  .split("\n")
+                  .filter((ref) => ref.startsWith(prefix))
+                  .map((ref) => ref.slice(prefix.length)),
+              )
+            : null;
       } catch (error) {
-        target.knownRefs = null;
-        target.knownRemoteRefs = null;
+        target.knownLocalRefs = null;
         this.logger.debug(
           { err: error, repoGitRoot: target.repoGitRoot },
           "Unable to snapshot ref names; using structural ref refreshes",
@@ -3086,41 +3089,48 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     target: RepoGitTarget,
     events: FileChange[],
   ): Map<string, RepoMetadataWorkspaceRefresh> | null {
-    let defaultRefTopologyChanged = false;
+    const refreshes = new Map<string, RepoMetadataWorkspaceRefresh>();
+    const matchesRepoGitRoot = target.paths.matches;
+    let needsStructuralRefresh = false;
     for (const event of events) {
       const relativePath = target.paths.relative(event.path) ?? "";
       const effect = classifyGitMetadataPath("common", relativePath);
-      if (relativePath === "config.worktree" || relativePath === "HEAD") {
-        defaultRefTopologyChanged = true;
+      // Route against the prior ref inventory. A newly observed name may be a ref namespace.
+      const routed = this.routeRepoMetadataEvent(target, event, matchesRepoGitRoot, refreshes);
+      const topologyChanged =
+        effect.kind === "ref" && this.recordRefChange({ target, event, effect });
+      if (
+        !routed ||
+        topologyChanged ||
+        relativePath === "config.worktree" ||
+        relativePath === "HEAD"
+      ) {
+        needsStructuralRefresh = true;
       }
-      if (effect.kind !== "ref") continue;
-      if (this.recordRefChange({ target, event, effect })) defaultRefTopologyChanged = true;
     }
-    const refreshes = new Map<string, RepoMetadataWorkspaceRefresh>();
-    const matchesRepoGitRoot = target.paths.matches;
-
-    for (const event of events) {
-      if (!this.routeRepoMetadataEvent(target, event, matchesRepoGitRoot, refreshes)) return null;
-    }
-
-    return defaultRefTopologyChanged ? null : refreshes;
+    return needsStructuralRefresh ? null : refreshes;
   }
 
   private recordRefChange({ target, event, effect }: RecordRepoRefChangeInput): boolean {
-    const qualifiedRef = `${effect.namespace === "local" ? "refs/heads/" : "refs/remotes/"}${effect.ref}`;
-    // Linux reports Git's atomic file replacements as creates, even for existing refs.
-    const isTopologyChange =
-      event.type === "delete" ||
-      target.knownRefs?.has(qualifiedRef) !== true ||
-      (effect.namespace === "remote" && effect.ref.endsWith("/HEAD"));
-
-    if (event.type === "delete") {
-      target.knownRefs?.delete(qualifiedRef);
-      if (effect.namespace === "remote") target.knownRemoteRefs?.delete(effect.ref);
-    } else {
-      target.knownRefs?.add(qualifiedRef);
-      if (effect.namespace === "remote") target.knownRemoteRefs?.add(effect.ref);
+    if (effect.namespace === "remote") {
+      // OID-based fetch classification cannot detect a same-tip symbolic HEAD retarget.
+      return effect.ref.endsWith("/HEAD");
     }
+
+    const known = target.knownLocalRefs;
+    const ref = effect.ref;
+    if (
+      event.type === "create" &&
+      known &&
+      !known.has(ref) &&
+      [...known].some((branch) => branch.startsWith(`${ref}/`))
+    ) {
+      return false;
+    }
+    // Linux reports Git's atomic file replacements as creates, even for existing refs.
+    const isTopologyChange = event.type === "delete" || known?.has(ref) !== true;
+    if (event.type === "delete") known?.delete(ref);
+    else known?.add(ref);
     return isTopologyChange;
   }
 
@@ -4857,7 +4867,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
                 // OID snapshots cannot classify symbolic-target or structural metadata changes.
                 if (
                   phase === "before" ||
-                  effect.kind === "all" ||
+                  (effect.kind === "all" && target.paths.relative(event.path) !== "packed-refs") ||
                   (effect.kind === "ref" && effect.ref.endsWith("/HEAD"))
                 ) {
                   preservedMetadataEvents.push(event);
@@ -4950,8 +4960,6 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     target.recentFetchRemoteRefChanges.clear();
     for (const change of result.changes) {
       target.recentFetchRemoteRefChanges.set(change.ref, { change, expiresAtMs });
-      if (change.kind === "deleted") target.knownRefs?.delete(`refs/remotes/${change.ref}`);
-      else target.knownRefs?.add(`refs/remotes/${change.ref}`);
     }
     this.flushBufferedFetchMetadataEvents(target);
     if (

@@ -30,16 +30,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 
 import { AgentManager } from "../agent/agent-manager.js";
-import {
-  parseAgentMessage,
-  parseAgentMessages,
-  projectAgentMessages,
-} from "../agent/agent-messages/index.js";
+import { parseAgentMessage, projectAgentMessages } from "../agent/agent-messages/index.js";
 import { HostInstructionInbox } from "../host-instructions/inbox.js";
 import * as privateFiles from "../private-files.js";
 import { inspectTailscaleNetwork } from "../listeners.js";
 import { generateLocalPairingOffer } from "../pairing-offer.js";
-import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { readLocalCredential } from "../local-credential.js";
 import { FILE_EXPLORER_STREAM_CHUNK_BYTES } from "../file-explorer/service.js";
 import {
   createClientChannel,
@@ -61,6 +58,20 @@ import { WSOutboundMessageSchema } from "@getpaseo/protocol/messages";
 
 const nodeMajor = Number((process.versions.node ?? "0").split(".")[0] ?? "0");
 const shouldRunRelayE2e = process.env.FORCE_RELAY_E2E === "1" || nodeMajor < 25;
+
+async function sourceAgentMcpTransport(
+  daemon: TestPaseoDaemon,
+  client: HostClient,
+): Promise<StreamableHTTPClientTransport> {
+  const agent = await client.createAgent({ provider: "claude", cwd: daemon.staticDir });
+  const token = readLocalCredential(daemon.paseoHome);
+  if (!token) throw new Error("Expected a local credential for the test daemon");
+  const url = new URL(`http://127.0.0.1:${daemon.port}/mcp/agents`);
+  url.searchParams.set("callerAgentId", agent.id);
+  return new StreamableHTTPClientTransport(url, {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+}
 
 function lastHumanPrompt(manager: AgentManager, agentId: string) {
   return manager.getAgent(agentId)?.lastUserMessageAt ?? null;
@@ -556,9 +567,7 @@ async function waitForCapturedLog(
         ).toBe(true);
         const mcp = new McpClient({ name: "instruction-source", version: "1" });
         cleanup.push(() => mcp.close());
-        await mcp.connect(
-          new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`)),
-        );
+        await mcp.connect(await sourceAgentMcpTransport(source, sourceClient));
         await expect
           .poll(
             async () => {
@@ -911,7 +920,7 @@ async function waitForCapturedLog(
   );
 
   test(
-    "holds a queued host instruction after Stop until a new prompt takes the held agent messages",
+    "holds a queued host instruction after Stop until a new prompt reopens the agent queue",
     { timeout: 60000 },
     async () => {
       const cleanup: (() => Promise<unknown>)[] = [];
@@ -972,9 +981,7 @@ async function waitForCapturedLog(
 
         const mcp = new McpClient({ name: "stop-instruction-source", version: "1" });
         cleanup.push(() => mcp.close());
-        await mcp.connect(
-          new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`)),
-        );
+        await mcp.connect(await sourceAgentMcpTransport(source, sourceClient));
         const submitted = await mcp.callTool({
           name: "send_host_instruction",
           arguments: {
@@ -1020,19 +1027,26 @@ async function waitForCapturedLog(
           },
         });
         await expect.poll(status, { timeout: 15000 }).toBe("completed");
-        expect(started).toHaveBeenCalledTimes(3);
-        const joined = started.mock.calls[1]?.[0];
-        expect(typeof joined).toBe("string");
-        expect(parseAgentMessages(joined)).toEqual([
-          expect.objectContaining({
-            source: expect.objectContaining({ kind: "agent-message", agentId: sender.id }),
-            text: "Older queued message",
-          }),
-          expect.objectContaining({
-            source: { kind: "host-instruction", serverId: sourceId },
-            text: expect.stringContaining("Continue from the other host"),
-          }),
-        ]);
+        await expect.poll(() => started.mock.calls.length).toBe(4);
+        const [continuation, ...followUps] = started.mock.calls
+          .slice(1)
+          .map(([prompt]) => (typeof prompt === "string" ? parseAgentMessage(prompt) : null));
+        expect(continuation).toMatchObject({
+          source: { kind: "host-instruction", serverId: sourceId },
+          text: expect.stringContaining("Continue from the other host"),
+        });
+        expect(followUps).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              source: expect.objectContaining({ kind: "agent-message", agentId: sender.id }),
+              text: "Older queued message",
+            }),
+            expect.objectContaining({
+              source: { kind: "host-instruction", serverId: sourceId },
+              text: expect.stringContaining("Run the local check"),
+            }),
+          ]),
+        );
       } finally {
         for (const close of cleanup.toReversed()) await close();
         await stopRelay();
@@ -1107,9 +1121,7 @@ async function waitForCapturedLog(
         });
         const mcp = new McpClient({ name: "cancelling-instruction-source", version: "1" });
         cleanup.push(() => mcp.close());
-        await mcp.connect(
-          new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`)),
-        );
+        await mcp.connect(await sourceAgentMcpTransport(source, sourceClient));
         const submitted = await mcp.callTool({
           name: "send_host_instruction",
           arguments: { serverId, agentId: agent.id, workspaceId: workspace.id, prompt: "Queued" },
@@ -1232,9 +1244,7 @@ async function waitForCapturedLog(
 
         const mcp = new McpClient({ name: "revoked-instruction-source", version: "1" });
         cleanup.push(() => mcp.close());
-        await mcp.connect(
-          new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`)),
-        );
+        await mcp.connect(await sourceAgentMcpTransport(source, sourceClient));
         const submitted = await mcp.callTool({
           name: "send_host_instruction",
           arguments: {
