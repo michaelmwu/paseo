@@ -172,6 +172,13 @@ export const ru: TranslationResources = {
       fallback: "Сообщение...",
       terminal: "Prompt",
     },
+    quotaReset: {
+      action: "Продолжить после сброса лимита",
+      available: "Claude сообщает, что лимит сбросится в {{time}}.",
+      scheduled: "Этот чат продолжится в {{time}}.",
+      paused: "Продолжение после сброса лимита приостановлено.",
+      error: "Не удалось обновить настройки продолжения. Повторите попытку.",
+    },
     input: {
       accessibilityLabel: "Написать агенту...",
       terminalAccessibilityLabel: "Terminal prompt",

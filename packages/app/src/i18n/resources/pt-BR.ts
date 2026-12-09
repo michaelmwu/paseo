@@ -172,6 +172,13 @@ export const ptBR: TranslationResources = {
       fallback: "Mensagem...",
       terminal: "Prompt",
     },
+    quotaReset: {
+      action: "Retomar quando o limite for redefinido",
+      available: "Claude informa que o limite será redefinido em {{time}}.",
+      scheduled: "Esta conversa será retomada em {{time}}.",
+      paused: "A retomada após a redefinição do limite está pausada.",
+      error: "Não foi possível atualizar a retomada. Tente de novo.",
+    },
     input: {
       accessibilityLabel: "Enviar mensagem ao agente...",
       terminalAccessibilityLabel: "Terminal prompt",

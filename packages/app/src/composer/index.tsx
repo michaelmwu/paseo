@@ -6,6 +6,7 @@ import {
   type ComposerEditingSession,
 } from "./editing-session";
 import type { ComposerTextSource } from "./text-source";
+import { QuotaResetCallout } from "./quota-reset-callout";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -2939,6 +2940,9 @@ function ComposerContentImpl({
             {isFullscreen ? null : stagedSwitchBannerNode}
             {isFullscreen ? null : outboxList}
             {!isFullscreen && sendErrorNode}
+            {!isFullscreen && !isAgentRunning && agentState.provider === "claude" ? (
+              <QuotaResetCallout serverId={serverId} agentId={agentId} connected={isConnected} />
+            ) : null}
 
             <ComposerInputCap fullscreen={isFullscreen}>
               <ComposerAutocompleteBinding

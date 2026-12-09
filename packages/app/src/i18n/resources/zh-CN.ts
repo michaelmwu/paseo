@@ -169,6 +169,13 @@ export const zhCN: TranslationResources = {
       fallback: "输入消息...",
       terminal: "Prompt",
     },
+    quotaReset: {
+      action: "额度重置后继续",
+      available: "Claude 报告额度将在 {{time}} 重置。",
+      scheduled: "此对话计划在 {{time}} 继续。",
+      paused: "额度重置后继续的计划已暂停。",
+      error: "无法更新继续计划。请重试。",
+    },
     input: {
       accessibilityLabel: "给 Agent 发消息...",
       terminalAccessibilityLabel: "Terminal prompt",

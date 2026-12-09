@@ -172,6 +172,13 @@ export const es: TranslationResources = {
       fallback: "Mensaje...",
       terminal: "Prompt",
     },
+    quotaReset: {
+      action: "Reanudar al restablecerse el límite",
+      available: "Claude indica que el límite se restablecerá a las {{time}}.",
+      scheduled: "Esta conversación se reanudará a las {{time}}.",
+      paused: "La reanudación al restablecer el límite está en pausa.",
+      error: "No se pudo actualizar la reanudación. Inténtalo de nuevo.",
+    },
     input: {
       accessibilityLabel: "Agente de mensajes...",
       terminalAccessibilityLabel: "Terminal prompt",

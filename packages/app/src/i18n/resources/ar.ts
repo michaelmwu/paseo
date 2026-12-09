@@ -170,6 +170,13 @@ export const ar: TranslationResources = {
       fallback: "رسالة...",
       terminal: "Prompt",
     },
+    quotaReset: {
+      action: "استئناف عند إعادة التعيين",
+      available: "يفيد Claude بأن الحصة ستُعاد عند {{time}}.",
+      scheduled: "من المقرر استئناف هذه المحادثة عند {{time}}.",
+      paused: "استئناف المحادثة عند إعادة تعيين الحصة متوقف مؤقتًا.",
+      error: "تعذّر تحديث الاستئناف عند إعادة تعيين الحصة. حاول مجددًا.",
+    },
     input: {
       accessibilityLabel: "وكيل الرسائل...",
       terminalAccessibilityLabel: "Terminal prompt",

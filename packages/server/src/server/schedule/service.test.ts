@@ -107,7 +107,11 @@ let workspaceArchiveInProgress = false;
 
 type TestScheduleServiceOptions = Omit<
   ScheduleServiceOptions,
-  "createAgent" | "createDirectoryWorkspace" | "createPaseoWorktreeWorkspace" | "archiveWorkspace"
+  | "createAgent"
+  | "createDirectoryWorkspace"
+  | "createPaseoWorktreeWorkspace"
+  | "archiveWorkspace"
+  | "assertQuotaResumeAllowed"
 > & {
   agentManager: AgentManager;
   providerSnapshotManager: Pick<ProviderSnapshotManager, "resolveCreateConfig">;
@@ -216,6 +220,7 @@ function createScheduleService(options: TestScheduleServiceOptions): ScheduleSer
         };
       }),
     archiveWorkspace: options.archiveWorkspace ?? archiveDefaultWorkspace,
+    assertQuotaResumeAllowed: async () => {},
   });
 }
 
@@ -657,6 +662,117 @@ describe("ScheduleService", () => {
     expect(resumed.status).toBe("active");
     expect(resumed.nextRunAt).toBe("2026-01-01T00:04:00.000Z");
   });
+
+  test("claims a quota reset continuation once after restarting past the deadline", async () => {
+    const logger = createTestLogger();
+    const agentManager = new AgentManager({
+      logger,
+      clients: createTestAgentClients(),
+      registry: agentStorage,
+    });
+    const agent = await agentManager.createAgent({ provider: "claude", cwd: tempDir }, undefined, {
+      workspaceId: undefined,
+    });
+    await agentStorage.flush();
+    const messageId = "15fd222b-6b23-4b05-8ba2-860c59e02241";
+    const target = { type: "agent", agentId: agent.id };
+    vi.spyOn(agentManager, "getLatestTimelineItem").mockResolvedValue({
+      type: "assistant_message",
+      text: "[System Error] Quota exhausted",
+      messageId,
+      quotaResetAt: "2026-01-01T00:10:00.000Z",
+    });
+    const runner = vi.fn(async () => ({ agentId: agent.id, output: "continued" }));
+    const options = {
+      paseoHome: tempDir,
+      logger,
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      now: () => now,
+      runner,
+    };
+    const service = createScheduleService(options);
+    const [first, second] = await Promise.all([
+      service.createQuotaResume(agent.id, messageId),
+      service.createQuotaResume(agent.id, messageId),
+    ]);
+    expect(first).toMatchObject({ target, nextRunAt: "2026-01-01T00:11:00.000Z" });
+    expect(second.id).toBe(first.id);
+    expect(await service.list()).toHaveLength(1);
+    await expect(service.runOnce(first.id)).rejects.toThrow("wait for the provider");
+
+    now = new Date("2026-01-01T00:10:59.999Z");
+    await service.tick();
+    expect(runner).not.toHaveBeenCalled();
+
+    now = new Date("2026-01-01T00:12:00.000Z");
+    const restarted = createScheduleService(options);
+    await restarted.start();
+    try {
+      await Promise.all([restarted.tick(), restarted.tick()]);
+      expect(runner).toHaveBeenCalledTimes(1);
+      expect(await restarted.inspect(first.id)).toMatchObject({
+        status: "completed",
+        runs: [{ status: "succeeded" }],
+      });
+    } finally {
+      await restarted.stop();
+    }
+  });
+
+  test.each([true, false])(
+    "delivers the quota continuation only when no newer message exists (newer=%s)",
+    async (newerMessage) => {
+      const logger = createTestLogger();
+      const agentManager = new AgentManager({
+        logger,
+        clients: createTestAgentClients(),
+        registry: agentStorage,
+      });
+      const agent = await agentManager.createAgent(
+        { provider: "claude", cwd: tempDir },
+        undefined,
+        {
+          workspaceId: undefined,
+        },
+      );
+      await agentStorage.flush();
+      const messageId = "15fd222b-6b23-4b05-8ba2-860c59e02241";
+      const latest = vi.spyOn(agentManager, "getLatestTimelineItem").mockResolvedValue({
+        type: "assistant_message",
+        text: "[System Error] Quota exhausted",
+        messageId,
+        quotaResetAt: "2026-01-01T00:10:00.000Z",
+      });
+      const service = createScheduleService({
+        paseoHome: tempDir,
+        logger,
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        now: () => now,
+      });
+      const schedule = await service.createQuotaResume(agent.id, messageId);
+      if (newerMessage) {
+        latest.mockResolvedValue({ type: "user_message", text: "I resumed this chat myself" });
+        await expect(service.createQuotaResume(agent.id, messageId)).rejects.toThrow("latest turn");
+      }
+      const stream = vi.spyOn(agentManager, "streamAgent");
+      now = new Date("2026-01-01T00:12:00.000Z");
+
+      await service.tick();
+
+      expect(stream).toHaveBeenCalledTimes(newerMessage ? 0 : 1);
+      if (!newerMessage) expect(stream.mock.calls[0]?.[0]).toBe(agent.id);
+      expect(await service.inspect(schedule.id)).toMatchObject({
+        status: "completed",
+        runs: newerMessage
+          ? [{ status: "failed", error: "The chat has moved on since the quota rejection" }]
+          : [{ status: "succeeded" }],
+      });
+    },
+  );
 
   test("lists and stops an active heartbeat while the agent is idle", async () => {
     const logger = createTestLogger();

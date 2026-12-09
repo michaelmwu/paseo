@@ -171,6 +171,13 @@ export const ko: TranslationResources = {
       fallback: "메시지...",
       terminal: "Prompt",
     },
+    quotaReset: {
+      action: "한도 초기화 시 재개",
+      available: "Claude가 보고한 사용량 한도 초기화 시간은 {{time}}입니다.",
+      scheduled: "이 대화는 {{time}}에 재개될 예정입니다.",
+      paused: "한도 초기화 시 재개가 일시 중지되었습니다.",
+      error: "재개 설정을 업데이트하지 못했습니다. 다시 시도하세요.",
+    },
     input: {
       accessibilityLabel: "에이전트에게 메시지...",
       terminalAccessibilityLabel: "Terminal prompt",
