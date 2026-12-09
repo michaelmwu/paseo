@@ -1,3 +1,4 @@
+import { useSidebarProjectReveal } from "./sidebar/project-reveal";
 import { useRetainedPanelActive } from "./retained-panel";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import { SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
@@ -23,7 +24,6 @@ import {
   useRef,
   type ReactNode,
   type MutableRefObject,
-  type Ref,
   type ComponentProps,
   type PropsWithChildren,
 } from "react";
@@ -878,6 +878,10 @@ function ProjectHeaderRow({
   removeProjectStatus = "idle",
   dragHandleProps,
 }: ProjectHeaderRowProps) {
+  const revealRow = useSidebarRevealRow(
+    `project:${project.viewKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
@@ -982,7 +986,7 @@ function ProjectHeaderRow({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        {...revealRow}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -1009,7 +1013,7 @@ function ProjectHeaderRow({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        {...revealRow}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -2019,15 +2023,17 @@ export function SidebarWorkspaceList({
     targetWorkspace && !pinned && groupMode === "project"
       ? targetWorkspace.projectViewKey
       : undefined;
-  const targetKey = targetWorkspace ? `workspace:${workspaceKey}` : null;
-  const revealRequest = useMemo(
-    () => (targetKey ? { key: targetKey, complete: false } : null),
-    [targetKey],
-  );
   const [revealStore] = useState(createSidebarRowRevealStore);
+  const handledWorkspace = useRef<string | null>(null);
   useLayoutEffect(() => {
-    revealStore.setState({ request: revealRequest });
-    if (!revealRequest) return;
+    if (workspaceKey === handledWorkspace.current) return;
+    if (!workspaceKey || !targetWorkspace) {
+      handledWorkspace.current = null;
+      revealStore.setState({ request: null });
+      return;
+    }
+    handledWorkspace.current = workspaceKey;
+    revealStore.setState({ request: { key: `workspace:${workspaceKey}`, complete: false } });
     const sections = useSidebarCollapsedSectionsStore.getState();
     if (pinned) {
       if (sections.collapsedPinned) sections.togglePinnedCollapsed();
@@ -2038,7 +2044,17 @@ export function SidebarWorkspaceList({
       sections.setProjectCollapsed(projectKey, false);
     if (groupKey && sections.collapsedWorkspaceGroupKeys.has(groupKey))
       sections.toggleWorkspaceGroupCollapsed(groupKey);
-  }, [revealStore, revealRequest, pinned, groupKey, projectKey]);
+  }, [revealStore, workspaceKey, targetWorkspace, pinned, groupKey, projectKey]);
+  const pendingProject = useSidebarProjectReveal((state) => state.pending);
+  useLayoutEffect(() => {
+    if (!panelActive || !pendingProject || groupMode !== "project") return;
+    // A late workspace snapshot must not pull the list back from an explicit project jump.
+    handledWorkspace.current = workspaceKey;
+    revealStore.setState({
+      request: { key: `project:${pendingProject.viewKey}`, complete: false },
+    });
+    useSidebarProjectReveal.setState({ pending: null });
+  }, [panelActive, groupMode, pendingProject, revealStore, workspaceKey]);
   const hosts = useHosts();
   // The height the list and Archived share: Archived may take half of it.
   const [space, setSpace] = useState<number | null>(null);

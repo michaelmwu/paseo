@@ -72,6 +72,8 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { usesCompactBottomSheet } from "@/constants/presentation";
 import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import { revealSidebarProject } from "@/components/sidebar/project-reveal";
+import { useSidebarViewSelection } from "@/plugins/sidebar-view/selection";
 import { useProjects } from "@/hooks/use-projects";
 import { useTimeAgo } from "@/hooks/use-time-ago";
 import { createProjectIconTarget } from "@/projects/icon-target";
@@ -111,8 +113,9 @@ import {
   type CommandCenterWorkspaceAgent,
   type CommandCenterWorkspaceResult,
 } from "./results";
+import { projectSearchContributions } from "./project-results";
 import { buildCommandCenterSections } from "./sections";
-import type { CommandCenterSublist } from "./contributions";
+import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
 import { COMMAND_CENTER_ARCHIVED_SUBLIST_ID, resolveCommandCenterSublist } from "./sublist";
 import {
   availableCommandCenterTabs,
@@ -178,6 +181,7 @@ function titledAgents(
 }
 
 interface WorkspaceRows {
+  projects: CommandCenterContribution[];
   active: CommandCenterWorkspaceResult[];
   archived: CommandCenterWorkspaceResult[];
   /** The workspace list has not loaded yet, so rows are still arriving. */
@@ -193,6 +197,10 @@ function useWorkspaceRows(
   open: boolean,
   archivedWorkspaces: readonly ArchivedWorkspace[],
 ): WorkspaceRows {
+  const { t } = useTranslation();
+  const sidebarView = useSidebarViewSelection();
+  const selectedView = sidebarView.state.status === "ready" ? sidebarView.state.selection : null;
+  const selectView = sidebarView.setSelection;
   const previousRows = useRef(new Map<string, CommandCenterWorkspaceResult>());
   const { agents, isInitialLoad: agentsLoading } = useAggregatedAgents({ demand: open });
   const { projects, isLoading: projectsLoading } = useProjects({ enabled: open });
@@ -321,7 +329,20 @@ function useWorkspaceRows(
     });
   }, [active, archivedWorkspaces, hosts, iconDataByProjectViewKey, projects, showHost]);
 
+  const projectRows = useMemo(
+    () =>
+      open
+        ? projectSearchContributions(projects, t("settings.projects"), (project) => {
+            clearCommandCenterFocusRestoreElement();
+            if (selectedView !== "default") selectView("default");
+            revealSidebarProject(project);
+          })
+        : [],
+    [open, projects, selectedView, selectView, t],
+  );
+
   return {
+    projects: projectRows,
     active,
     archived,
     // Opening a workspace route loads that workspace before the rest of the directory, so rows
@@ -551,6 +572,7 @@ function useCommandCenterState(
             sublist: activeSublist,
             query,
             rankWorkspaces,
+            projects: workspaceRows.projects,
             workspaces: workspaceRows.active,
             archivedWorkspaces: workspaceRows.archived,
             archivedMatchedByHost: archived.matchedByHost,
