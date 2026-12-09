@@ -168,6 +168,13 @@ export const en = {
       fallback: "Message...",
       terminal: "Prompt",
     },
+    quotaReset: {
+      action: "Resume at reset",
+      available: "Claude reports a quota reset at {{time}}.",
+      scheduled: "This chat is scheduled to resume at {{time}}.",
+      paused: "Quota reset continuation is paused.",
+      error: "Could not update the quota reset continuation. Try again.",
+    },
     input: {
       accessibilityLabel: "Message agent...",
       terminalAccessibilityLabel: "Terminal prompt",

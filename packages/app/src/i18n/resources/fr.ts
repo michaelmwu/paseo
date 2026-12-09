@@ -173,6 +173,13 @@ export const fr: TranslationResources = {
       fallback: "Message…",
       terminal: "Prompt",
     },
+    quotaReset: {
+      action: "Reprendre à la réinitialisation",
+      available: "Claude indique que le quota sera réinitialisé à {{time}}.",
+      scheduled: "Cette conversation reprendra à {{time}}.",
+      paused: "La reprise à la réinitialisation du quota est suspendue.",
+      error: "Impossible de modifier la reprise. Réessayez.",
+    },
     input: {
       accessibilityLabel: "Écrire à l’agent…",
       terminalAccessibilityLabel: "Prompt du terminal",

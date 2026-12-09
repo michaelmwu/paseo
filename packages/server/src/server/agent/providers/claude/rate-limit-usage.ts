@@ -26,6 +26,20 @@ const RateLimitWindowSchema = z.object({
 
 // `unifiedWindows` is not in the SDK's SDKRateLimitInfo type, so it is read leniently: a missing
 // or reshaped entry falls back to the top-level window the event names.
+const ClaudeRejectedLimitSchema = z.object({
+  status: z.literal("rejected"),
+  resetsAt: z.number().finite(),
+  isUsingOverage: z.boolean().optional(),
+});
+
+// Claude reports the reset as epoch seconds. Only a hard rejection can arm a continuation.
+export function readClaudeRejectedReset(info: unknown, now: number): string | undefined {
+  const parsed = ClaudeRejectedLimitSchema.safeParse(info);
+  if (!parsed.success || parsed.data.isUsingOverage) return undefined;
+  const reset = new Date(parsed.data.resetsAt * 1000);
+  return reset.getTime() > now ? reset.toISOString() : undefined;
+}
+
 const RateLimitInfoSchema = z.object({
   rateLimitType: z.string().optional(),
   utilization: z.number().finite().optional(),
