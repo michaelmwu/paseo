@@ -88,7 +88,8 @@ import {
   useWorkspaceSelectionPress,
 } from "@/sidebar-selection";
 import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
-import { DraggableList, type DraggableRenderItemInfo } from "@/components/draggable-list";
+import { SidebarDraggableList } from "@/components/sidebar/sidebar-draggable-list";
+import type { DraggableRenderItemInfo } from "@/components/draggable-list";
 import { PieCircleIcon } from "@/components/icons/pie-circle-icon";
 import { WaitingRingIcon } from "@/components/status-ring/waiting";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
@@ -354,7 +355,8 @@ export function SidebarStatusWorkspaceList({
             <SidebarSectionBody first="row" last={canTogglePinnedWorkspaces ? "link" : "row"}>
               {leadingPinnedWorkspace ? renderPinnedWorkspaceRow(leadingPinnedWorkspace) : null}
               {pinnedCollapsed ? null : (
-                <DraggableList
+                <SidebarDraggableList
+                  kind="workspace"
                   testID="sidebar-pinned-list"
                   data={visiblePinnedWorkspaces}
                   keyExtractor={statusWorkspaceKeyExtractor}

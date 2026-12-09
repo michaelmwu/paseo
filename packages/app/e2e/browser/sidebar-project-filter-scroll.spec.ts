@@ -10,6 +10,7 @@ import {
   openCommandCenter,
   openCommandCenterWithShortcut,
 } from "../support/helpers/command-center";
+import { openFilesPanel } from "../support/helpers/workspace-tabs";
 import { sidebarRow } from "../support/helpers/sidebar-sections";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { connectSeedClient, seedWorkspace } from "../support/helpers/seed-client";
@@ -276,5 +277,32 @@ test("Cmd-K reveals an empty project while keeping the active workspace", async 
   } finally {
     await subject.cleanup();
     await projects.cleanup();
+  }
+});
+
+test("Cmd-K shows the project overlay when Explorer leaves too little room for a dock", async ({
+  page,
+}) => {
+  const subject = await seedWorkspace({ repoPrefix: "overlay-jump-" });
+  try {
+    await page.setViewportSize({ width: 780, height: 844 });
+    await page.goto(buildHostWorkspaceRoute(getServerId(), subject.workspaceId));
+    await openFilesPanel(page);
+    await expect(page.getByTestId("workspace-explorer-sidebar")).toBeVisible();
+    const key = projectEquivalenceViewKey(subject.projectKey);
+    const header = page.getByTestId(`sidebar-project-row-${key}`);
+    await expect(header).not.toBeInViewport();
+    const url = page.url();
+    await openCommandCenterWithShortcut(page);
+    const panel = page.getByTestId("command-center-panel");
+    await panel.getByTestId("command-center-input").fill(path.basename(subject.repoPath));
+    await expect(panel.getByTestId(`command-center-project-${key}`)).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeHidden();
+    await expectMobileAgentSidebarVisible(page);
+    await expect(header).toBeInViewport();
+    expect(page.url()).toBe(url);
+  } finally {
+    await subject.cleanup();
   }
 });

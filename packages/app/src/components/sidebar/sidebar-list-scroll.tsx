@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -26,6 +27,7 @@ import { isNative } from "@/constants/platform";
 
 interface RowReveal {
   key: string;
+  projectKey?: string;
   complete: boolean;
 }
 
@@ -134,11 +136,21 @@ function createRowsPastBottom(): RowsPastBottom {
 const RowsPastBottomContext = createContext<RowsPastBottom | null>(null);
 
 /** Shares the sidebar list's extent with what is drawn over its bottom, such as Archived. */
-export function SidebarListExtentProvider({ children }: { children: ReactNode }) {
+const BottomOverlapContext = createContext(0);
+
+export function SidebarListExtentProvider({
+  children,
+  bottomOverlap = 0,
+}: {
+  children: ReactNode;
+  bottomOverlap?: number;
+}) {
   const [rowsPastBottom] = useState(createRowsPastBottom);
   return (
     <RowsPastBottomContext.Provider value={rowsPastBottom}>
-      {children}
+      <BottomOverlapContext.Provider value={bottomOverlap}>
+        {children}
+      </BottomOverlapContext.Provider>
     </RowsPastBottomContext.Provider>
   );
 }
@@ -232,7 +244,14 @@ export function SidebarListScroll({
   const contentRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
   const extent = useRowsPastBottomReporter();
-  const { scrolledTo, onScroll: reportScroll, onViewportLayout: reportViewport } = extent;
+  const bottomOverlap = useContext(BottomOverlapContext);
+  const overlapStyle = useMemo(() => ({ height: bottomOverlap }), [bottomOverlap]);
+  const {
+    scrolledTo,
+    onScroll: reportScroll,
+    onViewportLayout: reportViewport,
+    onContentSizeChange: reportContentSize,
+  } = extent;
 
   // Opening a workspace can resize the list again after the row first appears (e.g. Archived
   // measures its footer). Keep that row visible across the resize until the user scrolls away.
@@ -250,7 +269,7 @@ export function SidebarListScroll({
       const next = isCurrent
         ? getScrollOffsetToRevealItem({
             currentOffset: offset,
-            viewportHeight: viewport.height,
+            viewportHeight: Math.max(0, viewport.height - bottomOverlap),
             itemTop: group.y - content.y,
             itemHeight: group.height,
           })
@@ -266,8 +285,22 @@ export function SidebarListScroll({
       }
       return true;
     },
-    [scrolledTo],
+    [scrolledTo, bottomOverlap],
   );
+
+  const onNativeContentSizeChange = useCallback(
+    (width: number, height: number) => {
+      reportContentSize(width, height);
+      // As the native window fills around a distant destination, measured cells replace
+      // estimated spacer heights. Re-check the row until the user takes over the scroll.
+      const last = lastReveal.current;
+      if (last?.current()) void reveal(last.block, last.current);
+    },
+    [reportContentSize, reveal],
+  );
+  const stopFollowing = useCallback(() => {
+    lastReveal.current = null;
+  }, []);
 
   const onViewportLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -294,6 +327,7 @@ export function SidebarListScroll({
       <View onLayout={extent.onRowsLayout} collapsable={false}>
         <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
       </View>
+      {bottomOverlap > 0 ? <View style={overlapStyle} /> : null}
       <SidebarToastClearance />
     </View>
   );
@@ -309,7 +343,8 @@ export function SidebarListScroll({
           style={styles.viewport}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
-          onContentSizeChange={extent.onContentSizeChange}
+          onContentSizeChange={onNativeContentSizeChange}
+          onScrollBeginDrag={stopFollowing}
           onScrollEndDrag={onScroll}
           onMomentumScrollEnd={onScroll}
           testID={testID}

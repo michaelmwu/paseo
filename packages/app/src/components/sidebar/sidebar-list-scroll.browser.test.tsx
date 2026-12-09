@@ -4,6 +4,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createSidebarRowRevealStore,
+  SidebarListExtentProvider,
   SidebarListScroll,
   SidebarRowRevealContext,
   useSidebarRevealRow,
@@ -55,4 +56,30 @@ it("ignores an older workspace measurement that finishes after the next jump", a
   } finally {
     measure.mockRestore();
   }
+});
+
+it("brings the final row above the open Archived group", async () => {
+  const store = createSidebarRowRevealStore();
+  const overlap = 64;
+  const tree = render(
+    <View style={containerStyle}>
+      <SidebarListExtentProvider bottomOverlap={overlap}>
+        <SidebarRowRevealContext.Provider value={store}>
+          <SidebarListScroll testID="scroll">
+            <View style={gapStyle} />
+            <Row id="last" />
+          </SidebarListScroll>
+        </SidebarRowRevealContext.Provider>
+      </SidebarListExtentProvider>
+    </View>,
+  );
+  const scroll = tree.getByTestId("scroll");
+  const row = tree.getByTestId("last");
+  act(() => store.setState({ request: { key: "last", complete: false } }));
+  await waitFor(() => {
+    const viewport = scroll.getBoundingClientRect();
+    const target = row.getBoundingClientRect();
+    expect(target.top).toBeGreaterThanOrEqual(viewport.top);
+    expect(target.bottom).toBeLessThanOrEqual(viewport.bottom - overlap + 1);
+  });
 });

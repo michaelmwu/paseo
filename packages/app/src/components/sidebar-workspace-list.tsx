@@ -1,4 +1,4 @@
-import { useSidebarProjectReveal } from "./sidebar/project-reveal";
+import { useSidebarJump } from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import { SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
@@ -47,7 +47,8 @@ import Settings from "lucide-react-native/icons/settings";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash";
-import { DraggableList, type DraggableRenderItemInfo } from "./draggable-list";
+import { SidebarDraggableList } from "@/components/sidebar/sidebar-draggable-list";
+import type { DraggableRenderItemInfo } from "./draggable-list";
 import type { DraggableListDragHandleProps } from "./draggable-list.types";
 import {
   getHostRuntimeStore,
@@ -1816,7 +1817,8 @@ function ProjectBlock({
           {manualSort ? (
             <>
               {leadingWorkspaceRow}
-              <DraggableList
+              <SidebarDraggableList
+                kind="workspace"
                 testID={`sidebar-workspace-list-${project.viewKey}`}
                 data={visibleWorkspaces}
                 keyExtractor={workspaceKeyExtractor}
@@ -2024,16 +2026,26 @@ export function SidebarWorkspaceList({
       ? targetWorkspace.projectViewKey
       : undefined;
   const [revealStore] = useState(createSidebarRowRevealStore);
-  const handledWorkspace = useRef<string | null>(null);
+  const pending = useSidebarJump((state) => state.pending);
   useLayoutEffect(() => {
-    if (workspaceKey === handledWorkspace.current) return;
-    if (!workspaceKey || !targetWorkspace) {
-      handledWorkspace.current = null;
+    if (!panelActive) {
       revealStore.setState({ request: null });
       return;
     }
-    handledWorkspace.current = workspaceKey;
-    revealStore.setState({ request: { key: `workspace:${workspaceKey}`, complete: false } });
+    if (!pending) return;
+    if (pending.kind === "project") {
+      if (groupMode !== "project") return;
+      revealStore.setState({
+        request: { key: `project:${pending.key}`, projectKey: pending.key, complete: false },
+      });
+      useSidebarJump.setState({ pending: null });
+      return;
+    }
+    if (workspaceKey !== pending.key || !targetWorkspace) return;
+    useSidebarJump.setState({ pending: null });
+    revealStore.setState({
+      request: { key: `workspace:${workspaceKey}`, projectKey, complete: false },
+    });
     const sections = useSidebarCollapsedSectionsStore.getState();
     if (pinned) {
       if (sections.collapsedPinned) sections.togglePinnedCollapsed();
@@ -2044,19 +2056,20 @@ export function SidebarWorkspaceList({
       sections.setProjectCollapsed(projectKey, false);
     if (groupKey && sections.collapsedWorkspaceGroupKeys.has(groupKey))
       sections.toggleWorkspaceGroupCollapsed(groupKey);
-  }, [revealStore, workspaceKey, targetWorkspace, pinned, groupKey, projectKey]);
-  const pendingProject = useSidebarProjectReveal((state) => state.pending);
-  useLayoutEffect(() => {
-    if (!panelActive || !pendingProject || groupMode !== "project") return;
-    // A late workspace snapshot must not pull the list back from an explicit project jump.
-    handledWorkspace.current = workspaceKey;
-    revealStore.setState({
-      request: { key: `project:${pendingProject.viewKey}`, complete: false },
-    });
-    useSidebarProjectReveal.setState({ pending: null });
-  }, [panelActive, groupMode, pendingProject, revealStore, workspaceKey]);
+  }, [
+    pending,
+    panelActive,
+    groupMode,
+    revealStore,
+    workspaceKey,
+    targetWorkspace,
+    pinned,
+    groupKey,
+    projectKey,
+  ]);
   const hosts = useHosts();
   // The height the list and Archived share: Archived may take half of it.
+  const [archivedOverlap, setArchivedOverlap] = useState(0);
   const [space, setSpace] = useState<number | null>(null);
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     setSpace(event.nativeEvent.layout.height);
@@ -2160,12 +2173,13 @@ export function SidebarWorkspaceList({
   // toast stage ends on Archived's top edge, so a toast never covers it.
   return (
     <View style={styles.container} onLayout={handleLayout}>
-      <SidebarListExtentProvider>
+      <SidebarListExtentProvider bottomOverlap={archivedOverlap}>
         <SidebarRowRevealContext.Provider value={revealStore}>
           <View style={styles.listArea}>{content}</View>
         </SidebarRowRevealContext.Provider>
         <SidebarArchivedGroup
           space={space}
+          onOverlapChange={setArchivedOverlap}
           hostBadgeByServerId={hostBadgeByServerId}
           onNavigate={onWorkspacePress}
         >
@@ -2677,7 +2691,8 @@ function ProjectModeList({
     projects.length === 0 ? (
       <SidebarProjectEmptyState onAddProject={onAddProject} onImportSession={onImportSession} />
     ) : (
-      <DraggableList
+      <SidebarDraggableList
+        kind="project"
         testID="sidebar-project-list"
         data={unpinnedProjects}
         keyExtractor={projectViewKeyExtractor}
@@ -2730,7 +2745,8 @@ function ProjectModeList({
             <SidebarSectionBody first="row" last={canTogglePinnedChats ? "link" : "row"}>
               {leadingPinnedChat ? renderLabelledRow(leadingPinnedChat) : null}
               {pinnedCollapsed ? null : (
-                <DraggableList
+                <SidebarDraggableList
+                  kind="workspace"
                   testID="sidebar-pinned-list"
                   data={visiblePinnedChats}
                   keyExtractor={workspaceKeyExtractor}

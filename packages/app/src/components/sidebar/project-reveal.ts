@@ -1,4 +1,5 @@
-import { create } from "zustand";
+import { useSidebarJump } from "./sidebar-jump";
+import { resolveActiveProjectFilters } from "./sidebar-project-filter";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
@@ -6,11 +7,7 @@ import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import type { ProjectSummary } from "@/utils/projects";
 import { filterWorkspacesByLabels } from "./sidebar-labels";
 
-export const useSidebarProjectReveal = create<{ pending: { viewKey: string } | null }>(() => ({
-  pending: null,
-}));
-
-export function revealSidebarProject(project: ProjectSummary) {
+export function revealSidebarProject(project: ProjectSummary, catalog: readonly ProjectSummary[]) {
   const view = useSidebarViewStore.getState();
   const firstHost = project.hosts[0];
   if (!firstHost) return;
@@ -21,7 +18,15 @@ export function revealSidebarProject(project: ProjectSummary) {
     view.toggleHostFilter(firstHost.serverId);
     placements = [firstHost];
   }
-  if (view.projectFilters.length && !view.projectFilters.includes(project.viewKey)) {
+  const { hostFilters } = useSidebarViewStore.getState();
+  const visibleKeys = catalog
+    .filter(
+      (item) =>
+        !hostFilters.length || item.hosts.some((host) => hostFilters.includes(host.serverId)),
+    )
+    .map((item) => item.viewKey);
+  const effective = resolveActiveProjectFilters(view.projectFilters, new Set(visibleKeys));
+  if (effective.length && !effective.includes(project.viewKey)) {
     view.toggleProjectFilter(project.viewKey);
   }
   const workspaces = placements.flatMap((host) => host.workspaces);
@@ -45,8 +50,11 @@ export function revealSidebarProject(project: ProjectSummary) {
   if (sections.collapsedWorkspaces) sections.toggleWorkspacesCollapsed();
   if (sections.collapsedProjectKeys.has(project.viewKey))
     sections.setProjectCollapsed(project.viewKey, false);
-  useSidebarProjectReveal.setState({ pending: { viewKey: project.viewKey } });
+  useSidebarJump.setState({ pending: { kind: "project", key: project.viewKey } });
   const panels = usePanelStore.getState();
   panels.exitFocusMode();
   panels.openAgentListForLayout(panels.layout);
+  // If the requested dock fits, the shell reconciles the overlay away when it publishes "dock".
+  if (!panels.layout.isCompact && panels.layout.leftSidebar !== "dock")
+    panels.showMobileAgentList();
 }

@@ -72,6 +72,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { usesCompactBottomSheet } from "@/constants/presentation";
 import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import { useSidebarJump } from "@/components/sidebar/sidebar-jump";
 import { revealSidebarProject } from "@/components/sidebar/project-reveal";
 import { useSidebarViewSelection } from "@/plugins/sidebar-view/selection";
 import { useProjects } from "@/hooks/use-projects";
@@ -139,6 +140,7 @@ const KEYBOARD_SHOULD_PERSIST_TAPS = "always" as const;
 function createWorkspaceResultAction(serverId: string, workspaceId: string) {
   return () => {
     clearCommandCenterFocusRestoreElement();
+    useSidebarJump.setState({ pending: { kind: "workspace", key: `${serverId}:${workspaceId}` } });
     navigateToWorkspace({ serverId, workspaceId });
   };
 }
@@ -335,7 +337,7 @@ function useWorkspaceRows(
         ? projectSearchContributions(projects, t("settings.projects"), (project) => {
             clearCommandCenterFocusRestoreElement();
             if (selectedView !== "default") selectView("default");
-            revealSidebarProject(project);
+            revealSidebarProject(project, projects);
           })
         : [],
     [open, projects, selectedView, selectView, t],
