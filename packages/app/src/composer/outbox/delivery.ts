@@ -2,13 +2,14 @@ import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
 import type { AttachmentMetadata } from "@/attachments/types";
-import type { ComposerSendClient } from "@/composer/actions";
+import type { ComposerSendClient, MessageSubmissionWriter } from "@/composer/actions";
 import { isQueuedDeliveryResult } from "@/composer/submission/model";
 import { createUserMessage } from "@/types/stream";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { encodeAttachmentsForSend, prepareImageAttachmentsForSend } from "@/attachments/service";
 import { withDeliveryLock } from "./lock";
 import {
+  enqueueOutboxItem,
   refreshOutbox,
   removeOutboxItem,
   updateOutboxItem,
@@ -31,20 +32,21 @@ const inFlight = new Set<string>();
 const activeAgents = new Set<string>();
 const drains = new Set<string>();
 
-function beginOutboxSubmission(item: OutboxItem) {
-  const submission = createMessageSubmissionWriter(item.serverId);
+function hasOutboxSubmission(item: OutboxItem): boolean {
   const session = useSessionStore.getState().sessions[item.serverId];
   const timeline = [
     ...(session?.agentStreamTail.get(item.agentId) ?? []),
     ...(session?.agentStreamHead.get(item.agentId) ?? []),
   ];
-  if (
-    !timeline.some(
-      (row) =>
-        row.kind === "user_message" &&
-        (row.clientMessageId === item.id || row.messageId === item.id),
-    )
-  ) {
+  return timeline.some(
+    (row) =>
+      row.kind === "user_message" && (row.clientMessageId === item.id || row.messageId === item.id),
+  );
+}
+
+function beginOutboxSubmission(item: OutboxItem) {
+  const submission = createMessageSubmissionWriter(item.serverId);
+  if (!hasOutboxSubmission(item)) {
     submission.begin(
       item.agentId,
       createUserMessage({
@@ -58,8 +60,8 @@ function beginOutboxSubmission(item: OutboxItem) {
           : {}),
       }),
     );
-    return submission;
   }
+  return submission;
 }
 
 function requestOptions(item: OutboxItem) {
@@ -108,7 +110,6 @@ export async function checkOutboxItem(input: {
     await updateOutboxItem(item.id, (current) => ({
       ...current,
       status: "checking",
-      error: undefined,
     }));
     if (!client.getAgentMessageDeliveryStatus)
       throw new Error("Update the Paseo host to check message delivery status.");
@@ -134,7 +135,7 @@ export async function checkOutboxItem(input: {
         ...current,
         status,
         statusChecks: checks,
-        error: result.failure?.message,
+        error: result.failure?.message ?? current.error,
       }));
     }
   } catch (error) {
@@ -232,7 +233,9 @@ async function deliverLocked(input: DeliveryInput): Promise<boolean> {
   inFlight.add(item.id);
   activeAgents.add(agentKey);
   let invoked = false;
-  let submission: ReturnType<typeof createMessageSubmissionWriter> | undefined;
+  let submission = hasOutboxSubmission(item)
+    ? createMessageSubmissionWriter(item.serverId)
+    : undefined;
   try {
     if (!(await readyToDeliver(item, client))) {
       await updateOutboxItem(item.id, (current) => ({
@@ -248,7 +251,7 @@ async function deliverLocked(input: DeliveryInput): Promise<boolean> {
       await updateOutboxItem(item.id, (current) => ({ ...current, status: "pending" }));
       return false;
     }
-    if (!item.queuedOnHost) submission = beginOutboxSubmission(item);
+    if (!item.queuedOnHost) submission ??= beginOutboxSubmission(item);
     invoked = true;
     const result = await client.sendAgentMessage(item.agentId, item.text, requestOptions(item));
     settleOutboxSubmission(submission, item, result);
@@ -271,7 +274,7 @@ async function deliverLocked(input: DeliveryInput): Promise<boolean> {
 }
 
 function settleOutboxSubmission(
-  submission: ReturnType<typeof beginOutboxSubmission>,
+  submission: MessageSubmissionWriter | undefined,
   item: OutboxItem,
   result: unknown,
 ) {
@@ -288,6 +291,42 @@ async function checkLatestUncertainItem(id: string, client: OutboxDeliveryClient
     client.getAgentMessageDeliveryStatus
   )
     await checkOutboxItem({ item: latest, client });
+}
+
+export async function submitOutboxMessage({
+  item,
+  client,
+  onOptimistic,
+  onSaved,
+}: {
+  item: OutboxItem;
+  client: OutboxDeliveryClient | null;
+  onOptimistic: () => void;
+  onSaved?: () => void;
+}): Promise<boolean> {
+  const hasEarlierMessage = useOutboxStore
+    .getState()
+    .items.some(
+      (pending) => pending.serverId === item.serverId && pending.agentId === item.agentId,
+    );
+  const optimisticSubmission =
+    client && item.sendBehavior !== "queue" && !hasEarlierMessage
+      ? beginOutboxSubmission(item)
+      : null;
+  if (optimisticSubmission) onOptimistic();
+  try {
+    await enqueueOutboxItem(item);
+  } catch (error) {
+    optimisticSubmission?.reject(item.agentId, item.id);
+    throw error;
+  }
+  onSaved?.();
+  if (!client) return false;
+
+  await drainPendingOutbox({ serverId: item.serverId, client });
+  const saved = useOutboxStore.getState().items.find((pending) => pending.id === item.id);
+  if (saved?.status === "pending") optimisticSubmission?.reject(item.agentId, item.id);
+  return saved === undefined;
 }
 
 export async function drainPendingOutbox(input: {

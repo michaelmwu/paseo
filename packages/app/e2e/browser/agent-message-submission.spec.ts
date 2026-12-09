@@ -1,3 +1,4 @@
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { withDirectoryPlugin } from "../support/helpers/plugin-timeline";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test as baseTest } from "../support/fixtures";
@@ -291,32 +292,25 @@ async function submitMessageThatWillBeRejected(page: Page, prompt: string): Prom
   await composer.press("Enter");
 }
 
-async function expectRejectedSubmissionRestored(
+async function expectUnconfirmedSubmission(
   page: Page,
-  input: { prompt: string; errorMessage: string; preservesActiveTurn?: boolean },
+  input: { errorMessage: string; preservesActiveTurn?: boolean },
 ): Promise<void> {
   await expect(page.getByRole("alert").filter({ hasText: input.errorMessage })).toBeVisible({
     timeout: 30_000,
   });
-  await expectComposerDraft(page, input.prompt);
+  await expectComposerDraft(page, "");
   await expectComposerEditable(page);
-  await expectAttachmentPill(page, "composer-image-attachment-pill");
+  await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Check delivery status", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(0);
   if (input.preservesActiveTurn) {
     await expect(page.getByTestId("turn-working-indicator")).toBeVisible();
     return;
   }
-  await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
   await expect(page.getByTestId("turn-working-indicator")).toHaveCount(0);
-}
-
-async function retryRestoredSubmission(page: Page, prompt: string): Promise<void> {
-  await page.getByRole("textbox", { name: "Message agent..." }).first().press("Enter");
-  const attempts = page.getByTestId("user-message").filter({ hasText: prompt });
-  await expect(attempts).toHaveCount(2);
-  const userMessage = attempts.last();
-  await expect(userMessage).toHaveAttribute("aria-busy", "false", { timeout: 30_000 });
-  await expect(userMessage.getByRole("button", { name: "Open image attachment" })).toBeVisible();
-  await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
 }
 
 async function expectRejectedPromptBeforeError(page: Page, prompt: string, errorMessage: string) {
@@ -1268,13 +1262,13 @@ test.describe("Agent message submission", () => {
     await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(0);
   });
 
-  test("retains a rejected submission before its error and accepts its retry", async ({
+  test("keeps an unconfirmed submission before its error and finds it", async ({
     page,
     rejectionScenario,
   }, testInfo) => {
     const prompt = "Restore this rejected submission.";
     await submitMessageThatWillBeRejected(page, prompt);
-    await expectRejectedSubmissionRestored(page, { prompt, ...rejectionScenario });
+    await expectUnconfirmedSubmission(page, rejectionScenario);
     await expectRejectedPromptBeforeError(page, prompt, rejectionScenario.errorMessage);
     await page.screenshot({ path: testInfo.outputPath("message-delivery-before-jump.png") });
     await page.getByRole("button", { name: "Find message", exact: true }).click();
@@ -1286,8 +1280,7 @@ test.describe("Agent message submission", () => {
       page.getByRole("alert").filter({ hasText: rejectionScenario.errorMessage }),
     ).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("message-delivery-recovery.png") });
-    await retryRestoredSubmission(page, prompt);
-    await expect(highlighted).toHaveCount(0);
+    await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(1);
   });
   test("Find message reports a hidden target instead of claiming a successful reveal", async ({
     page,
@@ -1301,30 +1294,35 @@ test.describe("Agent message submission", () => {
         return () => {};
       }`,
       run: async () => {
-        await submitMessageThatWillBeRejected(page, prompt);
-        await expectRejectedSubmissionRestored(page, { prompt, ...rejectionScenario });
+        await openAgentRoute(page, rejectionScenario.agent);
+        await approveClientPluginsInUi(page, ["hide-submitted-message"]);
+        await expectComposerVisible(page);
+        await submitMessage(page, prompt);
+        await expectUnconfirmedSubmission(page, rejectionScenario);
         await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
         await page.getByRole("button", { name: "Find message", exact: true }).click();
         await expect(
           page.getByRole("alert").filter({ hasText: "Delivery is still unconfirmed" }),
         ).toBeVisible();
         await expect(page.getByTestId("user-message-highlight")).toHaveCount(0);
-        await expectComposerDraft(page, prompt);
+        await expectComposerDraft(page, "");
       },
     });
   });
 
-  test("finds a cached failed message offline without losing the draft", async ({
+  test("finds a cached unconfirmed message offline without losing the follow-up draft", async ({
     page,
     rejectionScenario,
   }) => {
     const prompt = "Keep this failed draft while locating it offline.";
     await submitMessageThatWillBeRejected(page, prompt);
-    await expectRejectedSubmissionRestored(page, { prompt, ...rejectionScenario });
+    await expectUnconfirmedSubmission(page, rejectionScenario);
+    const followUp = "Keep this separate draft.";
+    await fillComposerDraft(page, followUp);
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
     await page.getByRole("button", { name: "Find message", exact: true }).click();
     await expect(page.getByTestId("user-message-highlight")).toContainText(prompt);
-    await expectComposerDraft(page, prompt);
+    await expectComposerDraft(page, followUp);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
   });
 
@@ -1335,7 +1333,7 @@ test.describe("Agent message submission", () => {
     const failedPrompt = "Locate this earlier rejected message.";
     const queuedPrompt = "This later queued message succeeds.";
     await submitMessageThatWillBeRejected(page, failedPrompt);
-    await expectRejectedSubmissionRestored(page, { prompt: failedPrompt, ...rejectionScenario });
+    await expectUnconfirmedSubmission(page, rejectionScenario);
     await rejectionScenario.agent.client.sendAgentMessage(
       rejectionScenario.agent.agentId,
       "Keep an unrelated turn active.",
@@ -1382,7 +1380,7 @@ test.describe("Agent message submission", () => {
     }
   });
 
-  test("restores an ambiguous Steer failure without retrying or interrupting", async ({
+  test("keeps an ambiguous Steer submission without retrying or interrupting", async ({
     page,
   }, testInfo) => {
     test.setTimeout(120_000);
@@ -1403,12 +1401,11 @@ test.describe("Agent message submission", () => {
       const cancelsBefore = gate.getClientRequestCount("cancel_agent_request");
 
       await submitMessageThatWillBeRejected(page, prompt);
-      await expectRejectedSubmissionRestored(page, {
-        prompt,
+      await expectUnconfirmedSubmission(page, {
         errorMessage: "Requested mock steer transport failure",
         preservesActiveTurn: true,
       });
-      await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
+      await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(1);
 
       expect(gate.getClientRequestCount("send_agent_message_request")).toBe(sendsBefore + 1);
       expect(gate.getClientRequestCount("cancel_agent_request")).toBe(cancelsBefore);
@@ -1576,14 +1573,17 @@ test.describe("Agent message submission", () => {
       page.getByTestId("user-message").filter({ hasText: "Start an unrelated turn." }),
     ).toBeVisible();
     await unrelatedRunningScenario.gate.disconnect();
-    await expectFailedSubmissionRestored(page, prompt);
+    await expectComposerDraft(page, "");
+    await expectComposerEditable(page);
+    await expect(
+      page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(0);
     const viewMessage = page.getByRole("button", { name: "Find message", exact: true });
     await viewMessage.click();
-    await expect(page.getByTestId("view-submitted-message-error")).toHaveText(
-      "Could not refresh the conversation. Delivery is still unconfirmed. Reconnect and try finding the message again.",
-    );
-    await expect(page.getByTestId("user-message-highlight")).toHaveCount(0);
-    await expect(viewMessage).toBeEnabled();
+    await expect(page.getByTestId("user-message-highlight")).toContainText(prompt);
   });
 
   test("keeps a submitted prompt before its response when canonical history arrives", async ({
@@ -1647,7 +1647,7 @@ test.describe("Agent message submission", () => {
 
 test.describe("compact message recovery", () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  test("compact Find message reveals the failed prompt and retains the draft", async ({
+  test("compact Find message reveals the unconfirmed prompt", async ({
     page,
     rejectionScenario,
   }) => {
@@ -1657,10 +1657,10 @@ test.describe("compact message recovery", () => {
     await fillComposerDraft(page, prompt);
     // Compact editors use Enter for a newline; send through the visible control.
     await page.getByRole("button", { name: "Send message", exact: true }).click();
-    await expectRejectedSubmissionRestored(page, { prompt, ...rejectionScenario });
+    await expectUnconfirmedSubmission(page, rejectionScenario);
     await page.getByRole("button", { name: "Find message", exact: true }).click();
     await expect(page.getByTestId("user-message-highlight")).toContainText(prompt);
     await expect(page.getByTestId("user-message-highlight")).toBeInViewport();
-    await expectComposerDraft(page, prompt);
+    await expectComposerDraft(page, "");
   });
 });

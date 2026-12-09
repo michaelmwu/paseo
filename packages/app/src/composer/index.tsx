@@ -183,12 +183,11 @@ import {
   createPendingOutboxItem,
   discardOutboxItem,
   updateOutboxItem,
-  enqueueOutboxItem,
   hydrateOutbox,
   useOutboxStore,
   type OutboxItem,
 } from "@/composer/outbox/store";
-import { deliverOutboxItem, drainPendingOutbox } from "@/composer/outbox/delivery";
+import { deliverOutboxItem, submitOutboxMessage } from "@/composer/outbox/delivery";
 import { generateMessageId } from "@/types/stream";
 import { ComposerInputProvider, type ComposerInput } from "@/composer/session";
 import type { ComposerFocusOptions } from "@/composer/model";
@@ -751,7 +750,11 @@ function OutboxRow({
             {t("composer.viewMessage")}
           </Button>
         ) : null}
-        {item.error ? <Text style={styles.sendErrorText}>{item.error}</Text> : null}
+        {item.error ? (
+          <Text accessibilityRole="alert" style={styles.sendErrorText}>
+            {item.error}
+          </Text>
+        ) : null}
       </View>
       <View style={styles.queueActions}>
         {(item.status === "needs_review" ||
@@ -1380,6 +1383,7 @@ function ComposerContentImpl({
     (provider: string) => resolveProviderLabel(provider, providerSnapshotEntries),
     [providerSnapshotEntries],
   );
+  const [foregroundOutboxItemId, setForegroundOutboxItemId] = useState<string | null>(null);
   const outboxItems = useOutboxStore(
     useShallow((state) =>
       state.items.filter((item) => item.serverId === serverId && item.agentId === agentId),
@@ -1985,7 +1989,6 @@ function ComposerContentImpl({
       outgoingAttachments: ComposerAttachment[],
       forceSend?: boolean,
     ) => {
-      const ordinaryChat = inputMode === "chat" && !onSubmitMessage && !stagedSwitch;
       const activeBehavior = appSettings.sendBehavior === "steer" ? "steer" : "interrupt";
       const sendBehavior =
         forceSend || hasPendingPermission ? activeBehavior : appSettings.sendBehavior;
@@ -1996,7 +1999,7 @@ function ComposerContentImpl({
         allowEmptySubmit,
         forceSend: stagedSwitch && isAgentRunning ? false : forceSend,
         submitBehavior,
-        isAgentRunning: !ordinaryChat && isConnected && isAgentRunning && supportsQueue,
+        isAgentRunning: isConnected && isAgentRunning && supportsQueue,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
@@ -2026,10 +2029,7 @@ function ComposerContentImpl({
             text: submitText,
             images: payload.images,
             attachments: payload.attachments,
-            sendBehavior:
-              isAgentRunning && !forceSend && !hasPendingPermission && supportsQueue
-                ? "queue"
-                : sendBehavior,
+            sendBehavior: isAgentRunning && !forceSend && supportsQueue ? "queue" : sendBehavior,
             activeTurnBehavior: activeBehavior,
             activeTurnId:
               appSettings.sendBehavior === "steer"
@@ -2039,13 +2039,16 @@ function ComposerContentImpl({
                   ).turnId ?? undefined)
                 : undefined,
           });
-          await enqueueOutboxItem(item);
-          onMessageSent?.();
-          if (isConnected && client) {
-            await drainPendingOutbox({ serverId, client });
-            if (!useOutboxStore.getState().items.some((pending) => pending.id === item.id)) {
-              onAttentionPromptSend?.();
-            }
+          try {
+            const delivered = await submitOutboxMessage({
+              item,
+              client: isConnected ? client : null,
+              onOptimistic: () => setForegroundOutboxItemId(item.id),
+              onSaved: onMessageSent,
+            });
+            if (delivered) onAttentionPromptSend?.();
+          } finally {
+            setForegroundOutboxItemId((current) => (current === item.id ? null : current));
           }
         },
         clearDraft,
@@ -2696,10 +2699,15 @@ function ComposerContentImpl({
   );
 
   const outboxList = useMemo(() => {
-    if (outboxItems.length === 0) return null;
+    const visibleItems = outboxItems.filter(
+      (item) =>
+        item.id !== foregroundOutboxItemId ||
+        (item.status !== "pending" && item.status !== "sending"),
+    );
+    if (visibleItems.length === 0) return null;
     return (
       <View style={styles.queueTrack}>
-        {outboxItems.map((item) => (
+        {visibleItems.map((item) => (
           <OutboxRow
             key={item.id}
             item={item}
@@ -2711,7 +2719,15 @@ function ComposerContentImpl({
         ))}
       </View>
     );
-  }, [client, isConnected, outboxItems, t, onViewSubmittedMessage, revealOutboxMessage]);
+  }, [
+    client,
+    foregroundOutboxItemId,
+    isConnected,
+    outboxItems,
+    t,
+    onViewSubmittedMessage,
+    revealOutboxMessage,
+  ]);
 
   const autocompleteConfiguration = useMemo(
     () => ({
