@@ -1,4 +1,5 @@
-import type { ShortcutSection } from "./sections";
+import { buildShortcutSections, type ShortcutSection } from "./sections";
+import type { DisplayPlatform, EffectiveKeybinding } from "@/keyboard";
 import { formatShortcut, type ShortcutKey, type ShortcutOs } from "@/utils/format-shortcut";
 
 /**
@@ -82,4 +83,26 @@ export function filterShortcutHelpSections({
 
     return rows.length > 0 ? [{ ...section, rows }] : [];
   });
+}
+
+export function getKeyboardShortcutSearchText(
+  translate: (key: string) => string,
+  platform: DisplayPlatform,
+  bindings: readonly EffectiveKeybinding[],
+): string {
+  const shortcutOs = platform.isMac ? "mac" : "non-mac";
+  const sections = buildShortcutSections({
+    bindings,
+    platform,
+    translate,
+  });
+  const text: string[] = [];
+  for (const section of sections) {
+    text.push(section.title);
+    for (const row of section.rows) {
+      text.push(row.label, row.note ?? "");
+      if (row.chord) text.push(shortcutSearchText(row.chord, shortcutOs));
+    }
+  }
+  return text.join(" ");
 }
