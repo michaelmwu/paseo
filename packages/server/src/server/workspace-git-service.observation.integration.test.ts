@@ -1666,6 +1666,12 @@ test("atomic branch replacements refresh only their dependent checkout", async (
         reads.set(cwd, (reads.get(cwd) ?? 0) + 1);
         return readCheckoutStatus(cwd, context);
       },
+      runGitCommand: async (args, options) => {
+        const result = await runRealGitCommand(args, options);
+        return args[0] === "for-each-ref" && args[1] === "--format=%(refname)"
+          ? { ...result, stdout: result.stdout.replace(/\r?\n/g, "\r\n") }
+          : result;
+      },
       subscribe: async (directory, callback, options) =>
         observer.subscribe(
           directory,
