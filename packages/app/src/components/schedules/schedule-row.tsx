@@ -111,7 +111,7 @@ function buildMeta(input: {
 }): string {
   const { schedule, state, serverName, singleHost } = input;
   const parts = [
-    formatCadence(schedule.cadence),
+    ...(schedule.quotaReset ? [] : [formatCadence(schedule.cadence)]),
     `Created ${input.createdAgo}`,
     schedule.lastRunAt ? `Last run ${input.lastRunAgo}` : "Never run",
   ];
@@ -218,9 +218,11 @@ export function ScheduleRow({
     >
       <Pressable
         style={rowStyle}
-        onPress={onEdit}
-        accessibilityRole="button"
-        accessibilityLabel={`Edit ${productName.toLowerCase()} ${title}`}
+        onPress={schedule.quotaReset ? undefined : onEdit}
+        accessibilityRole={schedule.quotaReset ? undefined : "button"}
+        accessibilityLabel={
+          schedule.quotaReset ? title : `Edit ${productName.toLowerCase()} ${title}`
+        }
         testID={`schedule-row-${schedule.id}`}
       >
         <View style={styles.main}>
@@ -365,13 +367,15 @@ function ScheduleKebabMenu({
         {renderKebabTriggerIcon}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" width={220}>
-        <DropdownMenuItem
-          leading={editLeading}
-          onSelect={onEdit}
-          testID={`schedule-menu-edit-${schedule.id}`}
-        >
-          Edit {productNameLower}
-        </DropdownMenuItem>
+        {schedule.quotaReset ? null : (
+          <DropdownMenuItem
+            leading={editLeading}
+            onSelect={onEdit}
+            testID={`schedule-menu-edit-${schedule.id}`}
+          >
+            Edit {productNameLower}
+          </DropdownMenuItem>
+        )}
         <ScheduleExecutionMenuItems
           schedule={schedule}
           canRun={canRun}

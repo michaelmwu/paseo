@@ -145,6 +145,13 @@ export const ja: TranslationResources = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "上限リセット時に再開",
+      available: "Claude によると、使用上限は {{time}} にリセットされます。",
+      scheduled: "このチャットは {{time}} に再開される予定です。",
+      paused: "使用上限リセット時の再開を一時停止しています。",
+      error: "再開設定を更新できませんでした。もう一度お試しください。",
+    },
     placeholders: {
       desktop: "エージェントにメッセージ、@ファイル、/コマンドや/スキルを入力",
       mobile: "メッセージ、@ファイル、/コマンド",

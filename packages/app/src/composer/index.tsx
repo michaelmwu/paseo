@@ -1,3 +1,4 @@
+import { QuotaResetCallout } from "./quota-reset-callout";
 import {
   useComposerEditingSession,
   useComposerFullscreen,
@@ -2654,6 +2655,9 @@ function ComposerContentImpl({
             ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
             {!isFullscreen && sendErrorNode}
+            {!isFullscreen && !isAgentRunning && agentState.provider === "claude" ? (
+              <QuotaResetCallout serverId={serverId} agentId={agentId} connected={isConnected} />
+            ) : null}
 
             <ComposerInputCap fullscreen={isFullscreen}>
               <ComposerAutocompleteBinding

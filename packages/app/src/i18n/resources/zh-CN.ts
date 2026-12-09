@@ -144,6 +144,13 @@ export const zhCN: TranslationResources = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "额度重置后继续",
+      available: "Claude 报告额度将在 {{time}} 重置。",
+      scheduled: "此对话计划在 {{time}} 继续。",
+      paused: "额度重置后继续的计划已暂停。",
+      error: "无法更新继续计划。请重试。",
+    },
     placeholders: {
       desktop: "给 Agent 发消息，标记 @files，或使用 /commands 和 /skills",
       mobile: "发消息，@files，/commands",

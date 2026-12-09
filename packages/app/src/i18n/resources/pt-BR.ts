@@ -145,6 +145,13 @@ export const ptBR: TranslationResources = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "Retomar quando o limite for redefinido",
+      available: "Claude informa que o limite será redefinido em {{time}}.",
+      scheduled: "Esta conversa será retomada em {{time}}.",
+      paused: "A retomada após a redefinição do limite está pausada.",
+      error: "Não foi possível atualizar a retomada. Tente de novo.",
+    },
     placeholders: {
       desktop: "Envie uma mensagem ao agente, marque @files ou use /commands e /skills",
       mobile: "Mensagem, @files, /commands",

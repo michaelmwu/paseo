@@ -145,6 +145,13 @@ export const es: TranslationResources = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "Reanudar al restablecerse el límite",
+      available: "Claude indica que el límite se restablecerá a las {{time}}.",
+      scheduled: "Esta conversación se reanudará a las {{time}}.",
+      paused: "La reanudación al restablecer el límite está en pausa.",
+      error: "No se pudo actualizar la reanudación. Inténtalo de nuevo.",
+    },
     placeholders: {
       desktop: "Envíe un mensaje al agente, etiquete@fileso use/commandsy/skills",
       mobile: "Mensaje,@files,/commands",

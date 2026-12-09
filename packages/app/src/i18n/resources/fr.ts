@@ -146,6 +146,13 @@ export const fr: TranslationResources = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "Reprendre à la réinitialisation",
+      available: "Claude indique que le quota sera réinitialisé à {{time}}.",
+      scheduled: "Cette conversation reprendra à {{time}}.",
+      paused: "La reprise à la réinitialisation du quota est suspendue.",
+      error: "Impossible de modifier la reprise. Réessayez.",
+    },
     placeholders: {
       desktop: "Écrivez à l’agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
       mobile: "Message, @fichiers, /commandes",

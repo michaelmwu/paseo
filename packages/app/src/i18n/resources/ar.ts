@@ -144,6 +144,13 @@ export const ar: TranslationResources = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "استئناف عند إعادة التعيين",
+      available: "يفيد Claude بأن الحصة ستُعاد عند {{time}}.",
+      scheduled: "من المقرر استئناف هذه المحادثة عند {{time}}.",
+      paused: "استئناف المحادثة عند إعادة تعيين الحصة متوقف مؤقتًا.",
+      error: "تعذّر تحديث الاستئناف عند إعادة تعيين الحصة. حاول مجددًا.",
+    },
     placeholders: {
       desktop: "أرسل رسالة إلى الوكيل أو ضع علامة على @files أو استخدم /commands و /skills",
       mobile: "الرسالة، @files ، /commands",

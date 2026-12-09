@@ -65,7 +65,11 @@ import { withClaudeReplayHistory, type ClaudeReplayHistory } from "./transcript-
 import { ClaudeSidechainTracker } from "./sidechain-tracker.js";
 import { readClaudeSubagentHandback } from "./subagent-handback.js";
 import { ClaudeTaskState } from "./task-state.js";
-import { CLAUDE_USAGE_SOURCE_ID, readClaudeRateLimitUsage } from "./rate-limit-usage.js";
+import {
+  CLAUDE_USAGE_SOURCE_ID,
+  readClaudeRateLimitUsage,
+  readClaudeRejectedReset,
+} from "./rate-limit-usage.js";
 import {
   ClaudeTaskProtocolSource,
   type ClaudeHookObservationInput,
@@ -2640,6 +2644,7 @@ class ClaudeAgentSession implements AgentSession {
   private subagentHandbackIds = new Set<string>();
   private pendingPermissions = new Map<string, PendingPermission>();
   private activeForegroundTurnId: string | null = null;
+  private rejectedUsageLimit: { turnId: string; resetsAt: string } | undefined;
   private autonomousTurn: AutonomousTurnState | null = null;
   /**
    * The turn the last background task notification started. A notification that arrives while no
@@ -2874,6 +2879,7 @@ class ClaudeAgentSession implements AgentSession {
     const slashCommand = this.resolveSlashCommandInvocation(prompt);
     if (slashCommand?.commandName === REWIND_COMMAND_NAME) {
       const turnId = this.createTurnId("foreground");
+      this.rejectedUsageLimit = undefined;
       this.activeForegroundTurnId = turnId;
       this.transitionTurnState("foreground", "rewind command");
       void this.executeRewindTurn(turnId, slashCommand);
@@ -2889,6 +2895,7 @@ class ClaudeAgentSession implements AgentSession {
       typeof sdkMessage.uuid === "string" && sdkMessage.uuid.length > 0 ? sdkMessage.uuid : null;
     this.rememberRewindUserAnchor(sdkUserMessageId);
     const turnId = this.createTurnId("foreground");
+    this.rejectedUsageLimit = undefined;
     this.activeForegroundTurnId = turnId;
     this.notificationTurnId = null;
     this.foregroundHasVisibleActivity = false;
@@ -4536,17 +4543,24 @@ class ClaudeAgentSession implements AgentSession {
 
   private buildTurnFailedEvent(
     errorMessage: string,
+    includeQuotaReset = false,
   ): Extract<AgentStreamEvent, { type: "turn_failed" }> {
     const normalized = errorMessage.trim() || "Claude run failed";
     const exitCodeMatch = normalized.match(/\bcode\s+(\d+)\b/i);
     const code = exitCodeMatch ? exitCodeMatch[1] : undefined;
     const diagnostic = this.getRecentStderrDiagnostic();
+    const limit = this.rejectedUsageLimit;
+    const quotaResetAt =
+      includeQuotaReset && limit?.turnId === this.activeForegroundTurnId
+        ? limit.resetsAt
+        : undefined;
     return {
       type: "turn_failed",
       provider: "claude",
       error: normalized,
       ...(code ? { code } : {}),
       ...(diagnostic ? { diagnostic } : {}),
+      ...(quotaResetAt ? { quotaResetAt } : {}),
     };
   }
 
@@ -4978,6 +4992,11 @@ class ClaudeAgentSession implements AgentSession {
    */
   private observeRateLimitUsage(message: SDKMessage): void {
     if (message.type !== "rate_limit_event") return;
+    const turnId = this.activeForegroundTurnId;
+    if (turnId) {
+      const resetsAt = readClaudeRejectedReset(message.rate_limit_info, Date.now());
+      this.rejectedUsageLimit = resetsAt ? { turnId, resetsAt } : undefined;
+    }
     const windows = readClaudeRateLimitUsage(message.rate_limit_info);
     if (!windows?.length) return;
     this.dispatchEvents([
@@ -5777,7 +5796,9 @@ class ClaudeAgentSession implements AgentSession {
         .trim();
       if (usage) events.push({ type: "usage_updated", provider: "claude", usage });
       events.push(...this.sidechainTracker.finishAll("failed"));
-      events.push(this.buildTurnFailedEvent(resultText || withheldText || "Claude run failed"));
+      events.push(
+        this.buildTurnFailedEvent(resultText || withheldText || "Claude run failed", true),
+      );
       return;
     }
     const releasedErrorReply = this.withheldErrorReply.length > 0;
