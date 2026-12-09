@@ -29,11 +29,49 @@ import {
   mapCodexPatchNotificationToToolCall,
   mapCodexPlanUpdateToTodo,
   mapCodexPlanToToolCall,
+  mapCodexQuestionRequestToToolCall,
   normalizeCodexOutputSchema,
   toAgentUsage,
 } from "./codex-app-server-agent.js";
 import { projectTimelineRows } from "../timeline-projection.js";
 import { AgentTimeline, type TimelineEntry } from "../timeline/index.js";
+
+test("keeps native secret answers out of Paseo's completed question timeline", () => {
+  const item = mapCodexQuestionRequestToToolCall({
+    callId: "question-1",
+    status: "completed",
+    questions: [
+      {
+        id: "password",
+        header: "Password",
+        question: "Enter password",
+        options: [],
+        isSecret: true,
+      },
+      { id: "color", header: "Color", question: "Choose a color", options: [] },
+    ],
+    answers: { password: ["private-value"], color: ["blue"] },
+  });
+
+  expect(item.detail).toEqual({
+    type: "plain_text",
+    text: "Password: Enter password\n\nColor: Choose a color\n\nAnswers:\n\ncolor: blue",
+    icon: "brain",
+  });
+  expect(item.metadata).toEqual({
+    questions: [
+      {
+        id: "password",
+        header: "Password",
+        question: "Enter password",
+        options: [],
+        isSecret: true,
+      },
+      { id: "color", header: "Color", question: "Choose a color", options: [] },
+    ],
+    answers: { color: ["blue"] },
+  });
+});
 
 describe("mapCodexPlanUpdateToTodo", () => {
   test("preserves checklist progress without creating a plan card", () => {
@@ -950,7 +988,7 @@ describe("Codex active-turn steering admission", () => {
     await appServer.waitForRequest("turn/steer");
     appServer.disconnect();
 
-    await expect(steer).rejects.toThrow("Codex app-server exited");
+    await expect(steer).rejects.toThrow("Codex stopped unexpectedly.");
     expect(appServer.requests().filter((request) => request.method === "turn/steer")).toHaveLength(
       1,
     );
@@ -2530,7 +2568,7 @@ describe("Codex app-server provider", () => {
 
     try {
       const disposePromise = client.dispose();
-      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+      await vi.waitFor(() => expect(child.kill).toHaveBeenCalledWith("SIGTERM"));
 
       await vi.advanceTimersByTimeAsync(2_000);
       expect(child.kill).toHaveBeenCalledWith("SIGKILL");
@@ -3039,6 +3077,135 @@ describe("Codex app-server provider", () => {
     } finally {
       await session.close();
     }
+  });
+
+  test("offers the persistence choices from a Codex MCP elicitation and returns the selected one", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = new CodexAppServerAgentSession(
+      createConfig({ cwd: "/workspace/project" }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+
+    await session.connect();
+    const permissionRequested = waitForNextPermission(session);
+    appServer.requestMcpElicitation({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      serverName: "computer-use",
+      message: "Allow Computer Use to use Safari?",
+      requestedSchema: { type: "object", properties: {} },
+      _meta: { connector_id: "computer-use", persist: ["session", "always", "forever"] },
+    });
+
+    const permission = await permissionRequested;
+    expect(permission.request.actions).toEqual([
+      { id: "deny", label: "Deny", behavior: "deny", variant: "danger", intent: "dismiss" },
+      {
+        id: "mcp_persist_session",
+        label: "Allow for this session",
+        behavior: "allow",
+        variant: "secondary",
+      },
+      { id: "mcp_persist_always", label: "Always allow", behavior: "allow", variant: "secondary" },
+      { id: "allow_once", label: "Allow once", behavior: "allow", variant: "primary" },
+    ]);
+    await session.respondToPermission(permission.request.id, {
+      behavior: "allow",
+      selectedActionId: "mcp_persist_always",
+    });
+
+    await expect(appServer.waitForMcpElicitationDecision()).resolves.toEqual({
+      action: "accept",
+      content: {},
+      _meta: { persist: "always" },
+    });
+    appServer.resolvesMcpElicitation();
+    appServer.assertNoErrors();
+    await session.close();
+  });
+
+  test("offers a single persistence choice from a Codex MCP elicitation", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = new CodexAppServerAgentSession(
+      createConfig({ cwd: "/workspace/project" }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+
+    await session.connect();
+    const permissionRequested = waitForNextPermission(session);
+    appServer.requestMcpElicitation({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      serverName: "computer-use",
+      message: "Allow Computer Use to use Safari?",
+      requestedSchema: { type: "object", properties: {} },
+      _meta: { connector_id: "computer-use", persist: "session" },
+    });
+
+    const permission = await permissionRequested;
+    expect(permission.request.actions).toEqual([
+      { id: "deny", label: "Deny", behavior: "deny", variant: "danger", intent: "dismiss" },
+      {
+        id: "mcp_persist_session",
+        label: "Allow for this session",
+        behavior: "allow",
+        variant: "secondary",
+      },
+      { id: "allow_once", label: "Allow once", behavior: "allow", variant: "primary" },
+    ]);
+    await session.respondToPermission(permission.request.id, {
+      behavior: "allow",
+      selectedActionId: "mcp_persist_session",
+    });
+
+    await expect(appServer.waitForMcpElicitationDecision()).resolves.toEqual({
+      action: "accept",
+      content: {},
+      _meta: { persist: "session" },
+    });
+    appServer.resolvesMcpElicitation();
+    appServer.assertNoErrors();
+    await session.close();
+  });
+
+  test("replies without persistence when the user allows a Codex MCP elicitation once", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = new CodexAppServerAgentSession(
+      createConfig({ cwd: "/workspace/project" }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+
+    await session.connect();
+    const permissionRequested = waitForNextPermission(session);
+    appServer.requestMcpElicitation({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      serverName: "computer-use",
+      message: "Allow Computer Use to use Safari?",
+      requestedSchema: { type: "object", properties: {} },
+      _meta: { connector_id: "computer-use", persist: ["session", "always"] },
+    });
+
+    const permission = await permissionRequested;
+    await session.respondToPermission(permission.request.id, {
+      behavior: "allow",
+      selectedActionId: "allow_once",
+    });
+
+    await expect(appServer.waitForMcpElicitationDecision()).resolves.toEqual({
+      action: "accept",
+      content: {},
+      _meta: null,
+    });
+    appServer.resolvesMcpElicitation();
+    appServer.assertNoErrors();
+    await session.close();
   });
 
   test("initializes Codex app-server without making Paseo the request originator", async () => {
@@ -5451,6 +5618,50 @@ describe("Codex app-server provider", () => {
     ]);
   });
 
+  test("returns a secret answer to Codex without broadcasting it in Paseo events", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const nativeReply = asInternals(session).handleToolApprovalRequest({
+      itemId: "secret-question",
+      threadId: "thread-1",
+      turnId: "turn-1",
+      questions: [
+        {
+          id: "password",
+          header: "Password",
+          question: "Enter password",
+          options: [],
+          isSecret: true,
+        },
+      ],
+    });
+
+    await session.respondToPermission("permission-secret-question", {
+      behavior: "allow",
+      updatedInput: { answers: { Password: "private-value" } },
+    });
+
+    expect(await nativeReply).toEqual({ answers: { password: { answers: ["private-value"] } } });
+    const resolvedPermission = events.find((event) => event.type === "permission_resolved");
+    expect(resolvedPermission).toMatchObject({ resolution: { behavior: "allow" } });
+    expect(resolvedPermission).not.toHaveProperty("resolution.updatedInput");
+    const completedQuestion = events.findLast(
+      (event) =>
+        event.type === "timeline" &&
+        event.item.type === "tool_call" &&
+        event.item.callId === "secret-question" &&
+        event.item.status === "completed",
+    );
+    expect(completedQuestion).toMatchObject({
+      item: {
+        detail: { text: "Password: Enter password" },
+        metadata: { questions: [expect.objectContaining({ isSecret: true })] },
+      },
+    });
+    expect(completedQuestion).not.toHaveProperty("item.metadata.answers");
+  });
+
   test("converts Codex collab agent notifications through the normal timeline path", async () => {
     const session = createSession();
     const events: AgentStreamEvent[] = [];
@@ -6651,8 +6862,7 @@ describe("Codex app-server provider", () => {
     session.subscribe((event) => events.push(event));
 
     try {
-      const resultPromise = session.run("Start working.");
-      await appServer.waitForTurnStart();
+      await session.startTurn("Start working.");
 
       let settled = false;
       const interruptPromise = session.interrupt().finally(() => {
@@ -6666,7 +6876,6 @@ describe("Codex app-server provider", () => {
 
       appServer.completeTurn({ status: "interrupted" });
       await interruptPromise;
-      await resultPromise;
       expect(events).toContainEqual(expect.objectContaining({ type: "turn_canceled" }));
       appServer.assertNoErrors();
     } finally {
@@ -6735,14 +6944,12 @@ describe("Codex app-server provider", () => {
     );
 
     try {
-      const resultPromise = session.run("Finish before identification.");
-      await appServer.waitForTurnStart();
+      await session.startTurn("Finish before identification.");
       const interruptPromise = session.interrupt();
       appServer.completeTurn();
       await new Promise<void>((resolve) => setImmediate(resolve));
 
       await expect(interruptPromise).resolves.toBeUndefined();
-      await resultPromise;
       appServer.assertNoErrors();
     } finally {
       await session.close();
@@ -6763,6 +6970,195 @@ describe("Codex app-server provider", () => {
     await session.close();
   });
 
+  test.each(["mode changed", "canceled"] as const)(
+    "never submits a Codex plan revision after startup is %s",
+    async (failure) => {
+      const threadStart = deferred<{ thread: { id: string } }>();
+      const appServer = createFakeCodexAppServer({
+        "thread/start": () => threadStart.promise,
+        "collaborationMode/list": async () => ({
+          data: [
+            { name: "Plan", mode: "plan" },
+            { name: "Code", mode: "default" },
+          ],
+        }),
+      });
+      const session = new CodexAppServerAgentSession(
+        createConfig({ cwd: "/workspace/project", providerOptions: { plan_mode: true } }),
+        null,
+        createTestLogger(),
+        async () => appServer.child,
+      );
+      const internal = asInternals(session);
+      await internal.handleNotification("turn/started", { turn: { id: "planning" } });
+      await internal.handleNotification("turn/plan/updated", {
+        plan: [{ step: "Original plan", status: "pending" }],
+      });
+      await internal.handleNotification("turn/completed", {
+        turn: { status: "completed", error: null },
+      });
+      const proposal = session
+        .getPendingPermissions()
+        .find((permission) => permission.kind === "plan");
+      expect(proposal).toBeDefined();
+      const startup = new AbortController();
+      const start = session.startTurn("revise the plan", {
+        planReview: { mode: "plan", permissionRequestId: proposal!.id, signal: startup.signal },
+      });
+      const rejected = expect(start).rejects.toThrow(
+        failure === "canceled" ? "Review canceled" : "Codex changed modes",
+      );
+
+      try {
+        await appServer.waitForRequest("thread/start");
+        if (failure === "canceled") {
+          startup.abort(new Error("Review canceled"));
+        } else {
+          await session.applyOptions({ plan_mode: false });
+        }
+        threadStart.resolve({ thread: { id: "thread-1" } });
+        await rejected;
+        expect(appServer.requests()).not.toContainEqual(
+          expect.objectContaining({ method: "turn/start" }),
+        );
+        expect(session.getPendingPermissions()).toContainEqual(proposal);
+        appServer.assertNoErrors();
+      } finally {
+        threadStart.resolve({ thread: { id: "thread-1" } });
+        await start.catch(() => undefined);
+        await session.close();
+      }
+    },
+  );
+
+  test.each(["plan", "implement"] as const)(
+    "retains a Codex plan proposal until a %s review turn is admitted",
+    async (mode) => {
+      let rejectStart = true;
+      const appServer = createFakeCodexAppServer({
+        "collaborationMode/list": () => ({
+          data: [
+            { name: "Plan", mode: "plan" },
+            { name: "Code", mode: "default" },
+          ],
+        }),
+        "turn/start": () => {
+          if (rejectStart) throw new Error("Codex rejected review startup");
+          return {};
+        },
+      });
+      const session = new CodexAppServerAgentSession(
+        createConfig({ cwd: "/workspace/project", providerOptions: { plan_mode: true } }),
+        null,
+        createTestLogger(),
+        async () => appServer.child,
+      );
+      const events: AgentStreamEvent[] = [];
+      session.subscribe((event) => events.push(event));
+
+      try {
+        const internal = asInternals(session);
+        await internal.handleNotification("turn/started", { turn: { id: "planning" } });
+        await internal.handleNotification("turn/plan/updated", {
+          plan: [{ step: "Original plan", status: "pending" }],
+        });
+        await internal.handleNotification("turn/completed", {
+          turn: { status: "completed", error: null },
+        });
+        const [proposal] = session.getPendingPermissions();
+        expect(proposal).toMatchObject({ kind: "plan", input: { plan: "- Original plan" } });
+        if (mode === "implement") await session.applyOptions({ plan_mode: false });
+        const review = {
+          planReview: {
+            mode,
+            permissionRequestId: proposal!.id,
+            signal: new AbortController().signal,
+          },
+        };
+
+        await expect(session.startTurn("Follow the review feedback", review)).rejects.toThrow(
+          "Codex rejected review startup",
+        );
+        expect(session.getPendingPermissions()).toEqual([proposal]);
+        expect(events.filter((event) => event.type === "permission_resolved")).toEqual([]);
+
+        rejectStart = false;
+        await session.startTurn("Follow the review feedback", review);
+        expect(session.getPendingPermissions()).toEqual([]);
+        expect(events.filter((event) => event.type === "permission_resolved")).toEqual([
+          expect.objectContaining({
+            requestId: proposal!.id,
+            resolution:
+              mode === "plan"
+                ? { behavior: "deny", message: "Superseded by plan feedback" }
+                : { behavior: "allow", selectedActionId: "implement_with_notes" },
+          }),
+        ]);
+        appServer.assertNoErrors();
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
+  test("does not offer another implementation when the Codex plan start is unconfirmed", async () => {
+    const response = deferred<Record<string, never>>();
+    const appServer = createFakeCodexAppServer({
+      "collaborationMode/list": () => ({
+        data: [
+          { name: "Plan", mode: "plan" },
+          { name: "Code", mode: "default" },
+        ],
+      }),
+      "turn/start": () => response.promise,
+    });
+    const session = new CodexAppServerAgentSession(
+      createConfig({ cwd: "/workspace/project", providerOptions: { plan_mode: true } }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+
+    try {
+      const internal = asInternals(session);
+      await internal.handleNotification("turn/started", { turn: { id: "planning" } });
+      await internal.handleNotification("turn/plan/updated", {
+        plan: [{ step: "Original plan", status: "pending" }],
+      });
+      await internal.handleNotification("turn/completed", {
+        turn: { status: "completed", error: null },
+      });
+      const [proposal] = session.getPendingPermissions();
+      await session.applyOptions({ plan_mode: false });
+      const rejected = expect(
+        session.startTurn("Implement with notes", {
+          planReview: {
+            mode: "implement",
+            permissionRequestId: proposal!.id,
+            signal: new AbortController().signal,
+          },
+        }),
+      ).rejects.toThrow(/Codex stopped unexpectedly/);
+
+      await appServer.waitForRequest("turn/start");
+      appServer.disconnect();
+      await rejected;
+      expect(session.getPendingPermissions()).toEqual([]);
+      expect(events).not.toContainEqual(
+        expect.objectContaining({
+          type: "permission_resolved",
+          requestId: proposal!.id,
+          resolution: expect.objectContaining({ behavior: "allow" }),
+        }),
+      );
+    } finally {
+      response.resolve({});
+      await session.close();
+    }
+  });
+
   test("cancels a cold start before it can issue a native turn", async () => {
     const threadStart = deferred<{ thread: { id: string } }>();
     const appServer = createFakeCodexAppServer({
@@ -6775,6 +7171,7 @@ describe("Codex app-server provider", () => {
       async () => appServer.child,
     );
     const resultPromise = session.run("Start after the delayed thread.");
+    void resultPromise.catch(() => undefined);
 
     try {
       await appServer.waitForRequest("thread/start");
@@ -6791,6 +7188,9 @@ describe("Codex app-server provider", () => {
       threadStart.resolve({ thread: { id: "thread-1" } });
       await expect(interruptPromise).resolves.toBeUndefined();
       await expect(resultPromise).resolves.toMatchObject({ canceled: true, timeline: [] });
+      expect(
+        appServer.requests().filter((request) => request.method === "initialize"),
+      ).toHaveLength(1);
       expect(appServer.requests()).not.toContainEqual(
         expect.objectContaining({ method: "turn/start" }),
       );
@@ -6798,13 +7198,6 @@ describe("Codex app-server provider", () => {
     } finally {
       vi.useRealTimers();
       threadStart.resolve({ thread: { id: "thread-1" } });
-      const nativeStart = await appServer.waitForTurnStart().catch(() => null);
-      if (nativeStart) {
-        appServer.startsTurn({ threadId: "thread-1", turnId: "cleanup-turn" });
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        appServer.completeTurn();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
       await resultPromise.catch(() => undefined);
       await session.close();
     }
@@ -10193,6 +10586,10 @@ test("Codex runtime safety queries live terminals and retains unsupported app se
         .requests()
         .findLast((request) => request.method === "thread/backgroundTerminals/list"),
     ).toMatchObject({ params: { threadId: "thread-1" } });
+    const requestCount = appServer.requests().length;
+    appServer.disconnect();
+    expect(await session.canStopRuntime()).toBe(true);
+    expect(appServer.requests()).toHaveLength(requestCount);
     appServer.assertNoErrors();
   } finally {
     await session.close();
@@ -10221,38 +10618,42 @@ test("lets idle cleanup release a Codex session after the app-server exits", asy
   }
 });
 
-test("retains a disconnected Codex session while it reconnects", async () => {
-  const initialize = deferred<{ userAgent: string }>();
+test("Codex runtime safety vetoes collection while command listing reconnects a disposed transport", async () => {
+  const initialize = deferred<Record<string, unknown>>();
   const first = createFakeCodexAppServer();
   const replacement = createFakeCodexAppServer({ initialize: () => initialize.promise });
-  let child = first.child;
+  const codexHome = await mkdtemp(path.join(tmpdir(), "codex-runtime-reconnect-"));
+  let spawns = 0;
   const session = new CodexAppServerAgentSession(
     createConfig(),
     null,
     createTestLogger(),
-    async () => child,
+    async () => (++spawns === 1 ? first.child : replacement.child),
+    { codexHome },
   );
-  let reconnect: Promise<void> | undefined;
+  let commands: Promise<AgentSlashCommand[]> | null = null;
   try {
     await session.startTurn("hello");
     await first.waitForTurnStart();
     first.completeTurn();
     await expect.poll(() => session.canStopRuntime()).toBe(true);
     first.disconnect();
-    child = replacement.child;
-
-    reconnect = session.connect();
+    commands = session.listCommands();
     await replacement.waitForRequest("initialize");
-    await expect(session.canStopRuntime()).resolves.toBe(false);
+    expect(await session.canStopRuntime()).toBe(false);
     initialize.resolve({ userAgent: "codex/0.150.0" });
-    await reconnect;
-    await expect(session.canStopRuntime()).resolves.toBe(true);
+    await expect(commands).resolves.toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "compact" })]),
+    );
+    expect(await session.canStopRuntime()).toBe(true);
+    expect(spawns).toBe(2);
     first.assertNoErrors();
     replacement.assertNoErrors();
   } finally {
     initialize.resolve({ userAgent: "codex/0.150.0" });
-    await reconnect?.catch(() => undefined);
+    await commands;
     await session.close();
+    rmSync(codexHome, { recursive: true, force: true });
   }
 });
 
