@@ -144,6 +144,13 @@ export const ko: TranslationResources = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "한도 초기화 시 재개",
+      available: "Claude가 보고한 사용량 한도 초기화 시간은 {{time}}입니다.",
+      scheduled: "이 대화는 {{time}}에 재개될 예정입니다.",
+      paused: "한도 초기화 시 재개가 일시 중지되었습니다.",
+      error: "재개 설정을 업데이트하지 못했습니다. 다시 시도하세요.",
+    },
     placeholders: {
       desktop: "에이전트에게 메시지를 보내거나 @files 태그, /commands, /skills를 사용하세요",
       mobile: "메시지, @files, /commands",

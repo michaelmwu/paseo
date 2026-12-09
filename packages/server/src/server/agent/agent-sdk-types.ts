@@ -438,7 +438,7 @@ export interface PluginTimelineItem {
 
 export type AgentTimelineItem =
   | { type: "user_message"; text: string; messageId?: string; clientMessageId?: string }
-  | { type: "assistant_message"; text: string; messageId?: string }
+  | { type: "assistant_message"; text: string; messageId?: string; quotaResetAt?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
@@ -494,6 +494,7 @@ export type AgentStreamEvent =
       error: string;
       code?: string;
       diagnostic?: string;
+      quotaResetAt?: string;
       turnId?: string;
     }
   | {

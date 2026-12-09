@@ -1220,6 +1220,7 @@ export interface CreateScheduleOptions {
   expiresAt?: string;
   runOnCreate?: boolean;
   requestId?: string;
+  quotaResetMessageId?: string;
 }
 export interface InspectScheduleOptions {
   id: string;
@@ -8113,6 +8114,9 @@ export class DaemonClientCore {
         cadence: options.cadence,
         target: options.target,
         ...(options.name ? { name: options.name } : {}),
+        ...(options.quotaResetMessageId
+          ? { quotaResetMessageId: options.quotaResetMessageId }
+          : {}),
         ...(typeof options.maxRuns === "number" ? { maxRuns: options.maxRuns } : {}),
         ...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
         ...(typeof options.runOnCreate === "boolean" ? { runOnCreate: options.runOnCreate } : {}),

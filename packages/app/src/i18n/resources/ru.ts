@@ -145,6 +145,13 @@ export const ru: TranslationResources = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "Продолжить после сброса лимита",
+      available: "Claude сообщает, что лимит сбросится в {{time}}.",
+      scheduled: "Этот чат продолжится в {{time}}.",
+      paused: "Продолжение после сброса лимита приостановлено.",
+      error: "Не удалось обновить настройки продолжения. Повторите попытку.",
+    },
     placeholders: {
       desktop: "Напишите агенту сообщение, отметьте @files или используйте /commands и /skills.",
       mobile: "Сообщение,@files,/commands",

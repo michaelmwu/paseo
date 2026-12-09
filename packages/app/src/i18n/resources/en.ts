@@ -142,6 +142,13 @@ export const en = {
     },
   },
   composer: {
+    quotaReset: {
+      action: "Resume at reset",
+      available: "Claude reports a quota reset at {{time}}.",
+      scheduled: "This chat is scheduled to resume at {{time}}.",
+      paused: "Quota reset continuation is paused.",
+      error: "Could not update the quota reset continuation. Try again.",
+    },
     placeholders: {
       desktop: "Message the agent, tag @files, or use /commands and /skills",
       mobile: "Message, @files, /commands",
