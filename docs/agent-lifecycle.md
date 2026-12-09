@@ -33,6 +33,10 @@ This is best-effort continuation. A crash between saving intent and dispatching 
 or repeat a continuation. Provider resume owns conversation restoration; there is no recovery retry
 loop or exactly-once turn guarantee.
 
+## Latest-turn worktree changes
+
+Set `agents.latestTurnChanges` to `true` in the daemon config and restart the daemon to enable this preview. Paseo compares the Git worktree at foreground dispatch and settlement. Changes made by people, terminals, and other agents during that window can appear in the comparison. Ignored untracked files stay out of the snapshots. The latest pair is kept in private Git refs in the checkout and may therefore retain file contents until Git prunes them. The capture adds Git work at both turn boundaries.
+
 ## Runtime residency
 
 An unarchived agent may be `closed` without being deleted or archived. Closing releases its provider
@@ -93,6 +97,8 @@ Provider checks follow the signals their runtimes expose:
 - ACP checks adapter-owned foreground turns, permissions, buffered user messages, and running
   ACP terminals, including quiet terminals. Exited or failed-to-spawn terminal records do not
   prevent collection. This does not inspect processes launched internally by the provider.
+- The plugin ACP shim vetoes during a prompt and while a call matched by `remainsPendingAfterTurn`,
+  such as an Antigravity one-shot timer, is still running.
 
 These checks do not discover arbitrary detached processes or work hidden by third-party
 extensions. A provider plugin adds its own veto through the [runtime safety contract](../public-docs/plugins/providers.md#permit-idle-runtime-cleanup).

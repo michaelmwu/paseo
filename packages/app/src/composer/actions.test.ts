@@ -324,7 +324,6 @@ describe("cancelComposerAgent", () => {
     client: ComposerCancelClient & { canceledIds: string[] };
     agentId: string;
     isAgentRunning: boolean;
-    isCancellingAgent: boolean;
     isConnected: boolean;
   } {
     const canceledIds: string[] = [];
@@ -337,17 +336,23 @@ describe("cancelComposerAgent", () => {
       },
       agentId: "agent",
       isAgentRunning: true,
-      isCancellingAgent: false,
       isConnected: true,
     };
   }
 
-  it("returns the cancel request when the agent is running, connected, and not already canceling", async () => {
+  it("returns the cancel request when the agent is running and connected", async () => {
     const input = baseInput();
     const result = cancelComposerAgent(input);
     expect(result).not.toBeNull();
     await result;
     expect(input.client.canceledIds).toEqual(["agent"]);
+  });
+
+  it("allows a second cancel request while the first is still running", async () => {
+    const input = baseInput();
+    await cancelComposerAgent(input);
+    await cancelComposerAgent(input);
+    expect(input.client.canceledIds).toEqual(["agent", "agent"]);
   });
 
   it("returns a rejected cancel request to the composer", async () => {
@@ -363,13 +368,6 @@ describe("cancelComposerAgent", () => {
   it("does nothing when the agent is not running", () => {
     const input = baseInput();
     const result = cancelComposerAgent({ ...input, isAgentRunning: false });
-    expect(result).toBeNull();
-    expect(input.client.canceledIds).toEqual([]);
-  });
-
-  it("does nothing when the agent is already being canceled", () => {
-    const input = baseInput();
-    const result = cancelComposerAgent({ ...input, isCancellingAgent: true });
     expect(result).toBeNull();
     expect(input.client.canceledIds).toEqual([]);
   });
@@ -504,7 +502,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission: stream,
       }),
-    ).rejects.toBe(rejection);
+    ).rejects.toMatchObject({
+      cause: rejection,
+      message: rejection.message,
+      clientMessageId: expect.any(String),
+    });
 
     expect(stream.head.get("agent")).toEqual([]);
     expect(stream.tail.get("agent") ?? []).toEqual([]);
@@ -524,7 +526,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission: stream,
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
 
     expect(stream.tail.get("agent") ?? []).toEqual([]);
   });
@@ -547,7 +553,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission,
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
   });
 
   it("surfaces an ambiguous failure even when a concurrent canonical echo was observed", async () => {
@@ -569,7 +579,11 @@ describe("dispatchComposerAgentMessage", () => {
         submission,
         activeTurnBehavior: "steer",
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
   });
 
   it("sends text + uploaded images + structured attachments without inlining base64 and appends user_message to the tail when head is empty", async () => {

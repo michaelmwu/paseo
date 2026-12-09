@@ -1,3 +1,4 @@
+import { HostInstructionsRuntime } from "./host-instructions/runtime.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
@@ -118,6 +119,7 @@ import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
 import { AgentManager } from "./agent/agent-manager.js";
 import {
   createStoredAgentTimeline,
+  TimelineMessageIndex,
   timelineSchema,
   type AgentTimeline,
 } from "./agent/timeline/index.js";
@@ -196,8 +198,12 @@ import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-regist
 import { ScriptHealthMonitor } from "./script-health-monitor.js";
 import { createScriptStatusEmitter } from "./script-status-projection.js";
 import { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
+import { WorkspaceRuntimeEnvironmentService } from "./workspace-runtime-environment.js";
+import { WorkspaceLaunchManager } from "./workspace-launch-manager.js";
+import { deriveProjectServiceSlug, deriveProjectSlug } from "./workspace-git-metadata.js";
 import { createWorkspaceScriptsService } from "./session/workspace-scripts/workspace-scripts-service.js";
 import {
+  assertWorkspaceAutomationAllowed,
   assertWorkspaceAutomationAllowedForWorkspace,
   isCheckoutUntrusted,
 } from "./workspace-automation-gate.js";
@@ -242,6 +248,7 @@ import {
 import { DaemonExecutions } from "./hub/daemon-executions.js";
 import { PluginService } from "./plugins/index.js";
 import {
+  closeServiceTunnel,
   closeWorkspaceServiceTunnels,
   parseServiceTunnelExposureId,
   TunnelManager,
@@ -420,6 +427,7 @@ export interface PaseoDaemonConfig {
   downloadTokenTtlMs?: number;
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
   idleRuntimeCleanup?: boolean;
+  latestTurnChanges?: boolean;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   providerCatalogRefreshTimeoutMs?: number;
@@ -519,6 +527,18 @@ function mountWebUi(app: express.Application, config: PaseoDaemonConfig, logger:
 
 function resolveExpressTrustProxySetting(config: PaseoDaemonConfig): true | string[] {
   return config.trustedProxies ?? ["loopback"];
+}
+
+function resolveRelayRuntimeConfig(config: PaseoDaemonConfig) {
+  const endpoint = config.relayEndpoint ?? "relay.paseo.sh:443";
+  const useTls = config.relayUseTls ?? endpoint === "relay.paseo.sh:443";
+  return {
+    enabled: config.relayEnabled ?? true,
+    endpoint,
+    publicEndpoint: config.relayPublicEndpoint ?? endpoint,
+    useTls,
+    publicUseTls: config.relayPublicUseTls ?? useTls,
+  };
 }
 
 function createInitialRelayConfig(config: ResolvedDaemonSettings): MutableDaemonConfig["relay"] {
@@ -778,6 +798,8 @@ async function assemblePaseoDaemon({
   applyTerminalAgentHookSetting({ store: daemonConfigStore, logger });
 
   const scriptRuntimeStore = new WorkspaceScriptRuntimeStore();
+  const workspaceRuntimeEnvironment = new WorkspaceRuntimeEnvironmentService();
+  let workspaceLaunchManager: WorkspaceLaunchManager | null = null;
   const workspaceSetupRuntime = new WorkspaceSetupRuntime();
   const workspaceArchiveOperations = new WorkspaceArchiveOperations();
   let configuredHostnames = config.hostnames ?? config.allowedHosts;
@@ -789,6 +811,9 @@ async function assemblePaseoDaemon({
     appBaseUrl = typeof value === "string" ? value : "https://app.paseo.sh";
   });
   let wsServer: VoiceAssistantWebSocketServer | null = null;
+  const emitWorkspaceUpdatesExternal = async (workspaceIds: Iterable<string>) => {
+    await wsServer?.publishWorkspaceUpdates(workspaceIds);
+  };
   let scriptHealthMonitor!: ScriptHealthMonitor;
   const emitScriptStatus = createScriptStatusEmitter({
     sessions: () =>
@@ -797,8 +822,20 @@ async function assemblePaseoDaemon({
       })) ?? [],
     runtimeStore: scriptRuntimeStore,
     tunnelManager,
-    resolveWorkspaceDirectory: async (workspaceId) =>
-      (await workspaceRegistry?.get(workspaceId))?.cwd ?? null,
+    resolveWorkspaceConfig: async (workspaceId) => {
+      const workspace = await workspaceRegistry?.get(workspaceId);
+      if (!workspace) {
+        return null;
+      }
+      const project = await projectRegistry.get(workspace.projectId);
+      return {
+        workspaceDirectory: workspace.cwd,
+        projectConfigDirectory: project?.rootPath ?? workspace.cwd,
+      };
+    },
+    emitWorkspaceSnapshot: async (workspaceId) => {
+      await emitWorkspaceUpdatesExternal([workspaceId]);
+    },
     resolveHealth: (workspaceId, scriptName) =>
       scriptHealthMonitor.getHealthForScript(workspaceId, scriptName),
     logger,
@@ -1078,12 +1115,14 @@ async function assemblePaseoDaemon({
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
   const agentManager = new AgentManager({
+    latestTurnChangesEnabled: config.latestTurnChanges,
     pluginLifecycle: pluginRuntime,
     pluginSessions: pluginRuntime,
     clients: initialAgentManagerState.clients,
     providerDefinitions: initialAgentManagerState.providerDefinitions,
     registry: agentStorage,
     timeline,
+    messageIndex: new TimelineMessageIndex(database, logger.child({ module: "message-index" })),
     appendSystemPrompt: config.appendSystemPrompt,
     onWorkspaceStateMayHaveChanged: ({ cwd }) => {
       workspaceGitService.onWorkspaceStateMayHaveChanged(cwd);
@@ -1159,6 +1198,15 @@ async function assemblePaseoDaemon({
   const teardownArchivedWorkspaceRuntime = (workspaceId: string): void => {
     void closeWorkspaceServiceTunnels(tunnelManager, workspaceId);
     scriptRuntimeStore.removeForWorkspace(workspaceId);
+    if (workspaceLaunchManager) {
+      void workspaceLaunchManager
+        .disposeWorkspace(workspaceId)
+        .catch((error) =>
+          logger.warn({ err: error, workspaceId }, "Failed to stop workspace launch"),
+        );
+    } else {
+      workspaceRuntimeEnvironment.release(workspaceId);
+    }
     releaseWorkspaceServicePortPlan(workspaceId);
   };
   const workspaceReconciliation = new WorkspaceReconciliationService({
@@ -1176,10 +1224,6 @@ async function assemblePaseoDaemon({
         logger,
       });
     },
-  });
-  await workspaceReconciliation.start();
-  void workspaceReconciliation.reconcileNow().catch((error) => {
-    logger.warn({ err: error }, "Initial workspace reconciliation failed");
   });
   const checkoutDiffManager = new CheckoutDiffManager({
     logger,
@@ -1246,9 +1290,54 @@ async function assemblePaseoDaemon({
     workspaceArchiveOperations.markArchiving(workspaceIds, archivingAt);
   const clearWorkspaceArchiving = (workspaceIds: Iterable<string>) =>
     workspaceArchiveOperations.clearArchiving(workspaceIds);
-  const emitWorkspaceUpdatesExternal = async (workspaceIds: Iterable<string>) => {
-    await wsServer?.publishWorkspaceUpdates(workspaceIds);
-  };
+  workspaceLaunchManager = new WorkspaceLaunchManager({
+    terminalManager,
+    closeScriptTunnel: async (workspaceId, scriptName) => {
+      await closeServiceTunnel(tunnelManager, workspaceId, scriptName);
+    },
+    workspaceRuntimeEnvironment,
+    assertAutomationAllowed: async (workspaceId) => {
+      const workspace = await workspaceRegistry.get(workspaceId);
+      if (!workspace || workspace.archivedAt)
+        throw new Error(`Workspace not found: ${workspaceId}`);
+      assertWorkspaceAutomationAllowed(workspace.untrustedSource);
+    },
+    scriptRuntimeStore,
+    getGlobalServicePorts: () => daemonConfigStore.readServicePorts(),
+    emitWorkspaceUpdates: emitWorkspaceUpdatesExternal,
+    logger,
+  });
+  const launchProjects = new Map(
+    (await projectRegistry.list()).map((project) => [project.projectId, project]),
+  );
+  const launchWorkspaces = await workspaceRegistry.listAll();
+  await workspaceLaunchManager.initialize(
+    launchWorkspaces
+      .filter((workspace) => !workspace.archivedAt)
+      .map((workspace) => {
+        const project = launchProjects.get(workspace.projectId);
+        const snapshot = workspaceGitService.peekSnapshot(workspace.cwd);
+        return {
+          workspaceId: workspace.workspaceId,
+          workspaceDirectory: workspace.cwd,
+          projectConfigDirectory: project?.rootPath ?? workspace.cwd,
+          projectSlug: project
+            ? deriveProjectServiceSlug(project)
+            : deriveProjectSlug(workspace.cwd),
+          branchName: snapshot?.git.currentBranch ?? workspace.branch ?? null,
+        };
+      }),
+    new Set(
+      launchWorkspaces
+        .filter((workspace) => workspace.archivedAt)
+        .map((workspace) => workspace.workspaceId),
+    ),
+  );
+  // Recovery must own surviving blocks before reconciliation can archive their workspaces.
+  await workspaceReconciliation.start();
+  void workspaceReconciliation.reconcileNow().catch((error) => {
+    logger.warn({ err: error }, "Initial workspace reconciliation failed");
+  });
   const ensureWorkspaceForCreateAndBroadcastExternal = async (
     cwd: string,
     firstAgentContext?: FirstAgentContext,
@@ -1667,6 +1756,20 @@ async function assemblePaseoDaemon({
     idleRuntimeCleanup,
   );
 
+  const relayConfig = resolveRelayRuntimeConfig(config);
+  const hostInstructions = await HostInstructionsRuntime.open({
+    paseoHome: config.paseoHome,
+    serverId,
+    logger,
+    agentManager,
+    agentStorage,
+    workspaceRegistry,
+    relay: () => ({
+      ...relayConfig,
+      enabled: daemonConfigStore.get().relay?.enabled ?? relayConfig.enabled,
+    }),
+  });
+
   const createAgentToolHostDependencies = (
     runtime: PaseoToolRuntimeContext,
   ): PaseoToolHostDependencies => ({
@@ -1677,6 +1780,7 @@ async function assemblePaseoDaemon({
       return wsServer.agentMessages;
     },
     serverId,
+    hostInstructions,
     hosts: () => {
       if (!wsServer) throw new Error("Daemon is not accepting host operations");
       return wsServer.toolHosts();
@@ -1724,6 +1828,7 @@ async function assemblePaseoDaemon({
       return workspace;
     },
     workspaceScripts: createWorkspaceScriptsService({
+      projectRegistry,
       scriptRuntimeStore,
       terminalManager,
       tunnelManager,
@@ -1736,9 +1841,12 @@ async function assemblePaseoDaemon({
       emit: (message) => wsServer?.broadcast(wrapSessionMessage(message)),
       publishStatusUpdate: (message) => wsServer?.publishScriptStatusUpdate(message),
       spawnWorkspaceScript,
+      runWorkspaceOperation: (workspaceId, operation) =>
+        workspaceLaunchManager?.runWorkspaceOperation(workspaceId, operation) ?? operation(),
       assertAutomationAllowed: (workspaceId) =>
         assertWorkspaceAutomationAllowedForWorkspace(workspaceRegistry, workspaceId),
       getGlobalServicePorts: () => daemonConfigStore.readServicePorts(),
+      workspaceRuntimeEnvironment,
     }),
     markWorkspaceArchiving,
     clearWorkspaceArchiving,
@@ -1984,11 +2092,6 @@ async function assemblePaseoDaemon({
             daemonConfigStore.onFieldChange("appendSystemPrompt", (value) => {
               agentManager.setAppendSystemPrompt(typeof value === "string" ? value : "");
             });
-            const relayEnabled = config.relayEnabled ?? true;
-            const relayEndpoint = config.relayEndpoint ?? "relay.paseo.sh:443";
-            const relayPublicEndpoint = config.relayPublicEndpoint ?? relayEndpoint;
-            const relayUseTls = config.relayUseTls ?? relayEndpoint === "relay.paseo.sh:443";
-            const relayPublicUseTls = config.relayPublicUseTls ?? relayUseTls;
             if (boundListenTarget.type === "tcp") {
               logger.info(
                 {
@@ -2024,11 +2127,14 @@ async function assemblePaseoDaemon({
               daemonConfigStore,
               mcpBaseUrl,
               {
+                daemonKeyPair: daemonKeyPair.keyPair,
+                getBoundTcpAddresses: () => listeners.boundTcpAddresses(),
                 getAllowedOrigins: () => allowedOrigins,
                 getHostnames: () => configuredHostnames,
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
+                hostInstructions,
               },
               workspaceAutoName,
               workspaceRuntimeStore,
@@ -2073,11 +2179,8 @@ async function assemblePaseoDaemon({
                 desktopManaged: config.desktopManaged === true,
                 getRelayConfig: () => ({
                   ...(relayRuntime?.getConfig() ?? {
-                    enabled: daemonConfigStore.get().relay?.enabled ?? relayEnabled,
-                    endpoint: relayEndpoint,
-                    publicEndpoint: relayPublicEndpoint,
-                    useTls: relayUseTls,
-                    publicUseTls: relayPublicUseTls,
+                    ...relayConfig,
+                    enabled: daemonConfigStore.get().relay?.enabled ?? relayConfig.enabled,
                   }),
                   requireProtectedSecurity:
                     daemonConfigStore.get().relay?.requireProtectedSecurity !== false,
@@ -2094,6 +2197,10 @@ async function assemblePaseoDaemon({
               tunnelManager,
               agentMessageQueueStore,
             );
+            wsServer.setWorkspaceLaunchServices({
+              workspaceRuntimeEnvironment,
+              workspaceLaunchManager,
+            });
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
             providerSnapshotManager.settlePluginProviders();
@@ -2110,13 +2217,7 @@ async function assemblePaseoDaemon({
             wsServer.beginAcceptingConnections();
             const relaySecurityLogger = logger.child({ module: "relay-security" });
             relayRuntime = createRelayRuntime({
-              config: {
-                enabled: relayEnabled,
-                endpoint: relayEndpoint,
-                publicEndpoint: relayPublicEndpoint,
-                useTls: relayUseTls,
-                publicUseTls: relayPublicUseTls,
-              },
+              config: relayConfig,
               logger,
               attachSocket: (ws, metadata) =>
                 admitSecuredRelaySocket(
@@ -2142,6 +2243,7 @@ async function assemblePaseoDaemon({
               relayRuntime?.setEnabled(value === true);
             });
             await hubRelationships.start();
+            hostInstructions.start(wsServer.agentMessages);
           };
 
           logAndResolve().then(resolve, reject);
@@ -2166,7 +2268,9 @@ async function assemblePaseoDaemon({
     } catch (error) {
       localCredential = null;
       await deleteLocalCredential(config.paseoHome);
+      await hostInstructions.close().catch(() => undefined);
       unsubscribePluginProviders();
+      workspaceLaunchManager?.detach();
       unsubscribeServiceTunnelStatus();
       await tunnelManager.closeAll().catch(() => undefined);
       unsubscribeObservedUsage();
@@ -2188,6 +2292,13 @@ async function assemblePaseoDaemon({
   const stop = async (options?: { keepTerminals?: boolean }) => {
     try {
       const keepTerminals = options?.keepTerminals === true;
+      // Quiesce both ingress paths before freezing or closing agent sessions.
+      wsServer?.prepareForShutdown();
+      const instructionShutdown = hostInstructions
+        .close()
+        .catch((error: unknown) =>
+          logger.warn({ err: error }, "Failed to shut down host instructions"),
+        );
       let terminalShutdownError: unknown = null;
       localCredential = null;
       await deleteLocalCredential(config.paseoHome);
@@ -2197,14 +2308,14 @@ async function assemblePaseoDaemon({
       // they serve has been closed, further down.
       unsubscribePluginProviders();
       unsubscribeObservedUsage();
+      workspaceLaunchManager?.detach();
       unsubscribeServiceTunnelStatus();
       await hubRelationships.stop();
       workspaceReconciliation.dispose();
       scriptHealthMonitor.stop();
       unsubscribeIdleRuntimeCleanup();
       await idleRuntimeCleanup.close();
-      // Freeze both ingress and registration before taking the agent closure snapshot.
-      wsServer?.prepareForShutdown();
+      await instructionShutdown;
       await changeRequestWatches.close();
       await finishSubscriptions.close();
       // Queued messages stay saved. Only a dispatch already in flight is given time to commit.
