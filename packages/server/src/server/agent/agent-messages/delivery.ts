@@ -2,7 +2,7 @@ import {
   AgentTurnBusyError,
   AgentTurnChangedError,
   type PromptDispatchDisposition,
-  type PromptDispatchResult,
+  type PromptAdmissionResult,
 } from "../agent-prompt.js";
 import { randomUUID } from "node:crypto";
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
@@ -60,7 +60,7 @@ export interface AgentMessageReceipt {
   guidance: string;
   dispatched: Promise<PromptDispatchDisposition>;
 }
-export type DirectSendResult<Result extends PromptDispatchResult> =
+export type DirectSendResult<Result extends PromptAdmissionResult> =
   | Result
   | { disposition: "queued"; receipt: AgentMessageReceipt };
 /** What a queued message is. Urgency and the hold change while it waits. */
@@ -221,7 +221,7 @@ export interface AgentMessageDelivery {
    * Stop-held queue so it drains after this turn. A direct provider switch behind queued messages
    * for the current provider queues behind them so they run on the current provider first.
    */
-  sendDirect<Result extends PromptDispatchResult>(
+  sendDirect<Result extends PromptAdmissionResult>(
     direct: DirectPrompt,
     send: (joined: JoinedPrompt) => Promise<Result>,
   ): Promise<DirectSendResult<Result>>;
@@ -1369,7 +1369,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     enqueue(message) {
       return enqueueMessage(message);
     },
-    async sendDirect<Result extends PromptDispatchResult>(
+    async sendDirect<Result extends PromptAdmissionResult>(
       direct: DirectPrompt,
       send: (joined: JoinedPrompt) => Promise<Result>,
     ): Promise<DirectSendResult<Result>> {

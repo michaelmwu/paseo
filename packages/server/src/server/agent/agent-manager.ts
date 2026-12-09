@@ -32,7 +32,7 @@ import type { Logger } from "pino";
 import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
 import type { AgentMessageDelivery } from "./agent-messages/index.js";
-import type { PromptDispatchResult } from "./agent-prompt.js";
+import type { PromptAdmissionResult } from "./agent-prompt.js";
 import type { AgentPlanReviewAction } from "@getpaseo/protocol/messages";
 import { z } from "zod";
 import type { TerminalManager } from "../../terminal/terminal-manager.js";
@@ -5951,7 +5951,7 @@ export class AgentManager {
     prompt: AgentPromptInput;
     clientMessageId: string | undefined;
     uploadedImages: readonly UploadedImage[];
-  }): Promise<PromptDispatchResult> {
+  }): Promise<PromptAdmissionResult> {
     const { agent, mode, permissionRequestId, signal, prompt, clientMessageId, uploadedImages } =
       input;
     const agentId = agent.id;

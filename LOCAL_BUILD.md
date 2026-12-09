@@ -8,6 +8,7 @@ Base: [upstream v0.20.2](https://github.com/getpaseo/paseo/releases/tag/v0.20.2)
 - v0.20.1 owns [internal workspace links](https://github.com/getpaseo/paseo/pull/12083) and [the default worktree base](https://github.com/getpaseo/paseo/pull/12128). The old #10256 and #9522 implementations are not replayed.
 
 - [#9321](https://github.com/getpaseo/paseo/pull/9321) at `4022ee8a9779e724ed3975d1e5c40cde49a124a1`.
+- [#10320](https://github.com/getpaseo/paseo/pull/10320) at `dc2ac9b33`: directional, revocable instruction grants over the protected relay to existing conversations. Both hosts need the feature. Configure the sender and workspace policy under **Settings → [receiving host] → Devices → Allow instructions from another host**. Instructions wait for their own turn, including when a Neon recipient accepts ordinary deferred steers.
 - [#11106](https://github.com/getpaseo/paseo/pull/11106) at `0409624b73612a76c195b4b084d352cbc5d4ad56`.
 - [#11029](https://github.com/getpaseo/paseo/pull/11029) is already in main at
   `397d1e14d60569349238f852ddfe986dc6072854`; do not apply it again.
@@ -33,7 +34,7 @@ The release itself includes #9537, #9580, #9931, #7525, #11152, #11618, #10029, 
 
 The following local patches were also left out: uncertain-start deduplication
 (#9713), native Watch PR setup (#10736), project PR instructions (#7684),
-cross-host instruction grants (#10320), and fork #14 desktop service forwarding. Their v0.18.2
+and fork #14 desktop service forwarding. Their v0.18.2
 build is retained. This is not a feature-for-feature upgrade.
 
 ## Replace the daemon
