@@ -18,6 +18,10 @@ test.use({ e2eInjectPaseoTools: true });
 
 const SETTINGS_KEY = "@paseo:app-settings";
 
+function timelineMessage(page: Page, text: string) {
+  return page.getByText(text, { exact: true }).and(page.locator('[data-message-text="true"]'));
+}
+
 async function openParentInRightPane(page: Page, parentId: string, workspaceId: string) {
   await page.setViewportSize({ width: 1400, height: 900 });
   await openAgentRoute(page, { workspaceId, agentId: parentId });
@@ -232,7 +236,7 @@ test("MCP delegates to self and B and opens both qualified children in ordinary 
     await page.getByTestId(`subagents-track-row-${fleet.local.agentId}`).click();
     await expect(page.getByTestId(`workspace-tab-agent_${fleet.local.agentId}`)).toBeVisible();
     await submitMessage(page, "LOCAL_UI_TARGET");
-    await expect(page.getByText("LOCAL_UI_TARGET", { exact: true })).toBeVisible();
+    await expect(timelineMessage(page, "LOCAL_UI_TARGET")).toBeVisible();
     expect((await fleet.b.fetchAgent(fleet.local.agentId))?.agent.lastUserMessageAt).toBeNull();
     await page.getByTestId(`workspace-tab-agent_${fleet.parent.id}`).click();
     await openSubagentsTrack(page);
@@ -241,7 +245,7 @@ test("MCP delegates to self and B and opens both qualified children in ordinary 
       url.pathname.includes(`/h/${fleet.remote.serverId}/workspace/`),
     );
     await submitMessage(page, "REMOTE_UI_TARGET");
-    await expect(page.getByText("REMOTE_UI_TARGET", { exact: true })).toBeVisible();
+    await expect(timelineMessage(page, "REMOTE_UI_TARGET")).toBeVisible();
     expect((await fleet.a.fetchAgent(fleet.remote.agentId))?.agent.lastUserMessageAt).toBeNull();
     await fleet.expectCompletion(fleet.local);
     await fleet.expectCompletion(fleet.remote);
@@ -324,7 +328,7 @@ test("a directly connected B opens and archives its MCP child from A's track", a
     await openFleetChild(page, fleet);
     await expect(page.getByRole("button", { name: "MCP child on B", exact: true })).toBeVisible();
     await submitMessage(page, "DIRECT_B_TARGET");
-    await expect(page.getByText("DIRECT_B_TARGET", { exact: true })).toBeVisible();
+    await expect(timelineMessage(page, "DIRECT_B_TARGET")).toBeVisible();
     expect((await fleet.a.fetchAgent(fleet.remote.agentId))?.agent.lastUserMessageAt).toBeNull();
     await openFleetParentWithDirectB(page, fleet);
     await page.getByTestId(`subagents-track-row-${fleet.remote.agentId}`).hover();
