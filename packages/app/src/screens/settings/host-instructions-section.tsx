@@ -22,10 +22,8 @@ import type { HostProfile } from "@/types/host-connection";
 const styles = StyleSheet.create({
   footer: { justifyContent: "flex-end" },
 });
-const footerRow = [settingsStyles.row, styles.footer];
 const emptyWorkspaces: Workspace[] = [];
 const emptyOverrides: HostInstructionWorkspaceOverrides = [];
-const borderedRow = [settingsStyles.row, settingsStyles.rowBorder];
 
 type Directory = Awaited<ReturnType<DaemonClient["manageHostInstructions"]>>;
 interface Workspace {
@@ -264,7 +262,7 @@ function HostInstructionsForm({ host, client }: { host: HostProfile; client: Dae
           onChange={setDraftOverrides}
         />
       ) : null}
-      <View style={footerRow}>
+      <View style={[settingsStyles.row, styles.footer]}>
         <Button disabled={!canEditPolicy || !sourceId} onPress={save}>
           {t("settings.host.instructions.save")}
         </Button>
@@ -414,7 +412,7 @@ function InstructionGrantRow({
     [grant.id, onCommand],
   );
   return (
-    <View style={borderedRow}>
+    <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
       <View style={settingsStyles.rowContent}>
         <Text style={settingsStyles.rowTitle}>{title}</Text>
         <Text style={settingsStyles.rowHint}>
@@ -449,7 +447,7 @@ function InstructionRequestRow({
     [id, onCommand, sourceId],
   );
   return (
-    <View style={borderedRow}>
+    <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
       <View style={settingsStyles.rowContent}>
         <Text style={settingsStyles.rowTitle}>{t("settings.host.instructions.pending")}</Text>
         <Text style={settingsStyles.rowHint}>{title}</Text>

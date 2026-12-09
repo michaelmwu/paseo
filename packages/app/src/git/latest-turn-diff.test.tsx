@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { LatestTurnDiff } from "./latest-turn-diff";
 
@@ -74,14 +75,16 @@ test("keeps an explicit Latest turn target through archive and deletion", () => 
     ]),
   );
   render(
-    <LatestTurnDiff
-      serverId={serverId}
-      workspaceId={workspaceId}
-      defaultAgentId={selected.id}
-      enabled
-      ignoreWhitespace={false}
-      displayPreferences={preferences}
-    />,
+    <CoreRegistriesProvider>
+      <LatestTurnDiff
+        serverId={serverId}
+        workspaceId={workspaceId}
+        defaultAgentId={selected.id}
+        enabled
+        ignoreWhitespace={false}
+        displayPreferences={preferences}
+      />
+    </CoreRegistriesProvider>,
   );
   expect(observeDiff).toHaveBeenCalledExactlyOnceWith({
     cwd: selected.cwd,

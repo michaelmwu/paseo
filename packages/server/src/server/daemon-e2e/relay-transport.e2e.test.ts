@@ -37,6 +37,7 @@ import {
   projectAgentMessages,
 } from "../agent/agent-messages/index.js";
 import { HostInstructionInbox } from "../host-instructions/inbox.js";
+import { readLocalCredential } from "../local-credential.js";
 import * as privateFiles from "../private-files.js";
 import { generateLocalPairingOffer } from "../pairing-offer.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
@@ -61,6 +62,16 @@ import { WSOutboundMessageSchema } from "@getpaseo/protocol/messages";
 
 const nodeMajor = Number((process.versions.node ?? "0").split(".")[0] ?? "0");
 const shouldRunRelayE2e = process.env.FORCE_RELAY_E2E === "1" || nodeMajor < 25;
+
+function createInstructionMcpTransport(source: { paseoHome: string; port: number }) {
+  const localToken = readLocalCredential(source.paseoHome);
+  if (!localToken) {
+    throw new Error("Expected daemon local credential to be written on startup");
+  }
+  return new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`), {
+    requestInit: { headers: { Authorization: `Bearer ${localToken}` } },
+  });
+}
 
 async function checkInstructionTargetPagination({
   mcp,
@@ -598,9 +609,7 @@ async function waitForCapturedLog(
         ).toBe(true);
         const mcp = new McpClient({ name: "instruction-source", version: "1" });
         cleanup.push(() => mcp.close());
-        await mcp.connect(
-          new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`)),
-        );
+        await mcp.connect(createInstructionMcpTransport(source));
         await expect
           .poll(
             async () => {
@@ -1035,9 +1044,7 @@ async function waitForCapturedLog(
 
         const mcp = new McpClient({ name: "stop-instruction-source", version: "1" });
         cleanup.push(() => mcp.close());
-        await mcp.connect(
-          new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`)),
-        );
+        await mcp.connect(createInstructionMcpTransport(source));
         const submitted = await mcp.callTool({
           name: "send_host_instruction",
           arguments: {
@@ -1182,9 +1189,7 @@ async function waitForCapturedLog(
         });
         const mcp = new McpClient({ name: "cancelling-instruction-source", version: "1" });
         cleanup.push(() => mcp.close());
-        await mcp.connect(
-          new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`)),
-        );
+        await mcp.connect(createInstructionMcpTransport(source));
         const submitted = await mcp.callTool({
           name: "send_host_instruction",
           arguments: { serverId, agentId: agent.id, workspaceId: workspace.id, prompt: "Queued" },
@@ -1307,9 +1312,7 @@ async function waitForCapturedLog(
 
         const mcp = new McpClient({ name: "revoked-instruction-source", version: "1" });
         cleanup.push(() => mcp.close());
-        await mcp.connect(
-          new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${source.port}/mcp/agents`)),
-        );
+        await mcp.connect(createInstructionMcpTransport(source));
         const submitted = await mcp.callTool({
           name: "send_host_instruction",
           arguments: {

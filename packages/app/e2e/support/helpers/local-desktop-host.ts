@@ -1,4 +1,11 @@
 import type { Page } from "@playwright/test";
+import type { OpenDesktopTargetInput } from "@/workspace/desktop-open-targets";
+
+interface FileManagerFixture {
+  id: string;
+  label: string;
+  onOpen: (input: OpenDesktopTargetInput) => void;
+}
 
 // Poses as the desktop app running the e2e daemon as its own managed daemon, so
 // `useIsLocalDaemon` reports the host as this machine. `directory` is where the
@@ -12,29 +19,46 @@ export async function installLocalDesktopHost(
     fileManager = null,
     launchFolder = null,
     serverId = process.env.E2E_SERVER_ID,
-  }: { fileManager?: string | null; launchFolder?: string | null; serverId?: string } = {},
+  }: {
+    fileManager?: string | FileManagerFixture | null;
+    launchFolder?: string | null;
+    serverId?: string;
+  } = {},
 ): Promise<void> {
   if (!serverId) {
     throw new Error("E2E_SERVER_ID is not set");
   }
+  const fileManagerTarget =
+    typeof fileManager === "string" ? { id: "file-manager", label: fileManager } : fileManager;
+  const onOpen = typeof fileManager === "object" ? fileManager?.onOpen : undefined;
+  if (onOpen) await page.exposeFunction("openTestFileManagerTarget", onOpen);
   await page.addInitScript(
     (localHost: {
       serverId: string;
       directory: string;
-      fileManager: string | null;
+      target: { id: string; label: string } | null;
+      trackOpen: boolean;
       launchFolder: string | null;
     }) => {
-      const editor = localHost.fileManager
+      const { target } = localHost;
+      const editor = target
         ? {
             listTargets: async () => [
               {
-                id: "file-manager",
-                label: localHost.fileManager,
+                id: target.id,
+                label: target.label,
                 kind: "file-manager",
                 icon: { kind: "symbol", name: "folder" },
               },
             ],
-            openTarget: async () => undefined,
+            openTarget: async (input: OpenDesktopTargetInput) => {
+              if (!localHost.trackOpen) return;
+              await (
+                window as typeof window & {
+                  openTestFileManagerTarget(input: OpenDesktopTargetInput): Promise<void>;
+                }
+              ).openTestFileManagerTarget(input);
+            },
             openDefaultApp: async () => undefined,
           }
         : undefined;
@@ -62,6 +86,12 @@ export async function installLocalDesktopHost(
         webUtils: { getPathForFile: (file: File) => `${localHost.directory}/${file.name}` },
       };
     },
-    { serverId, directory, fileManager, launchFolder },
+    {
+      serverId,
+      directory,
+      target: fileManagerTarget && { id: fileManagerTarget.id, label: fileManagerTarget.label },
+      trackOpen: Boolean(onOpen),
+      launchFolder,
+    },
   );
 }
