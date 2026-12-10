@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { createSettingsPresentation } from "./model";
+import { createSettingsPresentation, resolveSidebarRevealWorkspace } from "./model";
+
+it("reveals the originating workspace only for a sidebar visit to compact Settings", () => {
+  const settings = createSettingsPresentation();
+  const source = { serverId: "host-a", workspaceId: "workspace" };
+  const destination = { serverId: "host-b", workspaceId: "workspace" };
+  settings.beginSidebarVisit(source);
+  settings.presentContent();
+  const origin = settings.store.getState().sidebarReturn;
+  expect(resolveSidebarRevealWorkspace(null, origin, "/settings/appearance", true)).toMatchObject(
+    source,
+  );
+  expect(resolveSidebarRevealWorkspace(destination, origin, "/settings", true)).toBe(destination);
+  expect(resolveSidebarRevealWorkspace(null, origin, "/settings", false)).toBeNull();
+  expect(resolveSidebarRevealWorkspace(null, origin, "/settings-other", true)).toBeNull();
+  settings.clearSidebarReturn();
+  expect(
+    resolveSidebarRevealWorkspace(null, settings.store.getState().sidebarReturn, "/settings", true),
+  ).toBeNull();
+});
 
 describe("Settings host selection", () => {
   it("keeps picker choices across sections, replacement and Back", () => {

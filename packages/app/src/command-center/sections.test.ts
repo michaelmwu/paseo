@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
-import type { CommandCenterFileResult, CommandCenterWorkspaceResult } from "./results";
+import type {
+  CommandCenterFileResult,
+  CommandCenterMessageResult,
+  CommandCenterWorkspaceResult,
+} from "./results";
 import { COMMAND_CENTER_LIST_METRICS } from "./list-metrics";
 import { projectCommandCenterRows } from "./results";
 import { buildCommandCenterSections } from "./sections";
 import type { CommandCenterTab } from "./tabs";
+import { projectSearchContributions } from "./project-results";
+import type { ProjectHostEntry, ProjectSummary } from "@/utils/projects";
 import { createWorkspaceRanker } from "./workspace-search";
 
 function workspace(
@@ -60,6 +66,23 @@ const file: CommandCenterFileResult = {
   run: () => undefined,
 };
 
+function message(id: string): CommandCenterMessageResult {
+  return {
+    kind: "message",
+    id: `message:server:${id}`,
+    serverId: "server",
+    agentId: id,
+    provider: "mock",
+    role: "assistant",
+    title: "the deploy failed on billing",
+    matches: [{ start: 4, length: 6 }],
+    subtitle: "Billing agent · project",
+    activityAt: new Date(Date.UTC(2026, 9, 30)),
+    archived: false,
+    run: () => undefined,
+  };
+}
+
 const workspaces = [
   workspace("current", { daysAgo: 0 }),
   workspace("payments", { daysAgo: 1, title: "Payments refactor" }),
@@ -83,12 +106,15 @@ function listed(
     archivedMatchedByHost?: boolean;
     showBackground?: boolean;
     sublist?: CommandCenterSublist | null;
+    projects?: readonly CommandCenterContribution[];
     extraContributions?: readonly CommandCenterContribution[];
     extraWorkspaces?: readonly CommandCenterWorkspaceResult[];
+    messagesLimited?: boolean;
   } = {},
 ) {
   const sections = buildCommandCenterSections({
     tab,
+    projects: options.projects,
     sublist: options.sublist ?? null,
     query,
     rankWorkspaces: createWorkspaceRanker(),
@@ -101,7 +127,14 @@ function listed(
       ? [...contributions, ...options.extraContributions]
       : contributions,
     files: [file],
-    titles: { recentWorkspaces: "Recent workspaces", workspaces: "Workspaces", files: "Files" },
+    messages: [message("newer"), message("older")],
+    messagesLimited: options.messagesLimited ?? false,
+    titles: {
+      recentWorkspaces: "Recent workspaces",
+      workspaces: "Workspaces",
+      files: "Files",
+      limitedMessages: "Newest 2 matches",
+    },
   });
   return projectCommandCenterRows(sections, COMMAND_CENTER_LIST_METRICS.desktop).rows.map((row) =>
     row.kind === "section" ? `# ${row.title ?? ""}` : row.key,
@@ -109,6 +142,43 @@ function listed(
 }
 
 describe("command center tabs", () => {
+  it("finds empty and linked project views by name or placement path", () => {
+    const host = (serverId: string, repoRoot: string): ProjectHostEntry => ({
+      serverId,
+      serverName: serverId,
+      projectId: "id",
+      projectName: "Payments",
+      projectCustomName: null,
+      isOnline: true,
+      repoRoot,
+      workspaceCount: 0,
+      workspaces: [],
+    });
+    const summary = (viewKey: string, hosts: ProjectHostEntry[]): ProjectSummary => ({
+      viewKey,
+      projectName: "Payments",
+      hosts,
+      hostCount: hosts.length,
+      onlineHostCount: hosts.length,
+      totalWorkspaceCount: 0,
+    });
+    const linked = summary("linked", [
+      host("desktop", "/src/billing"),
+      host("laptop", "/dev/checkout"),
+    ]);
+    const other = summary("other", [host("desktop", "/src/ledger")]);
+    const projects = projectSearchContributions([linked, other], "Projects", () => {});
+    const rows = listed("all", "Payments", { projects });
+    expect(rows.slice(rows.indexOf("# Projects"), rows.indexOf("# Workspaces"))).toEqual([
+      "# Projects",
+      "project:linked",
+      "project:other",
+    ]);
+    expect(listed("all", "/dev/checkout", { projects })).toContain("project:linked");
+    expect(listed("all", "/dev/checkout", { projects })).not.toContain("project:other");
+    expect(listed("all", "", { projects })).not.toContain("# Projects");
+  });
+
   it("All leads with the three most recent workspaces, then actions, before a query", () => {
     expect(listed("all", "")).toEqual([
       "# Recent workspaces",
@@ -256,6 +326,21 @@ describe("command center tabs", () => {
       "models:claude:opus",
     ]);
     expect(listed("all", "opus", { sublist: switchModel.sublist })).toEqual(["models:claude:opus"]);
+  });
+
+  it("Messages lists the hosts' messages in their order, only for a query", () => {
+    expect(listed("messages", "")).toEqual([]);
+    expect(listed("messages", "deploy")).toEqual(["message:server:newer", "message:server:older"]);
+    expect(listed("messages", "deploy", { messagesLimited: true })).toEqual([
+      "# Newest 2 matches",
+      "message:server:newer",
+      "message:server:older",
+    ]);
+  });
+
+  it("keeps messages out of All and Workspaces", () => {
+    expect(listed("all", "deploy").filter((row) => row.startsWith("message:"))).toEqual([]);
+    expect(listed("workspaces", "deploy").filter((row) => row.startsWith("message:"))).toEqual([]);
   });
 
   it("Actions lists every action, including those that otherwise wait for a query", () => {
