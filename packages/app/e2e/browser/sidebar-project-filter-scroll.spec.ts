@@ -261,7 +261,11 @@ test("Cmd-K reveals an empty project while keeping the active workspace", async 
     await page.keyboard.press("Enter");
     await expect(panel).toBeHidden();
     await expect(async () => {
-      await expectInsideFlyout(scroll, page.getByTestId(target.id));
+      const targetHeading = page.getByTestId(target.id);
+      await expectInsideFlyout(scroll, targetHeading);
+      const heading = await requireBox(targetHeading);
+      const controls = await requireBox(page.getByTestId("sidebar-footer"));
+      expect(heading.y + heading.height).toBeLessThanOrEqual(controls.y + 1);
     }).toPass({ timeout: 10000 });
     expect(page.url()).toBe(originalUrl);
     await expectMobileAgentSidebarVisible(page);

@@ -12,6 +12,18 @@ interface SettingsSelectionState {
   sidebarReturn: (ActiveWorkspaceSelection & { phase: "opening" | "covered" }) | null;
 }
 
+export function resolveSidebarRevealWorkspace(
+  routeWorkspace: ActiveWorkspaceSelection | null,
+  sidebarReturn: ActiveWorkspaceSelection | null,
+  pathname: string,
+  compact: boolean,
+): ActiveWorkspaceSelection | null {
+  if (routeWorkspace) return routeWorkspace;
+  return compact && (pathname === "/settings" || pathname.startsWith("/settings/"))
+    ? sidebarReturn
+    : null;
+}
+
 export function createSettingsPresentation() {
   const store = createStore<SettingsSelectionState>(() => ({
     selectedServerId: null,

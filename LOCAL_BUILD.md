@@ -4,7 +4,7 @@ Base is [upstream v0.20.3](https://github.com/getpaseo/paseo/releases/tag/v0.20.
 
 ## Included
 
-- [Fork #31](https://github.com/michaelmwu/paseo/pull/31) at `9f73182d7`: switching workspaces reveals the active sidebar row; Cmd-K finds projects by name or root path, including empty projects. A project jump opens the sidebar without switching chats. Use the matching client; restarting the daemon alone does not update the UI.
+- [Upstream #12811](https://github.com/getpaseo/paseo/pull/12811) at `090bc4916`, originating in [fork #31](https://github.com/michaelmwu/paseo/pull/31): Cmd-K finds projects by name or root path, including empty projects, and reveals them without switching chats. The port retains the sticky Workspaces header, keeps unchanged search results stable, and uses the originating workspace during compact Settings visits. The v0.20.3 footer sits outside the list; no floating-controls inset is needed. Use the matching client; restarting the daemon alone does not update the UI.
 
 - [#12258](https://github.com/getpaseo/paseo/pull/12258) at `120de756b`: Command Center Messages searches stored user and assistant messages. Use the matching web build for the Messages tab; Files uses the release’s sub-list.
 - v0.20.1 owns [internal workspace links](https://github.com/getpaseo/paseo/pull/12083) and [the default worktree base](https://github.com/getpaseo/paseo/pull/12128). The old #10256 and #9522 implementations are not replayed.
@@ -38,6 +38,10 @@ The following local patches were also left out: uncertain-start deduplication
 (#9713), native Watch PR setup (#10736), project PR instructions (#7684),
 and fork #14 desktop service forwarding. Their v0.18.2
 build is retained. This is not a feature-for-feature upgrade.
+
+## Sidebar port verification
+
+The v0.20.3 port of #12811 passed 11 Settings model tests and four Chromium sidebar scenarios: workspace reveal, empty-project reveal above the footer, narrow overlay, and project jumps disabled in Settings. Native clients were not tested.
 
 ## Replace the daemon
 

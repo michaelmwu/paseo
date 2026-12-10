@@ -1,5 +1,6 @@
 import { takeSidebarJump, useSidebarJump } from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
+import { useSidebarRevealWorkspace } from "@/navigation/settings-presentation/sidebar-workspace";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -2064,7 +2065,7 @@ export function SidebarWorkspaceList({
 }: SidebarWorkspaceListProps) {
   const pathname = usePathname();
   const panelActive = useRetainedPanelActive();
-  const selection = useActiveWorkspaceSelection();
+  const selection = useSidebarRevealWorkspace(pathname);
   const workspaceKey = panelActive && selection ? activeWorkspaceSelectionKey(selection) : null;
   const targetWorkspace = workspaceKey ? workspaceEntriesByKey.get(workspaceKey) : null;
   const pinned =
