@@ -268,6 +268,7 @@ test("Cmd-K reveals an empty project while keeping the active workspace", async 
 
     // Open a workspace from the drawer. It closes as usual and follows the route when reopened.
     const switcher = await openCommandCenter(page);
+    await switcher.getByRole("button", { name: "Workspaces", exact: true }).click();
     await switcher.getByTestId("command-center-input").fill(subject.workspaceName);
     await switcher
       .getByTestId(`command-center-workspace-${getServerId()}:${subject.workspaceId}`)
