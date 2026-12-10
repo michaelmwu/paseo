@@ -636,7 +636,8 @@ export function resolveConfigFromPersisted(
   persisted: PersistedConfig,
   options?: ResolveConfigFromPersistedOptions,
 ): PaseoDaemonConfig {
-  const env = configurationEnvironment(options?.env ?? process.env);
+  const runtimeEnv = options?.env ?? process.env;
+  const env = configurationEnvironment(runtimeEnv);
   const cli = options?.cli;
   const relayEnabledFallback =
     options?.relayEnabledFallback ?? persisted.daemon?.relay?.enabled === undefined;
@@ -672,7 +673,7 @@ export function resolveConfigFromPersisted(
     deprecatedConfigWarnings: collectDeprecatedConfigWarnings(env, persisted),
     webUi: resolveWebUiConfig(paseoHome, env, cli, persisted),
     auth: resolveAuthConfig(env, persisted),
-    loopPresence: loadLoopPresenceConfig(env),
+    loopPresence: loadLoopPresenceConfig(runtimeEnv),
     openai,
     speech,
     voiceLlmProvider: voiceLlm.provider,
