@@ -672,7 +672,7 @@ export function resolveConfigFromPersisted(
     deprecatedConfigWarnings: collectDeprecatedConfigWarnings(env, persisted),
     webUi: resolveWebUiConfig(paseoHome, env, cli, persisted),
     auth: resolveAuthConfig(env, persisted),
-    loopPresence: loadLoopPresenceConfig(env),
+    loopPresence: loadLoopPresenceConfig(env, persisted.daemon?.loopPresence),
     openai,
     speech,
     voiceLlmProvider: voiceLlm.provider,
