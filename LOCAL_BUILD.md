@@ -4,6 +4,8 @@ Base is [upstream v0.20.3](https://github.com/getpaseo/paseo/releases/tag/v0.20.
 
 ## Included
 
+- [508-dev/paseo#21](https://github.com/508-dev/paseo/pull/21), patch `patches/usage-wrapper-opt-in.patch` from `3be3597da41bc3db45efd549a341b4380e52b0bd`: the Claude and Codex usage sources accept one operator-designated absolute wrapper path per provider. Set `PASEO_508_CLAUDE_USAGE_WRAPPER` or `PASEO_508_CODEX_USAGE_WRAPPER` in the daemon environment only for a wrapper known to preserve the normal login. The configured provider command must use that exact path; a basename, an agent-supplied variable, or an account-switching launch does not qualify. No wrapper is registered by this build or its replacement script.
+
 - [Upstream #12811](https://github.com/getpaseo/paseo/pull/12811) at `090bc4916`, originating in [fork #31](https://github.com/michaelmwu/paseo/pull/31): Cmd-K finds projects by name or root path, including empty projects, and reveals them without switching chats. The port retains the sticky Workspaces header, keeps unchanged search results stable, and uses the originating workspace during compact Settings visits. The v0.20.3 footer sits outside the list; no floating-controls inset is needed. Use the matching client; restarting the daemon alone does not update the UI.
 
 - [#12258](https://github.com/getpaseo/paseo/pull/12258) at `120de756b`: Command Center Messages searches stored user and assistant messages. Use the matching web build for the Messages tab; Files uses the release’s sub-list.
@@ -38,6 +40,10 @@ The following local patches were also left out: uncertain-start deduplication
 (#9713), native Watch PR setup (#10736), project PR instructions (#7684),
 and fork #14 desktop service forwarding. Their v0.18.2
 build is retained. This is not a feature-for-feature upgrade.
+
+## Wrapper usage verification
+
+On Linux, the shared guard and the Claude and Codex usage-source suites passed 167 fixture tests. A packaged Codex plugin smoke checked both host and session discovery in fresh subprocesses with the operator variable unset and set: only the designated path returned the synthetic account, and an API key still suppressed it. No real usage was fetched. The packaged built-in plugin startup test also passed.
 
 ## Sidebar port verification
 
