@@ -338,7 +338,7 @@ function useWorkspaceRows(
         ? projectSearchContributions(projects, t("settings.projects"), (project) => {
             clearCommandCenterFocusRestoreElement();
             if (selectedView !== "default") selectView("default");
-            revealSidebarProject(project, projects);
+            revealSidebarProject(project);
           })
         : [],
     [open, canRevealProjects, projects, selectedView, selectView, t],

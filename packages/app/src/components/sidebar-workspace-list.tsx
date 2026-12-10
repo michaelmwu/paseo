@@ -2013,52 +2013,71 @@ export function SidebarWorkspaceList({
   const panelActive = useRetainedPanelActive();
   const selection = useActiveWorkspaceSelection();
   const workspaceKey = panelActive && selection ? activeWorkspaceSelectionKey(selection) : null;
-  const targetWorkspace = workspaceKey ? workspaceEntriesByKey.get(workspaceKey) : null;
+  const [revealStore] = useState(createSidebarRowRevealStore);
+  const pending = useSidebarJump((state) => state.pending);
+  const matchingWorkspace = pending?.kind === "workspace" && workspaceKey === pending.key;
   const pinned =
-    !!targetWorkspace && pinnedGroups.pinnedChats.some((row) => row.workspaceKey === workspaceKey);
+    matchingWorkspace && pinnedGroups.pinnedChats.some((row) => row.workspaceKey === workspaceKey);
   const groupKey =
-    targetWorkspace && !pinned && groupMode !== "project"
+    matchingWorkspace && !pinned && groupMode !== "project"
       ? workspaceGroups.find((group) => group.rows.some((row) => row.workspaceKey === workspaceKey))
           ?.key
       : undefined;
   const projectKey =
-    targetWorkspace && !pinned && groupMode === "project"
-      ? targetWorkspace.projectViewKey
+    groupMode === "project" && pending
+      ? pinnedGroups.unpinnedProjects.find((project) =>
+          pending.kind === "project"
+            ? project.viewKey === pending.key
+            : matchingWorkspace &&
+              !pinned &&
+              project.workspaces.some((row) => row.workspaceKey === workspaceKey),
+        )?.viewKey
       : undefined;
-  const [revealStore] = useState(createSidebarRowRevealStore);
-  const pending = useSidebarJump((state) => state.pending);
+  const expandSections = useCallback(() => {
+    const sections = useSidebarCollapsedSectionsStore.getState();
+    if (pinned) {
+      if (!sections.collapsedPinned) return false;
+      sections.togglePinnedCollapsed();
+      return true;
+    }
+    let expanded = false;
+    if (sections.collapsedWorkspaces) {
+      sections.toggleWorkspacesCollapsed();
+      expanded = true;
+    }
+    if (projectKey && sections.collapsedProjectKeys.has(projectKey)) {
+      sections.setProjectCollapsed(projectKey, false);
+      expanded = true;
+    }
+    if (groupKey && sections.collapsedWorkspaceGroupKeys.has(groupKey)) {
+      sections.toggleWorkspaceGroupCollapsed(groupKey);
+      expanded = true;
+    }
+    return expanded;
+  }, [pinned, groupKey, projectKey]);
   useLayoutEffect(() => {
     if (!panelActive) {
       revealStore.setState({ request: null });
       return;
     }
     if (!pending) return;
-    const revealed = takeSidebarJump(pending, revealStore, {
+    const accepted = takeSidebarJump(pending, revealStore, {
       groupMode,
-      visibleWorkspaceKey: targetWorkspace ? workspaceKey : null,
+      visibleWorkspaceKey: pinned || groupKey || projectKey ? workspaceKey : null,
       projectKey,
+      expandIfClipped: pending.kind === "workspace" ? expandSections : undefined,
     });
-    if (!revealed || pending.kind === "project") return;
-    const sections = useSidebarCollapsedSectionsStore.getState();
-    if (pinned) {
-      if (sections.collapsedPinned) sections.togglePinnedCollapsed();
-      return;
-    }
-    if (sections.collapsedWorkspaces) sections.toggleWorkspacesCollapsed();
-    if (projectKey && sections.collapsedProjectKeys.has(projectKey))
-      sections.setProjectCollapsed(projectKey, false);
-    if (groupKey && sections.collapsedWorkspaceGroupKeys.has(groupKey))
-      sections.toggleWorkspaceGroupCollapsed(groupKey);
+    if (accepted && pending.kind === "project") expandSections();
   }, [
     pending,
     panelActive,
     groupMode,
     revealStore,
     workspaceKey,
-    targetWorkspace,
     pinned,
     groupKey,
     projectKey,
+    expandSections,
   ]);
   const hosts = useHosts();
   // The height the list and Archived share: Archived may take half of it.
