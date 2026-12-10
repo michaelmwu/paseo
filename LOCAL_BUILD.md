@@ -4,6 +4,8 @@ Base is [upstream v0.20.3](https://github.com/getpaseo/paseo/releases/tag/v0.20.
 
 ## Included
 
+- [Fork #31](https://github.com/michaelmwu/paseo/pull/31) at `9f73182d7`: switching workspaces reveals the active sidebar row; Cmd-K finds projects by name or root path, including empty projects. A project jump opens the sidebar without switching chats. Use the matching client; restarting the daemon alone does not update the UI.
+
 - [#12258](https://github.com/getpaseo/paseo/pull/12258) at `120de756b`: Command Center Messages searches stored user and assistant messages. Use the matching web build for the Messages tab; Files uses the release’s sub-list.
 - v0.20.1 owns [internal workspace links](https://github.com/getpaseo/paseo/pull/12083) and [the default worktree base](https://github.com/getpaseo/paseo/pull/12128). The old #10256 and #9522 implementations are not replayed.
 

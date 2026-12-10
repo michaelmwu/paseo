@@ -68,6 +68,9 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { usesCompactBottomSheet } from "@/constants/presentation";
 import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import { useSidebarJump } from "@/components/sidebar/sidebar-jump";
+import { revealSidebarProject } from "@/components/sidebar/project-reveal";
+import { useSidebarViewSelection } from "@/plugins/sidebar-view/selection";
 import { useProjects } from "@/hooks/use-projects";
 import { useTimeAgo } from "@/hooks/use-time-ago";
 import { createProjectIconTarget } from "@/projects/icon-target";
@@ -108,8 +111,9 @@ import {
   type CommandCenterWorkspaceAgent,
   type CommandCenterWorkspaceResult,
 } from "./results";
+import { projectSearchContributions } from "./project-results";
 import { buildCommandCenterSections } from "./sections";
-import type { CommandCenterSublist } from "./contributions";
+import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
 import { resolveCommandCenterSublist } from "./sublist";
 import {
   availableCommandCenterTabs,
@@ -141,6 +145,7 @@ const KEYBOARD_SHOULD_PERSIST_TAPS = "always" as const;
 function createWorkspaceResultAction(serverId: string, workspaceId: string) {
   return () => {
     clearCommandCenterFocusRestoreElement();
+    useSidebarJump.setState({ pending: { kind: "workspace", key: `${serverId}:${workspaceId}` } });
     navigateToWorkspace({ serverId, workspaceId });
   };
 }
@@ -216,6 +221,7 @@ function titledAgents(
 }
 
 interface WorkspaceRows {
+  projects: CommandCenterContribution[];
   active: CommandCenterWorkspaceResult[];
   archived: CommandCenterWorkspaceResult[];
   /** The workspace list has not loaded yet, so rows are still arriving. */
@@ -230,7 +236,12 @@ interface WorkspaceRows {
 function useWorkspaceRows(
   open: boolean,
   archivedWorkspaces: readonly ArchivedWorkspace[],
+  canRevealProjects: boolean,
 ): WorkspaceRows {
+  const { t } = useTranslation();
+  const sidebarView = useSidebarViewSelection();
+  const selectedView = sidebarView.state.status === "ready" ? sidebarView.state.selection : null;
+  const selectView = sidebarView.setSelection;
   const previousRows = useRef(new Map<string, CommandCenterWorkspaceResult>());
   const { agents, isInitialLoad: agentsLoading } = useAggregatedAgents({ demand: open });
   const { projects, isLoading: projectsLoading } = useProjects({ enabled: open });
@@ -357,7 +368,20 @@ function useWorkspaceRows(
     });
   }, [active, archivedWorkspaces, hosts, iconDataByProjectViewKey, projects, showHost]);
 
+  const projectRows = useMemo(
+    () =>
+      open && canRevealProjects
+        ? projectSearchContributions(projects, t("settings.projects"), (project) => {
+            clearCommandCenterFocusRestoreElement();
+            if (selectedView !== "default") selectView("default");
+            revealSidebarProject(project, projects);
+          })
+        : [],
+    [open, canRevealProjects, projects, selectedView, selectView, t],
+  );
+
   return {
+    projects: projectRows,
     active,
     archived,
     // Opening a workspace route loads that workspace before the rest of the directory, so rows
@@ -488,6 +512,7 @@ function useCommandCenterState(
   listMetrics: CommandCenterListMetrics,
   interaction: CommandCenterInteraction,
   getInputHandle: () => EditingTextInputHandle | null,
+  canRevealProjects: boolean,
 ): CommandCenterState {
   const actionRegistry = useActionRegistry();
   const { t } = useTranslation();
@@ -523,7 +548,7 @@ function useCommandCenterState(
   const archivedSearch = useArchivedWorkspaceSearch(query, {
     enabled: open && listsWorkspaces,
   });
-  const workspaceRows = useWorkspaceRows(open, archivedSearch.workspaces);
+  const workspaceRows = useWorkspaceRows(open, archivedSearch.workspaces, canRevealProjects);
   const [rankWorkspaces] = useState(createWorkspaceRanker);
   const currentWorkspaceId = activeWorkspace
     ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
@@ -557,6 +582,7 @@ function useCommandCenterState(
             sublist: activeSublist,
             query,
             rankWorkspaces,
+            projects: workspaceRows.projects,
             workspaces: workspaceRows.active,
             archivedWorkspaces: workspaceRows.archived,
             archivedMatchedByHost: archivedSearch.matchedByHost,
@@ -1242,7 +1268,7 @@ const TAB_PLACEHOLDER_KEYS = {
   actions: "shell.commandCenter.actionPlaceholder",
 } as const satisfies Record<CommandCenterTab, string>;
 
-export function CommandCenter() {
+export function CommandCenter({ canRevealProjects }: { canRevealProjects: boolean }) {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const listRef = useRef<FlatList<CommandCenterListRow>>(null);
@@ -1264,6 +1290,7 @@ export function CommandCenter() {
     isCompact ? COMMAND_CENTER_LIST_METRICS.compact : COMMAND_CENTER_LIST_METRICS.desktop,
     interaction,
     getInputHandle,
+    canRevealProjects,
   );
   const modalLayer = useGlobalOverlayLayer("modal", state.open);
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
