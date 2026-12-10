@@ -58,6 +58,22 @@ describe("server config", () => {
     },
   );
 
+  test("loads Loop presence enrollment at startup without storing its capability for reload", async () => {
+    const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-config-loop-presence-"));
+    roots.push(paseoHome);
+    const env = {
+      PASEO_LOOP_PRESENCE_CLIENT_IDS: "cid_enrolledfixture",
+      PASEO_LOOP_PRESENCE_READ_TOKEN: "synthetic-loop-presence-capability",
+    };
+
+    const startup = loadConfig(paseoHome, { env });
+
+    expect(startup.loopPresence?.clientIds).toEqual(["cid_enrolledfixture"]);
+    expect(startup.loopPresence?.readTokenHash).toHaveLength(32);
+    expect(startup.configReload?.env).not.toHaveProperty("PASEO_LOOP_PRESENCE_READ_TOKEN");
+    expect(loadConfig(paseoHome, { env: {} }).loopPresence).toBeUndefined();
+  });
+
   test("records when the daemon is managed by Paseo Desktop", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-config-desktop-managed-"));
     roots.push(paseoHome);

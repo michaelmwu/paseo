@@ -7,7 +7,9 @@ import {
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   ForgeWebSchema,
+  ProjectPlacementPayloadSchema,
   WorkspaceGitHubRuntimePayloadSchema,
+  WorkspaceLaunchPayloadSchema,
 } from "@getpaseo/protocol/messages";
 import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
 import type { PluginTimelineData } from "@getpaseo/plugin";
@@ -142,6 +144,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     ...TimelineItemBaseShape,
     kind: z.literal("assistant_message"),
     messageId: z.string().optional(),
+    quotaResetAt: z.string().optional(),
     turnMetrics: z.array(AgentMetricSchema).optional(),
     text: z.string(),
     // Reject old caches containing display fragments; refetch the complete source text.
@@ -377,10 +380,14 @@ const StoredWorkspaceSchema = z.strictObject({
   archivingAt: z.string().nullable(),
   diffStat: z.strictObject({ additions: z.number(), deletions: z.number() }).nullable(),
   scripts: z.array(WorkspaceScriptSchema),
+  launches: z.array(WorkspaceLaunchPayloadSchema).optional(),
   gitRuntime: WorkspaceGitRuntimeSchema,
   githubRuntime: WorkspaceGitHubRuntimePayloadSchema,
   forge: z.string().optional(),
   forgeWeb: ForgeWebSchema.optional(),
+  // Optional so caches written before project placement was available can still be restored.
+  // Current rows retain checkout facts because directory cursors do not resend unchanged workspaces.
+  project: ProjectPlacementPayloadSchema.optional(),
 });
 
 const StoredProjectSchema = z.strictObject({
@@ -443,9 +450,10 @@ const DirectoryCheckpointSchema = z.strictObject({
 
 // A checkpoint is trusted only when this version wrote it. Earlier writers could store one for a
 // directory the cache no longer held: unversioned ones after an overlapping refresh, version 1
-// after an eviction, version 2 after another tab evicted the host. Rejecting them revalidates
+// after an eviction, and version 2 after another tab evicted the host. Main's version 3
+// could omit launches. Rejecting older checkpoints revalidates
 // directory contents once without evicting cached rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 3;
+const DIRECTORY_CHECKPOINT_VERSION = 4;
 
 const StoredDirectoryCheckpointSchema = z.strictObject({
   version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
@@ -552,6 +560,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.turnMetrics ? { turnMetrics: item.turnMetrics } : {}),
+        ...(item.quotaResetAt ? { quotaResetAt: item.quotaResetAt } : {}),
         text: item.text,
       };
     case "thought":
@@ -684,6 +693,7 @@ function deserializeBuiltinTimelineItem(
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.turnMetrics ? { turnMetrics: item.turnMetrics } : {}),
+        quotaResetAt: item.quotaResetAt,
         text: item.text,
       };
     case "thought":
@@ -898,10 +908,12 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
       exitCode: script.exitCode,
       terminalId: script.terminalId,
     })),
+    launches: workspace.launches,
     gitRuntime: workspace.gitRuntime,
     githubRuntime: workspace.githubRuntime,
     forge: workspace.forge,
     forgeWeb: workspace.forgeWeb,
+    project: workspace.project,
   };
 }
 

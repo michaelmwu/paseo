@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
-import type { CommandCenterFileResult, CommandCenterWorkspaceResult } from "./results";
+import type {
+  CommandCenterFileResult,
+  CommandCenterMessageResult,
+  CommandCenterWorkspaceResult,
+} from "./results";
 import { COMMAND_CENTER_LIST_METRICS } from "./list-metrics";
 import { projectCommandCenterRows } from "./results";
 import { buildCommandCenterSections } from "./sections";
@@ -60,6 +64,23 @@ const file: CommandCenterFileResult = {
   run: () => undefined,
 };
 
+function message(id: string): CommandCenterMessageResult {
+  return {
+    kind: "message",
+    id: `message:server:${id}`,
+    serverId: "server",
+    agentId: id,
+    provider: "mock",
+    role: "assistant",
+    title: "the deploy failed on billing",
+    matches: [{ start: 4, length: 6 }],
+    subtitle: "Billing agent · project",
+    activityAt: new Date(Date.UTC(2026, 9, 30)),
+    archived: false,
+    run: () => undefined,
+  };
+}
+
 const workspaces = [
   workspace("current", { daysAgo: 0 }),
   workspace("payments", { daysAgo: 1, title: "Payments refactor" }),
@@ -87,6 +108,7 @@ function listed(
     extraWorkspaces?: readonly CommandCenterWorkspaceResult[];
     archivedWorkspaces?: readonly CommandCenterWorkspaceResult[];
     archivedFootnote?: string;
+    messagesLimited?: boolean;
   } = {},
 ) {
   const sections = buildCommandCenterSections({
@@ -104,7 +126,14 @@ function listed(
       ? [...contributions, ...options.extraContributions]
       : contributions,
     files: [file],
-    titles: { recentWorkspaces: "Recent workspaces", workspaces: "Workspaces", files: "Files" },
+    messages: [message("newer"), message("older")],
+    messagesLimited: options.messagesLimited ?? false,
+    titles: {
+      recentWorkspaces: "Recent workspaces",
+      workspaces: "Workspaces",
+      files: "Files",
+      limitedMessages: "Newest 2 matches",
+    },
   });
   return projectCommandCenterRows(sections, COMMAND_CENTER_LIST_METRICS.desktop).rows.map((row) =>
     row.kind === "section" ? `# ${row.title ?? ""}` : row.key,
@@ -259,6 +288,21 @@ describe("command center tabs", () => {
       "models:claude:opus",
     ]);
     expect(listed("all", "opus", { sublist: switchModel.sublist })).toEqual(["models:claude:opus"]);
+  });
+
+  it("Messages lists the hosts' messages in their order, only for a query", () => {
+    expect(listed("messages", "")).toEqual([]);
+    expect(listed("messages", "deploy")).toEqual(["message:server:newer", "message:server:older"]);
+    expect(listed("messages", "deploy", { messagesLimited: true })).toEqual([
+      "# Newest 2 matches",
+      "message:server:newer",
+      "message:server:older",
+    ]);
+  });
+
+  it("keeps messages out of All and Workspaces", () => {
+    expect(listed("all", "deploy").filter((row) => row.startsWith("message:"))).toEqual([]);
+    expect(listed("workspaces", "deploy").filter((row) => row.startsWith("message:"))).toEqual([]);
   });
 
   it("Actions lists every action, including those that otherwise wait for a query", () => {

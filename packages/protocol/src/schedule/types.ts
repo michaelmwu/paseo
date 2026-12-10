@@ -71,6 +71,7 @@ export const StoredScheduleSchema = z.object({
   expiresAt: z.string().nullable(),
   maxRuns: z.number().int().positive().nullable(),
   runs: z.array(ScheduleRunSchema),
+  quotaReset: z.object({ messageId: z.guid(), runAt: z.string() }).optional(),
 });
 export type StoredSchedule = z.infer<typeof StoredScheduleSchema>;
 

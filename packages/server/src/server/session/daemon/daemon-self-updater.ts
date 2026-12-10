@@ -109,4 +109,14 @@ export class DaemonSelfUpdater {
   }
 }
 
-export const daemonSelfUpdater = new DaemonSelfUpdater();
+// The npm self-updater installs the official CLI, which replaces community builds.
+export const daemonSelfUpdater: Pick<DaemonSelfUpdater, "update"> = {
+  async update() {
+    return {
+      success: false,
+      error:
+        "This host uses the 508-dev build. Update from https://github.com/508-dev/paseo/releases or install the official distribution to switch.",
+      newVersion: null,
+    };
+  },
+};
