@@ -3538,6 +3538,9 @@ export const ClientHeartbeatMessageSchema = z.object({
   // COMPAT(terminalFocusHeartbeat): added in v0.1.97, remove optional default after 2026-12-13 once old clients no longer send heartbeats without terminal focus.
   focusedTerminalId: z.string().nullable().optional().default(null),
   lastActivityAt: z.string(),
+  lastInputAt: z.string().optional(),
+  lastDeviceInputAt: z.string().optional(),
+  clientTimeZone: z.string().optional(),
   appVisible: z.boolean(),
   appVisibilityChangedAt: z.string().optional(),
 });
@@ -4486,6 +4489,7 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
+        loopPresence: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
         hostInstructions: z.boolean().optional(),
         hostInstructionWorkspacePolicies: z.boolean().optional(),
