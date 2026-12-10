@@ -3033,6 +3033,9 @@ export class DaemonClientCore {
     focusedAgentId: string | null;
     focusedTerminalId?: string | null;
     lastActivityAt: string;
+    lastInputAt?: string;
+    lastDeviceInputAt?: string;
+    clientTimeZone?: string;
     appVisible: boolean;
     appVisibilityChangedAt?: string;
   }): void {
@@ -3042,6 +3045,14 @@ export class DaemonClientCore {
       focusedAgentId: params.focusedAgentId,
       focusedTerminalId: params.focusedTerminalId ?? null,
       lastActivityAt: params.lastActivityAt,
+      // COMPAT(loopPresence): optional capability for this v0.20.3 fork pilot.
+      ...(this.lastServerInfoMessage?.features?.loopPresence
+        ? {
+            lastInputAt: params.lastInputAt,
+            lastDeviceInputAt: params.lastDeviceInputAt,
+            clientTimeZone: params.clientTimeZone,
+          }
+        : {}),
       appVisible: params.appVisible,
       appVisibilityChangedAt: params.appVisibilityChangedAt,
     });
