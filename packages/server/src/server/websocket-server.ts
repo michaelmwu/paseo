@@ -21,6 +21,13 @@ import {
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { loadAgentHistory } from "./agent/agent-loading.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
+import {
+  readLoopPresenceSample,
+  summarizeLoopPresence,
+  UNKNOWN_LOOP_PRESENCE,
+  type LoopPresenceSample,
+  type LoopPresenceSummary,
+} from "./loop-presence.js";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
 import {
@@ -264,6 +271,7 @@ interface WebSocketServerConfig {
   relayConfig?: boolean;
   startPaused?: boolean;
   hostInstructions?: HostInstructionsRuntime;
+  loopPresenceClientIds?: readonly string[];
 }
 
 function boundTcpAddressesGetter(input: {
@@ -745,6 +753,9 @@ export class VoiceAssistantWebSocketServer {
   private readonly pendingConnections: Map<WebSocketLike, PendingConnection> = new Map();
   private readonly sessions: Map<WebSocketLike, SessionConnection> = new Map();
   private readonly socketLocalEndpoints = new WeakMap<object, string>();
+  private readonly loopPresenceClientBySocket = new WeakMap<WebSocketLike, string>();
+  private readonly loopPresenceBySocket = new WeakMap<WebSocketLike, LoopPresenceSample>();
+  private readonly loopPresenceClientIds: ReadonlySet<string>;
   private readonly socketViaSessionIds = new WeakMap<WebSocketLike, string>();
   private readonly socketIdentities: Map<WebSocketLike, WebSocketConnectionIdentity> = new Map();
   private readonly externalSessionsByKey: Map<string, ReconnectableSessionConnection> = new Map();
@@ -906,6 +917,7 @@ export class VoiceAssistantWebSocketServer {
     agentMessageQueueStore?: AgentMessageQueueStore,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
+    this.loopPresenceClientIds = new Set(wsConfig.loopPresenceClientIds);
     this.workspaceSetupRuntime = workspaceSetupRuntime;
     this.workspaceArchiveOperations = resolveWorkspaceArchiveOperations(workspaceArchiveOperations);
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
@@ -1379,6 +1391,25 @@ export class VoiceAssistantWebSocketServer {
     this.sendMessageToSockets(this.sessions.keys(), message);
   }
 
+  private isLoopPresenceEnabledForSocket(socket: WebSocketLike): boolean {
+    return this.loopPresenceClientBySocket.has(socket) && this.passwordStore.getStatus().configured;
+  }
+
+  public getLoopPresence(): LoopPresenceSummary {
+    if (!this.passwordStore.getStatus().configured) return UNKNOWN_LOOP_PRESENCE;
+    const seen = new Set<string>();
+    const samples: LoopPresenceSample[] = [];
+    for (const socket of this.sessions.keys()) {
+      const clientId = this.loopPresenceClientBySocket.get(socket);
+      if (socket.readyState !== 1 || !clientId) continue;
+      if (seen.has(clientId)) return UNKNOWN_LOOP_PRESENCE;
+      seen.add(clientId);
+      const sample = this.loopPresenceBySocket.get(socket);
+      if (sample) samples.push(sample);
+    }
+    return summarizeLoopPresence(samples, Date.now());
+  }
+
   public listSessions(): Session[] {
     return Array.from(
       new Set(
@@ -1664,11 +1695,29 @@ export class VoiceAssistantWebSocketServer {
     ws: WebSocketLike,
     connection: SessionConnection,
     hello: WSHelloMessage,
+    admission: SessionAdmission,
   ): void {
+    // Use the source's own hello and admission. A resumed session may contain
+    // other sockets with the same client ID and different permissions or types.
+    if (
+      this.loopPresenceClientIds.has(connection.clientId) &&
+      connection.lifecycle === "reconnectable" &&
+      admission.principalId === "owner" &&
+      (admission.authMethod === "password" ||
+        admission.authMethod === "header_bearer" ||
+        admission.authMethod === "local_credential") &&
+      (hello.clientType === "browser" || hello.clientType === "mobile") &&
+      !hello.hostLink &&
+      !hello.routed &&
+      !this.socketViaSessionIds.has(ws) &&
+      hello.sessionPermissions === undefined
+    ) {
+      this.loopPresenceClientBySocket.set(ws, connection.clientId);
+    }
     // server_info goes out before chunking or a codec applies, as a plain text frame. The client
     // learns our support from it, so it cannot decode an encoded server_info, and the relay E2EE
     // downgrade check reads it as text. frame-compression.e2e.test.ts guards this.
-    this.sendToClient(ws, this.createServerInfoMessage(connection));
+    this.sendToClient(ws, this.createServerInfoMessage(connection, ws));
     const transport = this.frameSocket(ws);
     transport.enabled = hello.capabilities?.[CLIENT_CAPS.binaryChunkingV1] === true;
     // COMPAT(frameCodecs): added in v0.20.0; older clients omit frame_codecs and stay uncompressed.
@@ -2354,7 +2403,7 @@ export class VoiceAssistantWebSocketServer {
       this.externalSessionsByKey.set(sessionKey, connection);
     }
     pending.identity.sessionId = connection.session.getSessionId();
-    this.sendHelloResponse(ws, connection, message);
+    this.sendHelloResponse(ws, connection, message, admitted);
     this.connectedClientsNotifier.notify();
     connection.connectionLogger.info(
       {
@@ -2525,7 +2574,7 @@ export class VoiceAssistantWebSocketServer {
     existing.sockets.add(ws);
     this.sessions.set(ws, existing);
     pending.identity.sessionId = existing.session.getSessionId();
-    this.sendHelloResponse(ws, existing, message);
+    this.sendHelloResponse(ws, existing, message, pending.admission!);
     this.connectedClientsNotifier.notify();
     pending.connectionLogger.info(
       {
@@ -2552,7 +2601,10 @@ export class VoiceAssistantWebSocketServer {
     connection.session.setHostSource(sourceId);
   }
 
-  private buildServerInfoStatusPayload(connection: SessionConnection): ServerInfoStatusPayload {
+  private buildServerInfoStatusPayload(
+    connection: SessionConnection,
+    socket: WebSocketLike,
+  ): ServerInfoStatusPayload {
     const machineKind = getCachedHostMachineKind();
     const session = connection.session;
     const passwordStatus = this.passwordStore.getStatus();
@@ -2573,6 +2625,7 @@ export class VoiceAssistantWebSocketServer {
       localCredentialAuth: connection.authMethod === "local_credential",
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
       features: {
+        loopPresence: this.isLoopPresenceEnabledForSocket(socket),
         connectedHosts: true,
         hostInstructions: this.hostInstructions !== undefined,
         hostInstructionWorkspacePolicies: this.hostInstructions !== undefined,
@@ -2847,12 +2900,15 @@ export class VoiceAssistantWebSocketServer {
     };
   }
 
-  private createServerInfoMessage(connection: SessionConnection): WSOutboundMessage {
+  private createServerInfoMessage(
+    connection: SessionConnection,
+    socket: WebSocketLike,
+  ): WSOutboundMessage {
     return {
       type: "session",
       message: {
         type: "status",
-        payload: this.buildServerInfoStatusPayload(connection),
+        payload: this.buildServerInfoStatusPayload(connection, socket),
       },
     };
   }
@@ -2868,16 +2924,11 @@ export class VoiceAssistantWebSocketServer {
   }
 
   private broadcastServerInfoUpdate(): void {
-    for (const connection of new Set(this.sessions.values())) {
-      if (
-        ![...connection.sockets].some((socket) =>
-          connection.session.wantsSourceEvent(socket, "status.server_info"),
-        )
-      )
-        continue;
-      connection.session.publish({
+    for (const [socket, connection] of this.sessions) {
+      if (!connection.session.wantsSourceEvent(socket, "status.server_info")) continue;
+      connection.session.publishToSource(socket, {
         type: "status",
-        payload: this.buildServerInfoStatusPayload(connection),
+        payload: this.buildServerInfoStatusPayload(connection, socket),
       });
     }
   }
@@ -3612,6 +3663,10 @@ export class VoiceAssistantWebSocketServer {
         "ws_control_rpc_received",
       );
     }
+    if (message.message.type === "client_heartbeat" && this.isLoopPresenceEnabledForSocket(ws)) {
+      this.loopPresenceBySocket.set(ws, readLoopPresenceSample(message.message, Date.now()));
+    }
+
     const startMs = performance.now();
     await activeConnection.session.handleMessage(message.message, ws);
     const durationMs = performance.now() - startMs;

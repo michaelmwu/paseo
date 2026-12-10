@@ -21,6 +21,7 @@ function createConnectedClient() {
   const heartbeats: HeartbeatPayload[] = [];
   const client = {
     isConnected: true,
+    getLastServerInfoMessage: () => null,
     sendHeartbeat: (payload: HeartbeatPayload) => heartbeats.push(payload),
     subscribeConnectionStatus: (listener: (state: { status: string }) => void) => {
       listener({ status: "connected" });
@@ -53,6 +54,7 @@ describe("useClientActivity on native", () => {
       focusedAgentId: "agent-1",
       lastActivityAt: new Date(START_MS + READING_WITHOUT_NAVIGATING_MS).toISOString(),
     });
+    expect(heartbeats.at(-1)?.lastInputAt).toBeUndefined();
   });
 
   it("stops reporting activity for a session after it unmounts", () => {

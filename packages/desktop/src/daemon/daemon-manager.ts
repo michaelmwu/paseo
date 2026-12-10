@@ -501,6 +501,8 @@ async function resolveRequestedReleaseChannel(
 // IPC registration
 // ---------------------------------------------------------------------------
 
+let presencePowerEpoch = 0;
+
 export function createDaemonCommandHandlers(options?: {
   attachments?: DesktopAttachmentManager;
 }): Record<string, DesktopCommandHandler> {
@@ -534,6 +536,12 @@ export function createDaemonCommandHandlers(options?: {
     desktop_app_logs: () => getDesktopAppLogs(),
     desktop_update_diagnostics: () => getDesktopUpdaterDiagnostics(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,
+    desktop_get_presence_sample: () => ({
+      idleMs: powerMonitor.getSystemIdleTime() * 1000,
+      sampledAtMs: Date.now(),
+      powerEpoch: presencePowerEpoch,
+      state: powerMonitor.getSystemIdleState(1),
+    }),
     cli_daemon_status: () => getCliDaemonStatus(),
     write_attachment_base64: (args, context) =>
       attachments.writeAttachmentBase64(args ?? {}, context?.senderWebContentsId),
@@ -589,6 +597,13 @@ export function createDaemonCommandHandlers(options?: {
 }
 
 export function registerDaemonManager(options?: { attachments?: DesktopAttachmentManager }): void {
+  const resetPresenceSampling = () => {
+    presencePowerEpoch += 1;
+  };
+  powerMonitor.on("suspend", resetPresenceSampling);
+  powerMonitor.on("resume", resetPresenceSampling);
+  powerMonitor.on("lock-screen", resetPresenceSampling);
+  powerMonitor.on("unlock-screen", resetPresenceSampling);
   const handlers = createDaemonCommandHandlers(options);
 
   ipcMain.handle("paseo:invoke", async (event, command: string, args?: Record<string, unknown>) => {

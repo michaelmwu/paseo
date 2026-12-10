@@ -92,6 +92,13 @@ const sessionMock = vi.hoisted(() => {
       const onMessage = this.args.onMessage as ((message: unknown) => void) | undefined;
       onMessage?.(message);
     });
+    publishToSource = vi.fn((source: object, message: unknown) => {
+      const onMessageToSource = this.args.onMessageToSource as (
+        source: object,
+        message: unknown,
+      ) => void;
+      onMessageToSource(source, message);
+    });
     resetPeakInflight = vi.fn(() => {});
     getRuntimeMetrics = vi.fn(() => ({
       checkoutDiffTargetCount: 0,
@@ -1212,11 +1219,20 @@ describe("relay external socket reconnect behavior", () => {
       socket,
       clientId: "cid-server-info-broadcast",
     });
+    const resumedSocket = new MockSocket();
+    await attachRelayAndHello({
+      server,
+      socket: resumedSocket,
+      clientId: "cid-server-info-broadcast",
+    });
+    expect(sessionMock.instances).toHaveLength(1);
     expect(sentServerInfoEnvelopes(socket)).toHaveLength(1);
+    expect(sentServerInfoEnvelopes(resumedSocket)).toHaveLength(1);
 
     const speechReadiness = createReadySpeechReadinessSnapshot();
     server.publishSpeechReadiness(speechReadiness);
     expect(sentServerInfoEnvelopes(socket)).toHaveLength(2);
+    expect(sentServerInfoEnvelopes(resumedSocket)).toHaveLength(2);
 
     const secondEnvelope = sentServerInfoEnvelopes(socket)[1];
     const secondPayload = parseServerInfoStatusPayload(secondEnvelope.message?.payload);
@@ -1226,6 +1242,7 @@ describe("relay external socket reconnect behavior", () => {
     // Same readiness should not produce another server_info broadcast.
     server.publishSpeechReadiness(speechReadiness);
     expect(sentServerInfoEnvelopes(socket)).toHaveLength(2);
+    expect(sentServerInfoEnvelopes(resumedSocket)).toHaveLength(2);
 
     await server.close();
   });
@@ -1251,7 +1268,7 @@ describe("relay external socket reconnect behavior", () => {
     addresses = { ethernet: [interfaceAddress("100.100.1.5")] };
     await vi.advanceTimersByTimeAsync(15_000);
 
-    expect(sessionMock.instances[0].publish).toHaveBeenCalledWith({
+    expect(sessionMock.instances[0].publishToSource).toHaveBeenCalledWith(socket, {
       type: "status",
       payload: expect.objectContaining({
         status: "server_info",

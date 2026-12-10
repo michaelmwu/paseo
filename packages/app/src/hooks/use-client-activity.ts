@@ -2,15 +2,16 @@ import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getIsElectron, isWeb, isNative } from "@/constants/platform";
-import { readDesktopSystemIdleTimeMs } from "@/desktop/electron/idle";
+import { readDesktopPresenceSample, readDesktopSystemIdleTimeMs } from "@/desktop/electron/idle";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
+import { subscribeNativeUserActivity } from "./native-user-activity";
+import { subscribeWebUserActivity } from "./web-user-activity";
 import {
   type ClientActivityTracker,
   createClientActivityTracker,
   DESKTOP_IDLE_POLL_INTERVAL_MS,
   HEARTBEAT_INTERVAL_MS,
 } from "./client-activity-tracker";
-import { subscribeNativeUserActivity } from "./native-user-activity";
 
 interface ClientActivityOptions {
   client: DaemonClient;
@@ -43,6 +44,9 @@ export function useClientActivity({
       initialFocusedTerminalId: focusedTerminalId,
       initialAppVisible: AppState.currentState === "active",
       now: () => Date.now(),
+      isLoopPresenceEnabled: () =>
+        client.getLastServerInfoMessage()?.features?.loopPresence === true,
+      getTimeZone: () => globalThis.Intl?.DateTimeFormat().resolvedOptions().timeZone,
       onAppResumed: (awayMs) => onAppResumedRef.current?.(awayMs),
     });
   }
@@ -57,10 +61,10 @@ export function useClientActivity({
     return () => subscription.remove();
   }, [tracker]);
 
-  // Track touches and typing on native, where the DOM listeners below don't exist.
   useEffect(() => {
     if (!isNative) return;
     return subscribeNativeUserActivity(() => {
+      tracker.recordAppInput();
       tracker.recordUserActivity();
       tracker.maybeSendImmediateHeartbeat();
     });
@@ -68,20 +72,16 @@ export function useClientActivity({
 
   // Track user activity and visibility on web.
   useEffect(() => {
-    if (isNative) return;
-    if (typeof document === "undefined") return;
+    if (!isWeb || typeof document === "undefined") return;
 
     const handleUserActivity = () => {
       tracker.recordUserActivity();
       tracker.maybeSendImmediateHeartbeat();
     };
-
     const handleVisibilityChange = () => {
       const visible = document.visibilityState === "visible";
       const { changed } = tracker.notifyAppVisibility(visible);
-      if (changed && visible) {
-        tracker.maybeSendImmediateHeartbeat();
-      }
+      if (changed && visible) tracker.maybeSendImmediateHeartbeat();
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -90,6 +90,7 @@ export function useClientActivity({
     window.addEventListener("keydown", handleUserActivity);
     window.addEventListener("wheel", handleUserActivity, { passive: true });
     window.addEventListener("touchstart", handleUserActivity, { passive: true });
+    const unsubscribeInput = subscribeWebUserActivity(window, tracker.recordAppInput);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -98,6 +99,7 @@ export function useClientActivity({
       window.removeEventListener("keydown", handleUserActivity);
       window.removeEventListener("wheel", handleUserActivity);
       window.removeEventListener("touchstart", handleUserActivity);
+      unsubscribeInput();
     };
   }, [tracker]);
 
@@ -107,9 +109,15 @@ export function useClientActivity({
 
     let disposed = false;
     const pollSystemIdleTime = async () => {
-      const systemIdleMs = await readDesktopSystemIdleTimeMs(invokeDesktopCommand);
+      const sample =
+        client.getLastServerInfoMessage()?.features?.loopPresence === true
+          ? await readDesktopPresenceSample(invokeDesktopCommand)
+          : null;
+      const systemIdleMs =
+        sample?.idleMs ?? (await readDesktopSystemIdleTimeMs(invokeDesktopCommand));
       if (disposed) return;
       tracker.notifySystemIdleMs(systemIdleMs);
+      tracker.observeDesktopInput(sample);
     };
 
     const interval = setInterval(() => {
@@ -120,7 +128,7 @@ export function useClientActivity({
       disposed = true;
       clearInterval(interval);
     };
-  }, [tracker]);
+  }, [client, tracker]);
 
   // Send heartbeat on focused agent change.
   useEffect(() => {

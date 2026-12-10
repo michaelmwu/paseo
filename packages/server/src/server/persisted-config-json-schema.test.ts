@@ -37,6 +37,21 @@ test("editors accept the daemon's browser, profile, plugin and metadata configur
   expect(valid).toBe(true);
 });
 
+test("editors and the daemon accept the same uppercase Loop enrollment", () => {
+  const config = {
+    version: 1,
+    daemon: {
+      loopPresence: {
+        clientIds: ["CID_AbCdEf012345"],
+        readTokenSha256: "Ab".repeat(32),
+      },
+    },
+  };
+  const validate = new Ajv({ strict: false }).compile(publishedSchema);
+  expect(validate(config)).toBe(true);
+  expect(PersistedConfigSchema.parse(config)).toEqual(config);
+});
+
 test("the published schema stays current with the daemon's configuration schema", () => {
   const generated = z.toJSONSchema(PersistedConfigSchema, {
     target: "draft-07",

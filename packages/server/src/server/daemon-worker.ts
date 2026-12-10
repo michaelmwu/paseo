@@ -74,6 +74,10 @@ function bootstrapFromEnvironment(): BootstrapResult {
   try {
     const paseoHome = resolvePaseoHome();
     const config = loadConfig(paseoHome);
+    // Enrollment is startup-only. Keep the digest and discard the cleartext
+    // before the daemon can launch terminals, providers, or other children.
+    delete process.env.PASEO_LOOP_PRESENCE_READ_TOKEN;
+    delete config.configReload?.env.PASEO_LOOP_PRESENCE_READ_TOKEN;
     const logger = createRootLogger({ log: config.log }, { paseoHome, file: false });
     return { paseoHome, logger, config };
   } catch (err) {
