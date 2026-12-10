@@ -392,7 +392,8 @@ const appUpdatePacing = createAppUpdatePacing({
 
 const appUpdateService = createAppUpdateService({
   runtime: new ElectronAppUpdateRuntime(),
-  isPackaged: () => app.isPackaged,
+  // 508-dev ad-hoc ZIPs use manual updates from the selected distribution.
+  isPackaged: () => false,
   now: () => Date.now(),
   bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
   pacing: appUpdatePacing,

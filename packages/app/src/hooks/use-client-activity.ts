@@ -2,15 +2,16 @@ import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getIsElectron, isWeb, isNative } from "@/constants/platform";
-import { readDesktopSystemIdleTimeMs } from "@/desktop/electron/idle";
+import { readDesktopPresenceSample, readDesktopSystemIdleTimeMs } from "@/desktop/electron/idle";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
+import { subscribeNativeUserActivity } from "./native-user-activity";
+import { subscribeWebUserActivity } from "./web-user-activity";
 import {
   type ClientActivityTracker,
   createClientActivityTracker,
   DESKTOP_IDLE_POLL_INTERVAL_MS,
   HEARTBEAT_INTERVAL_MS,
 } from "./client-activity-tracker";
-import { subscribeNativeUserActivity } from "./native-user-activity";
 
 interface ClientActivityOptions {
   client: DaemonClient;
@@ -41,8 +42,12 @@ export function useClientActivity({
       deviceType: isWeb ? "web" : "mobile",
       initialFocusedAgentId: focusedAgentId,
       initialFocusedTerminalId: focusedTerminalId,
-      initialAppVisible: AppState.currentState === "active",
+      initialAppVisible:
+        isWeb && typeof document !== "undefined"
+          ? document.visibilityState === "visible"
+          : AppState.currentState === "active",
       now: () => Date.now(),
+      getTimeZone: () => globalThis.Intl?.DateTimeFormat().resolvedOptions().timeZone,
       onAppResumed: (awayMs) => onAppResumedRef.current?.(awayMs),
     });
   }
@@ -50,6 +55,7 @@ export function useClientActivity({
 
   // Track app visibility via AppState (native).
   useEffect(() => {
+    if (!isNative) return;
     const subscription = AppState.addEventListener("change", (nextState) => {
       tracker.notifyAppVisibility(nextState === "active");
       tracker.sendHeartbeat();
@@ -60,44 +66,31 @@ export function useClientActivity({
   // Track touches and typing on native, where the DOM listeners below don't exist.
   useEffect(() => {
     if (!isNative) return;
-    return subscribeNativeUserActivity(() => {
-      tracker.recordUserActivity();
-      tracker.maybeSendImmediateHeartbeat();
-    });
+    return subscribeNativeUserActivity(tracker.recordAppInput);
   }, [tracker]);
 
   // Track user activity and visibility on web.
   useEffect(() => {
-    if (isNative) return;
-    if (typeof document === "undefined") return;
+    if (!isWeb || typeof document === "undefined") return;
 
     const handleUserActivity = () => {
       tracker.recordUserActivity();
       tracker.maybeSendImmediateHeartbeat();
     };
-
     const handleVisibilityChange = () => {
       const visible = document.visibilityState === "visible";
       const { changed } = tracker.notifyAppVisibility(visible);
-      if (changed && visible) {
-        tracker.maybeSendImmediateHeartbeat();
-      }
+      if (changed) tracker.sendHeartbeat();
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", handleUserActivity);
-    window.addEventListener("pointerdown", handleUserActivity, { passive: true });
-    window.addEventListener("keydown", handleUserActivity);
-    window.addEventListener("wheel", handleUserActivity, { passive: true });
-    window.addEventListener("touchstart", handleUserActivity, { passive: true });
+    const unsubscribeInput = subscribeWebUserActivity(window, tracker.recordAppInput);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleUserActivity);
-      window.removeEventListener("pointerdown", handleUserActivity);
-      window.removeEventListener("keydown", handleUserActivity);
-      window.removeEventListener("wheel", handleUserActivity);
-      window.removeEventListener("touchstart", handleUserActivity);
+      unsubscribeInput();
     };
   }, [tracker]);
 
@@ -107,9 +100,12 @@ export function useClientActivity({
 
     let disposed = false;
     const pollSystemIdleTime = async () => {
-      const systemIdleMs = await readDesktopSystemIdleTimeMs(invokeDesktopCommand);
+      const sample = await readDesktopPresenceSample(invokeDesktopCommand);
+      const systemIdleMs =
+        sample?.idleMs ?? (await readDesktopSystemIdleTimeMs(invokeDesktopCommand));
       if (disposed) return;
       tracker.notifySystemIdleMs(systemIdleMs);
+      tracker.observeDesktopInput(sample);
     };
 
     const interval = setInterval(() => {
