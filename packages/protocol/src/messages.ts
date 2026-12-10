@@ -2182,6 +2182,9 @@ export const ClientHeartbeatMessageSchema = z.object({
   // COMPAT(terminalFocusHeartbeat): added in v0.1.97, remove optional default after 2026-12-13 once old clients no longer send heartbeats without terminal focus.
   focusedTerminalId: z.string().nullable().optional().default(null),
   lastActivityAt: z.string(),
+  lastInputAt: z.string().optional(),
+  lastDeviceInputAt: z.string().optional(),
+  clientTimeZone: z.string().optional(),
   appVisible: z.boolean(),
   appVisibilityChangedAt: z.string().optional(),
 });
@@ -2669,6 +2672,7 @@ export const ServerInfoStatusPayloadSchema = z
     features: z
       .object({
         providersSnapshot: z.boolean().optional(),
+        loopPresence: z.boolean().optional(),
         // COMPAT(checkoutForgeSetAutoMerge): added in v0.1.106, remove old
         // checkoutGithubSetAutoMerge fallback after 2026-12-28.
         checkoutForgeSetAutoMerge: z.boolean().optional(),

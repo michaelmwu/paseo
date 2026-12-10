@@ -190,9 +190,15 @@ import { terminateWithTreeKill } from "../utils/tree-kill.js";
 import { isHostnameAllowed, type HostnamesConfig } from "./hostnames.js";
 import {
   createRequireBearerMiddleware,
+  extractHttpBearerToken,
   isAgentMcpRequestAuthorized,
   type DaemonAuthConfig,
 } from "./auth.js";
+import {
+  canReadLoopPresence,
+  UNKNOWN_LOOP_PRESENCE,
+  type LoopPresenceConfig,
+} from "./loop-presence.js";
 import { createWebUiMiddleware } from "./web-ui.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import { createGitMutationService } from "./session/git-mutation/git-mutation-service.js";
@@ -413,6 +419,7 @@ export interface PaseoDaemonConfig {
   };
   appBaseUrl?: string;
   auth?: DaemonAuthConfig;
+  loopPresence?: LoopPresenceConfig;
   openai?: PaseoOpenAIConfig;
   speech?: PaseoSpeechConfig;
   voiceLlmProvider?: AgentProvider | null;
@@ -673,6 +680,24 @@ export async function createPaseoDaemon(
     express.json(),
     createTerminalActivityRouteHandler(terminalManager),
   );
+
+  // A dedicated capability lets the local watcher read presence without the
+  // daemon password. Reporting is enabled only on an authenticated daemon.
+  const loopPresence = config.auth?.password ? config.loopPresence : undefined;
+  if (loopPresence) {
+    app.get("/api/loop-presence", (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      if (
+        !isLoopbackRemoteAddress(req.socket.remoteAddress) ||
+        req.get("origin") !== undefined ||
+        !canReadLoopPresence(loopPresence, extractHttpBearerToken(req.get("authorization")))
+      ) {
+        res.status(404).end();
+        return;
+      }
+      res.json(wsServer?.getLoopPresence() ?? UNKNOWN_LOOP_PRESENCE);
+    });
+  }
 
   // Serve the bundled browser web UI when enabled. Mounted after service-proxy
   // classification and host/CORS handling, but before daemon bearer auth, so
@@ -1534,6 +1559,7 @@ export async function createPaseoDaemon(
               serviceProxyPublicBaseUrl,
               browserToolsBroker,
               hubRelationships,
+              loopPresence?.clientIds,
             );
             await hubRelationships.start();
 

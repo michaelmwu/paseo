@@ -1815,6 +1815,9 @@ export class DaemonClient {
     focusedAgentId: string | null;
     focusedTerminalId?: string | null;
     lastActivityAt: string;
+    lastInputAt?: string;
+    lastDeviceInputAt?: string;
+    clientTimeZone?: string;
     appVisible: boolean;
     appVisibilityChangedAt?: string;
   }): void {
@@ -1824,6 +1827,15 @@ export class DaemonClient {
       focusedAgentId: params.focusedAgentId,
       focusedTerminalId: params.focusedTerminalId ?? null,
       lastActivityAt: params.lastActivityAt,
+      // COMPAT(loopPresence): optional capability for the fork pilot, added on the v0.1.110 base.
+      // Older daemons continue receiving the original notification heartbeat.
+      ...(this.lastServerInfoMessage?.features?.loopPresence
+        ? {
+            lastInputAt: params.lastInputAt,
+            lastDeviceInputAt: params.lastDeviceInputAt,
+            clientTimeZone: params.clientTimeZone,
+          }
+        : {}),
       appVisible: params.appVisible,
       appVisibilityChangedAt: params.appVisibilityChangedAt,
     });

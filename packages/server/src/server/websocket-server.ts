@@ -1,3 +1,11 @@
+import {
+  readLoopPresenceSample,
+  summarizeLoopPresence,
+  UNKNOWN_LOOP_PRESENCE,
+  type LoopPresenceSample,
+  type LoopPresenceSummary,
+} from "./loop-presence.js";
+
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
@@ -504,6 +512,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly hubRelationships: HubRelationshipManagement | null;
   private readonly browserToolsRegistrations = new Map<string, BrowserToolsRegistration>();
   private acceptingConnections = true;
+  private readonly loopPresenceBySocket = new WeakMap<WebSocketLike, LoopPresenceSample>();
+  private readonly loopPresenceClientIds: ReadonlySet<string>;
 
   constructor(
     server: HTTPServer,
@@ -549,7 +559,9 @@ export class VoiceAssistantWebSocketServer {
     serviceProxyPublicBaseUrl?: string | null,
     browserToolsBroker?: BrowserToolsBroker | null,
     hubRelationships?: HubRelationshipManagement | null,
+    loopPresenceClientIds: readonly string[] = [],
   ) {
+    this.loopPresenceClientIds = new Set(loopPresenceClientIds);
     this.logger = logger.child({ module: "websocket-server" });
     this.serverId = serverId;
     if (typeof daemonVersion !== "string" || daemonVersion.trim().length === 0) {
@@ -817,6 +829,21 @@ export class VoiceAssistantWebSocketServer {
           .map((connection) => connection.session),
       ),
     );
+  }
+
+  public getLoopPresence(): LoopPresenceSummary {
+    const samples: LoopPresenceSample[] = [];
+    for (const clientId of this.loopPresenceClientIds) {
+      const connection = this.externalSessionsByKey.get(clientId);
+      if (!connection) continue;
+      const sockets = [...connection.sockets].filter((socket) => socket.readyState === 1);
+      if (sockets.length > 1) return UNKNOWN_LOOP_PRESENCE;
+      if (sockets[0]) {
+        const sample = this.loopPresenceBySocket.get(sockets[0]);
+        if (sample) samples.push(sample);
+      }
+    }
+    return summarizeLoopPresence(samples, Date.now());
   }
 
   public publishProjectUpdate(update: ProjectUpdate): void {
@@ -1304,7 +1331,7 @@ export class VoiceAssistantWebSocketServer {
       this.sessions.set(ws, existing);
       pending.identity.sessionId = existing.session.getSessionId();
       this.syncBrowserToolsClientRegistration(existing);
-      this.sendToClient(ws, this.createServerInfoMessage());
+      this.sendToClient(ws, this.createServerInfoMessage(clientId));
       pending.connectionLogger.info(
         {
           ...toConnectionLogFields(pending.identity),
@@ -1329,7 +1356,7 @@ export class VoiceAssistantWebSocketServer {
     this.externalSessionsByKey.set(clientId, connection);
     pending.identity.sessionId = connection.session.getSessionId();
     this.syncBrowserToolsClientRegistration(connection);
-    this.sendToClient(ws, this.createServerInfoMessage());
+    this.sendToClient(ws, this.createServerInfoMessage(clientId));
     connection.connectionLogger.info(
       {
         ...toConnectionLogFields(pending.identity),
@@ -1340,7 +1367,7 @@ export class VoiceAssistantWebSocketServer {
     );
   }
 
-  private buildServerInfoStatusPayload(): ServerInfoStatusPayload {
+  private buildServerInfoStatusPayload(clientId: string): ServerInfoStatusPayload {
     return {
       status: "server_info",
       serverId: this.serverId,
@@ -1352,6 +1379,7 @@ export class VoiceAssistantWebSocketServer {
       features: {
         // COMPAT(providersSnapshot): keep optional until all clients rely on snapshot flow.
         providersSnapshot: true,
+        loopPresence: this.loopPresenceClientIds.has(clientId),
         // COMPAT(checkoutForgeSetAutoMerge): added in v0.1.106, remove old
         // checkoutGithubSetAutoMerge fallback after 2026-12-28.
         checkoutForgeSetAutoMerge: true,
@@ -1420,12 +1448,12 @@ export class VoiceAssistantWebSocketServer {
     };
   }
 
-  private createServerInfoMessage(): WSOutboundMessage {
+  private createServerInfoMessage(clientId: string): WSOutboundMessage {
     return {
       type: "session",
       message: {
         type: "status",
-        payload: this.buildServerInfoStatusPayload(),
+        payload: this.buildServerInfoStatusPayload(clientId),
       },
     };
   }
@@ -1441,7 +1469,11 @@ export class VoiceAssistantWebSocketServer {
   }
 
   private broadcastCapabilitiesUpdate(): void {
-    this.broadcast(this.createServerInfoMessage());
+    for (const [ws, connection] of this.sessions) {
+      if (connection.kind === "trusted") {
+        this.sendToClient(ws, this.createServerInfoMessage(connection.clientId));
+      }
+    }
   }
 
   private broadcastDaemonConfigChanged(config: MutableDaemonConfig): void {
@@ -1916,6 +1948,14 @@ export class VoiceAssistantWebSocketServer {
     ) {
       this.browserToolsBroker?.receiveResponse(message.message as BrowserAutomationExecuteResponse);
       return;
+    }
+
+    if (
+      message.message.type === "client_heartbeat" &&
+      activeConnection.kind === "trusted" &&
+      this.loopPresenceClientIds.has(activeConnection.clientId)
+    ) {
+      this.loopPresenceBySocket.set(ws, readLoopPresenceSample(message.message, Date.now()));
     }
 
     const startMs = performance.now();

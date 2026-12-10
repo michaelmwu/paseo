@@ -557,6 +557,8 @@ async function resolveRequestedReleaseChannel(
 // IPC registration
 // ---------------------------------------------------------------------------
 
+let presencePowerEpoch = 0;
+
 export function createDaemonCommandHandlers(): Record<string, DesktopCommandHandler> {
   return {
     ...createDesktopSettingsCommandHandlers({ settingsStore: getDesktopSettingsStore() }),
@@ -572,6 +574,12 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     desktop_app_logs: () => getDesktopAppLogs(),
     desktop_daemon_pairing: () => getDaemonPairing(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,
+    desktop_get_presence_sample: () => ({
+      idleMs: powerMonitor.getSystemIdleTime() * 1000,
+      sampledAtMs: Date.now(),
+      powerEpoch: presencePowerEpoch,
+      state: powerMonitor.getSystemIdleState(1),
+    }),
     cli_daemon_status: () => getCliDaemonStatus(),
     write_attachment_base64: (args) => writeAttachmentBase64(args ?? {}),
     write_attachment_bytes: (args) => writeAttachmentBytes(args ?? {}),
@@ -623,6 +631,13 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
 }
 
 export function registerDaemonManager(): void {
+  const resetPresenceSampling = () => {
+    presencePowerEpoch += 1;
+  };
+  powerMonitor.on("suspend", resetPresenceSampling);
+  powerMonitor.on("resume", resetPresenceSampling);
+  powerMonitor.on("lock-screen", resetPresenceSampling);
+  powerMonitor.on("unlock-screen", resetPresenceSampling);
   const handlers = createDaemonCommandHandlers();
 
   ipcMain.handle(
