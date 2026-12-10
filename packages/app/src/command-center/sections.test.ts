@@ -9,6 +9,8 @@ import { COMMAND_CENTER_LIST_METRICS } from "./list-metrics";
 import { projectCommandCenterRows } from "./results";
 import { buildCommandCenterSections } from "./sections";
 import type { CommandCenterTab } from "./tabs";
+import { projectSearchContributions } from "./project-results";
+import type { ProjectHostEntry, ProjectSummary } from "@/utils/projects";
 import { createWorkspaceRanker } from "./workspace-search";
 
 function workspace(
@@ -104,6 +106,7 @@ function listed(
     archivedMatchedByHost?: boolean;
     showBackground?: boolean;
     sublist?: CommandCenterSublist | null;
+    projects?: readonly CommandCenterContribution[];
     extraContributions?: readonly CommandCenterContribution[];
     extraWorkspaces?: readonly CommandCenterWorkspaceResult[];
     messagesLimited?: boolean;
@@ -111,6 +114,7 @@ function listed(
 ) {
   const sections = buildCommandCenterSections({
     tab,
+    projects: options.projects,
     sublist: options.sublist ?? null,
     query,
     rankWorkspaces: createWorkspaceRanker(),
@@ -138,6 +142,43 @@ function listed(
 }
 
 describe("command center tabs", () => {
+  it("finds empty and linked project views by name or placement path", () => {
+    const host = (serverId: string, repoRoot: string): ProjectHostEntry => ({
+      serverId,
+      serverName: serverId,
+      projectId: "id",
+      projectName: "Payments",
+      projectCustomName: null,
+      isOnline: true,
+      repoRoot,
+      workspaceCount: 0,
+      workspaces: [],
+    });
+    const summary = (viewKey: string, hosts: ProjectHostEntry[]): ProjectSummary => ({
+      viewKey,
+      projectName: "Payments",
+      hosts,
+      hostCount: hosts.length,
+      onlineHostCount: hosts.length,
+      totalWorkspaceCount: 0,
+    });
+    const linked = summary("linked", [
+      host("desktop", "/src/billing"),
+      host("laptop", "/dev/checkout"),
+    ]);
+    const other = summary("other", [host("desktop", "/src/ledger")]);
+    const projects = projectSearchContributions([linked, other], "Projects", () => {});
+    const rows = listed("all", "Payments", { projects });
+    expect(rows.slice(rows.indexOf("# Projects"), rows.indexOf("# Workspaces"))).toEqual([
+      "# Projects",
+      "project:linked",
+      "project:other",
+    ]);
+    expect(listed("all", "/dev/checkout", { projects })).toContain("project:linked");
+    expect(listed("all", "/dev/checkout", { projects })).not.toContain("project:other");
+    expect(listed("all", "", { projects })).not.toContain("# Projects");
+  });
+
   it("All leads with the three most recent workspaces, then actions, before a query", () => {
     expect(listed("all", "")).toEqual([
       "# Recent workspaces",
