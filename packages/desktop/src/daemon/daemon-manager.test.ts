@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_DESKTOP_SETTINGS } from "../settings/desktop-settings";
-import { createDaemonCommandHandlers } from "./daemon-manager";
+import { createDaemonCommandHandlers, registerDaemonManager } from "./daemon-manager";
 
 const mocks = vi.hoisted(() => ({
   paseoHome: "/tmp/paseo-desktop-daemon-manager-test-home",
@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   logError: vi.fn(),
   appLogPath: "/tmp/paseo-desktop-daemon-manager-test-main.log",
   getElectronLogFile: vi.fn(),
+  onPowerEvent: vi.fn<(event: string, handler: () => void) => void>(),
 }));
 
 vi.mock("electron", () => ({
@@ -35,7 +36,11 @@ vi.mock("electron", () => ({
     isPackaged: true,
   },
   ipcMain: { handle: vi.fn() },
-  powerMonitor: { getSystemIdleTime: vi.fn(() => 0) },
+  powerMonitor: {
+    getSystemIdleTime: vi.fn(() => 0),
+    getSystemIdleState: vi.fn(() => "active"),
+    on: mocks.onPowerEvent,
+  },
 }));
 
 vi.mock("electron-log/main", () => ({
@@ -127,6 +132,17 @@ describe("daemon-manager commands", () => {
   afterEach(() => {
     rmSync(mocks.paseoHome, { recursive: true, force: true });
     rmSync(mocks.appLogPath, { force: true });
+  });
+
+  it("exposes desktop idle samples and invalidates the sampling epoch on power events", () => {
+    registerDaemonManager();
+    const handler = createDaemonCommandHandlers().desktop_get_presence_sample;
+    const initial = handler();
+    expect(initial).toMatchObject({ idleMs: 0, state: "active", powerEpoch: 0 });
+    const resume = mocks.onPowerEvent.mock.calls.find(([event]) => event === "resume");
+    expect(resume).toBeDefined();
+    resume?.[1]();
+    expect(handler()).toMatchObject({ powerEpoch: 1 });
   });
 
   it("refuses start and restart while built-in daemon management is disabled", async () => {
