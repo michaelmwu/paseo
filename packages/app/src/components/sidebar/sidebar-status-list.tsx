@@ -352,6 +352,7 @@ export function SidebarStatusWorkspaceList({
       {!pinnedSection && header ? <View style={styles.fixedHeader}>{header}</View> : null}
       <SidebarListScroll
         testID="sidebar-status-list-scroll"
+        parentGestureRef={parentGestureRef}
         stickyHeaderIndices={stickyHeaderIndices}
         contentContainerStyle={styles.listContent}
       >

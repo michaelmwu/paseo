@@ -380,14 +380,12 @@ function useWorkspaceRows(
     [open, canRevealProjects, projects, selectedView, selectView, t],
   );
 
-  return {
-    projects: projectRows,
-    active,
-    archived,
-    // Opening a workspace route loads that workspace before the rest of the directory, so rows
-    // are no sign that the list is complete.
-    loading: agentsLoading || projectsLoading || workspacesArriving,
-  };
+  // A workspace route can load before the rest of the directory arrives.
+  const loading = agentsLoading || projectsLoading || workspacesArriving;
+  return useMemo(
+    () => ({ active, archived, loading, projects: projectRows }),
+    [active, archived, loading, projectRows],
+  );
 }
 
 /**

@@ -16,22 +16,27 @@ vi.mock("@/constants/platform", async (original) => ({
 const native = vi.hoisted(() => ({
   contentSizeChanged: undefined as ComponentProps<typeof ScrollView>["onContentSizeChange"],
   beginDrag: undefined as (() => void) | undefined,
+  simultaneousHandlers: undefined as unknown,
 }));
 type NativeContainerProps = Omit<ComponentProps<typeof ScrollView>, "onScrollBeginDrag"> & {
   onScrollBeginDrag: () => void;
+  simultaneousHandlers?: unknown;
 };
 vi.mock("react-native-draggable-flatlist", () => ({
   NestableScrollContainer({
     onContentSizeChange,
     onScrollBeginDrag,
+    simultaneousHandlers,
     ...props
   }: NativeContainerProps) {
     native.contentSizeChanged = onContentSizeChange;
     native.beginDrag = onScrollBeginDrag;
+    native.simultaneousHandlers = simultaneousHandlers;
     return <ScrollView {...props} />;
   },
 }));
 
+const closeGesture = { current: undefined };
 const containerStyle = { height: 160 };
 const gapStyle = { height: 800 };
 const rowStyle = { height: 40 };
@@ -47,7 +52,7 @@ it("a native drag cancels a pending content-size correction and later correction
   const tree = render(
     <View style={containerStyle}>
       <SidebarRowRevealContext.Provider value={store}>
-        <SidebarListScroll testID="scroll">
+        <SidebarListScroll testID="scroll" parentGestureRef={closeGesture}>
           <View style={gapStyle} />
           <Row />
           <View style={gapStyle} />
@@ -55,6 +60,7 @@ it("a native drag cancels a pending content-size correction and later correction
       </SidebarRowRevealContext.Provider>
     </View>,
   );
+  expect(native.simultaneousHandlers).toBe(closeGesture);
   act(() => store.setState({ request: { key: "target", complete: false } }));
   await waitFor(() => expect(store.getState().request?.complete).toBe(true));
   const scroll = tree.getByTestId("scroll");

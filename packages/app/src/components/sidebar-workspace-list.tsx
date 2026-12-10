@@ -2437,20 +2437,6 @@ function ProjectModeList({
       return keys;
     });
   }, []);
-  const nativeScrollGestureProps = useMemo(
-    () =>
-      parentGestureRef
-        ? ({
-            // NestableScrollContainer forwards props to an RNGH FlatList. Keep
-            // vertical scroll and sidebar close pan simultaneous: vertical
-            // intent scrolls immediately, clear horizontal intent can still
-            // activate close from inside the list.
-            simultaneousHandlers: parentGestureRef,
-          } as object)
-        : undefined,
-    [parentGestureRef],
-  );
-
   useEffect(() => {
     const timeouts = creatingWorkspaceTimeoutsRef.current;
     return () => {
@@ -2786,7 +2772,7 @@ function ProjectModeList({
       {!pinnedSection && header ? <View style={styles.fixedHeader}>{header}</View> : null}
       <SidebarListScroll
         testID="sidebar-project-workspace-list-scroll"
-        nativeScrollProps={nativeScrollGestureProps}
+        parentGestureRef={parentGestureRef}
         stickyHeaderIndices={stickyHeaderIndices}
         contentContainerStyle={styles.listContent}
       >

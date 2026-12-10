@@ -10,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
+  type MutableRefObject,
   type ReactNode,
 } from "react";
 import {
@@ -21,6 +22,7 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { createStore } from "zustand/vanilla";
+import type { GestureType } from "react-native-gesture-handler";
 import { NestableScrollContainer } from "react-native-draggable-flatlist";
 import { StyleSheet } from "react-native-unistyles";
 import { useSidebarJump } from "./sidebar-jump";
@@ -242,13 +244,13 @@ function useRowsPastBottomReporter() {
 export function SidebarListScroll({
   children,
   testID,
-  nativeScrollProps,
+  parentGestureRef,
   stickyHeaderIndices,
   contentContainerStyle,
 }: {
   children: ReactNode;
   testID: string;
-  nativeScrollProps?: object;
+  parentGestureRef?: MutableRefObject<GestureType | undefined>;
   stickyHeaderIndices?: number[];
   contentContainerStyle?: ComponentProps<typeof ScrollView>["contentContainerStyle"];
 }) {
@@ -390,7 +392,8 @@ export function SidebarListScroll({
       >
         {isNative ? (
           <NestableScrollContainer
-            {...nativeScrollProps}
+            // The native container forwards this gesture ref to its host scroll view.
+            {...({ simultaneousHandlers: parentGestureRef } as object)}
             {...NATIVE_FILL_PROPS}
             // The container hands out the host scroll view, typed as gesture-handler's.
             ref={scrollRef as unknown as ComponentProps<typeof NestableScrollContainer>["ref"]}
