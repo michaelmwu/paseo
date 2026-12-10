@@ -21,6 +21,7 @@ import type {
 import { ProviderOverrideSchema } from "./agent/provider-launch-config.js";
 import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
 import { hashDaemonPassword } from "./auth.js";
+import { loadLoopPresenceConfig } from "./loop-presence.js";
 import { resolveSpeechConfig } from "./speech/speech-config-resolver.js";
 import { readSpeechSettings } from "./speech/speech-settings.js";
 import { mergeHostnames, parseHostnamesEnv, type HostnamesConfig } from "./hostnames.js";
@@ -671,6 +672,7 @@ export function resolveConfigFromPersisted(
     deprecatedConfigWarnings: collectDeprecatedConfigWarnings(env, persisted),
     webUi: resolveWebUiConfig(paseoHome, env, cli, persisted),
     auth: resolveAuthConfig(env, persisted),
+    loopPresence: loadLoopPresenceConfig(env),
     openai,
     speech,
     voiceLlmProvider: voiceLlm.provider,
