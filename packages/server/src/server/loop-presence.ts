@@ -1,4 +1,15 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+
+export const LoopPresenceEnrollmentSchema = z
+  .object({
+    clientIds: z
+      .array(z.string().regex(/^cid_[a-z0-9]{8,64}$/i))
+      .min(1)
+      .max(64),
+    readTokenSha256: z.string().regex(/^[a-f0-9]{64}$/i),
+  })
+  .strict();
 
 const IDLE_THRESHOLD_MS = 60 * 60_000;
 const HEARTBEAT_FRESHNESS_MS = 45_000;
@@ -31,20 +42,24 @@ export const UNKNOWN_LOOP_PRESENCE: LoopPresenceSummary = {
   timeZone: null,
 };
 
-export function loadLoopPresenceConfig(env: NodeJS.ProcessEnv): LoopPresenceConfig | undefined {
+export function loadLoopPresenceConfig(
+  env: NodeJS.ProcessEnv,
+  enrollment?: z.infer<typeof LoopPresenceEnrollmentSchema>,
+): LoopPresenceConfig | undefined {
   const token = env.PASEO_LOOP_PRESENCE_READ_TOKEN;
-  const clientIds = env.PASEO_LOOP_PRESENCE_CLIENT_IDS?.split(",").map((value) => value.trim());
-  if (
-    !token ||
-    !/^[A-Za-z0-9_-]{32,128}$/.test(token) ||
-    !clientIds?.length ||
-    !clientIds.every((id) => /^cid_[a-z0-9]{8,64}$/i.test(id))
-  ) {
-    return undefined;
+  const configuredIds = env.PASEO_LOOP_PRESENCE_CLIENT_IDS;
+  if (token !== undefined || configuredIds !== undefined) {
+    if (!token || !/^[A-Za-z0-9_-]{32,128}$/.test(token) || !configuredIds) return undefined;
+    const parsed = LoopPresenceEnrollmentSchema.safeParse({
+      clientIds: configuredIds.split(",").map((value) => value.trim()),
+      readTokenSha256: createHash("sha256").update(token).digest("hex"),
+    });
+    enrollment = parsed.success ? parsed.data : undefined;
   }
+  if (!enrollment) return undefined;
   return {
-    clientIds: [...new Set(clientIds)],
-    readTokenHash: createHash("sha256").update(token).digest(),
+    clientIds: [...new Set(enrollment.clientIds)],
+    readTokenHash: Buffer.from(enrollment.readTokenSha256, "hex"),
   };
 }
 

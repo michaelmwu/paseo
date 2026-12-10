@@ -3,9 +3,14 @@
 The fork pilot provides a read-only presence summary for a local watcher on one
 owner-controlled daemon. It is off by default. On a daemon with password
 authentication, configure `PASEO_LOOP_PRESENCE_CLIENT_IDS` with a comma-separated
-list of explicitly enrolled Paseo client installation IDs. Set
-`PASEO_LOOP_PRESENCE_READ_TOKEN` to a separate random base64url capability of
-32–128 characters. Use the daemon's local connection logs to identify and
+list of explicitly enrolled Paseo client installation IDs for a deployment-mode
+daemon. Set `PASEO_LOOP_PRESENCE_READ_TOKEN` to a separate random base64url
+capability of 32–128 characters. Managed desktop daemons read
+`daemon.loopPresence.clientIds` and `daemon.loopPresence.readTokenSha256` from
+their private `config.json`. The latter is the 64-character hexadecimal SHA-256
+digest of that same capability. Configure the daemon password separately in
+Paseo Settings or through its daemon CLI. Restart the disposable or managed
+daemon to load changed enrollment. Use the daemon's local connection logs to identify and
 verify the installations before enrolling them. On v0.20.3 only authenticated owner app
 sessions connected directly or over the protected relay qualify. CLI and plugin
 clients, host links and sessions with narrowed permissions are ineligible.
