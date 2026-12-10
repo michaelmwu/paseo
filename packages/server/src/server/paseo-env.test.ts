@@ -7,6 +7,7 @@ import {
   resolvePaseoNodeEnv,
   stripAppImageRuntimeEnv,
 } from "./paseo-env.js";
+import { daemonLaunchEnvironment } from "./config-environment.js";
 import { stripAppImageRuntimeEnv as stripFromProcess } from "../utils/spawn.js";
 
 describe("paseo env contract", () => {
@@ -64,6 +65,28 @@ describe("paseo env contract", () => {
     expect(env.NODE_ENV).toBe("development");
     expect(env.PASEO_AGENT_ID).toBe("agent-123");
     expect(env.PATH).toBe("/custom/bin");
+  });
+
+  test("keeps the Loop capability at deployment startup and strips it from child environments", () => {
+    const token = "synthetic-deployment-read-capability";
+    const deploymentEnv = daemonLaunchEnvironment({
+      mode: "deployment",
+      home: "/tmp/example-daemon",
+      env: { PASEO_LOOP_PRESENCE_READ_TOKEN: token, PATH: "/usr/bin" },
+    });
+
+    expect(deploymentEnv.PASEO_LOOP_PRESENCE_READ_TOKEN).toBe(token);
+    expect(createExternalProcessEnv(deploymentEnv)).not.toHaveProperty(
+      "PASEO_LOOP_PRESENCE_READ_TOKEN",
+    );
+    const overlay = { PASEO_LOOP_PRESENCE_READ_TOKEN: token };
+    expect(createExternalCommandProcessEnv("sh", deploymentEnv, overlay)).not.toHaveProperty(
+      "PASEO_LOOP_PRESENCE_READ_TOKEN",
+    );
+    expect(buildSelfNodeCommand(["worker.js"], overlay).env).not.toHaveProperty(
+      "PASEO_LOOP_PRESENCE_READ_TOKEN",
+    );
+    expect(deploymentEnv.PATH).toBe("/usr/bin");
   });
 
   test.runIf(process.platform === "linux")("strips Paseo desktop metadata after overlays", () => {

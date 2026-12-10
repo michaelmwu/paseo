@@ -18,13 +18,22 @@ it("distinguishes trusted browser input from focus and synthetic DOM events", as
     initialFocusedAgentId: null,
     initialFocusedTerminalId: null,
     now: () => now,
+    isLoopPresenceEnabled: () => true,
     getTimeZone: () => "Asia/Tokyo",
   });
   const unsubscribe = subscribeWebUserActivity(window, tracker.recordAppInput);
   const button = document.createElement("button");
   button.textContent = "Presence fixture control";
-  document.body.append(button);
+  const editor = document.createElement("textarea");
+  document.body.append(button, editor);
   try {
+    editor.focus();
+    let trustedTextEdit = false;
+    editor.addEventListener("input", (event) => {
+      trustedTextEdit = event.isTrusted;
+    });
+    expect(document.execCommand("insertText", false, "scripted")).toBe(true);
+    expect(trustedTextEdit).toBe(true);
     button.focus();
     window.dispatchEvent(new FocusEvent("focus"));
     button.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
@@ -41,8 +50,16 @@ it("distinguishes trusted browser input from focus and synthetic DOM events", as
     button.focus();
     tracker.sendHeartbeat();
     expect(heartbeats.at(-1)?.lastInputAt).toBe(inputAt);
+
+    editor.addEventListener("keydown", (event) => event.stopPropagation());
+    editor.focus();
+    await userEvent.keyboard("a");
+    tracker.sendHeartbeat();
+    expect(heartbeats.at(-1)?.lastInputAt).toBe(new Date(now).toISOString());
+    expect(heartbeats.at(-1)?.lastActivityAt).toBe(inputAt);
   } finally {
     unsubscribe();
     button.remove();
+    editor.remove();
   }
 });

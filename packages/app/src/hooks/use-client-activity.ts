@@ -42,11 +42,10 @@ export function useClientActivity({
       deviceType: isWeb ? "web" : "mobile",
       initialFocusedAgentId: focusedAgentId,
       initialFocusedTerminalId: focusedTerminalId,
-      initialAppVisible:
-        isWeb && typeof document !== "undefined"
-          ? document.visibilityState === "visible"
-          : AppState.currentState === "active",
+      initialAppVisible: AppState.currentState === "active",
       now: () => Date.now(),
+      isLoopPresenceEnabled: () =>
+        client.getLastServerInfoMessage()?.features?.loopPresence === true,
       getTimeZone: () => globalThis.Intl?.DateTimeFormat().resolvedOptions().timeZone,
       onAppResumed: (awayMs) => onAppResumedRef.current?.(awayMs),
     });
@@ -55,16 +54,20 @@ export function useClientActivity({
 
   // Track app visibility via AppState (native).
   useEffect(() => {
-    if (!isNative) return;
     const subscription = AppState.addEventListener("change", (nextState) => {
       tracker.notifyAppVisibility(nextState === "active");
       tracker.sendHeartbeat();
     });
-    const unsubscribeInput = subscribeNativeUserActivity(tracker.recordAppInput);
-    return () => {
-      unsubscribeInput();
-      subscription.remove();
-    };
+    return () => subscription.remove();
+  }, [tracker]);
+
+  useEffect(() => {
+    if (!isNative) return;
+    return subscribeNativeUserActivity(() => {
+      tracker.recordAppInput();
+      tracker.recordUserActivity();
+      tracker.maybeSendImmediateHeartbeat();
+    });
   }, [tracker]);
 
   // Track user activity and visibility on web.
@@ -78,16 +81,24 @@ export function useClientActivity({
     const handleVisibilityChange = () => {
       const visible = document.visibilityState === "visible";
       const { changed } = tracker.notifyAppVisibility(visible);
-      if (changed) tracker.sendHeartbeat();
+      if (changed && visible) tracker.maybeSendImmediateHeartbeat();
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", handleUserActivity);
+    window.addEventListener("pointerdown", handleUserActivity, { passive: true });
+    window.addEventListener("keydown", handleUserActivity);
+    window.addEventListener("wheel", handleUserActivity, { passive: true });
+    window.addEventListener("touchstart", handleUserActivity, { passive: true });
     const unsubscribeInput = subscribeWebUserActivity(window, tracker.recordAppInput);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleUserActivity);
+      window.removeEventListener("pointerdown", handleUserActivity);
+      window.removeEventListener("keydown", handleUserActivity);
+      window.removeEventListener("wheel", handleUserActivity);
+      window.removeEventListener("touchstart", handleUserActivity);
       unsubscribeInput();
     };
   }, [tracker]);
@@ -98,7 +109,10 @@ export function useClientActivity({
 
     let disposed = false;
     const pollSystemIdleTime = async () => {
-      const sample = await readDesktopPresenceSample(invokeDesktopCommand);
+      const sample =
+        client.getLastServerInfoMessage()?.features?.loopPresence === true
+          ? await readDesktopPresenceSample(invokeDesktopCommand)
+          : null;
       const systemIdleMs =
         sample?.idleMs ?? (await readDesktopSystemIdleTimeMs(invokeDesktopCommand));
       if (disposed) return;
@@ -114,7 +128,7 @@ export function useClientActivity({
       disposed = true;
       clearInterval(interval);
     };
-  }, [tracker]);
+  }, [client, tracker]);
 
   // Send heartbeat on focused agent change.
   useEffect(() => {

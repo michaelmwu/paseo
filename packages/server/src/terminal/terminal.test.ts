@@ -2181,3 +2181,15 @@ it.each([false, true])(
     }
   },
 );
+
+it("keeps the deployment watcher capability out of terminal child environments", () => {
+  const env = buildTerminalEnvironment({
+    shell: "/bin/sh",
+    baseEnv: { PATH: "/usr/bin", PASEO_LOOP_PRESENCE_READ_TOKEN: "synthetic-deployment-token" },
+    env: { PASEO_LOOP_PRESENCE_READ_TOKEN: "synthetic-overlay-token" },
+    paseoCliBinDir: null,
+    paseoHookCliPath: null,
+  });
+  expect(env).not.toHaveProperty("PASEO_LOOP_PRESENCE_READ_TOKEN");
+  expect(env.PATH).toBe("/usr/bin");
+});

@@ -297,12 +297,12 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "pattern": "^cid_[a-z0-9]{8,64}$"
+                "pattern": "^[cC][iI][dD]_[a-zA-Z0-9]{8,64}$"
               }
             },
             "readTokenSha256": {
               "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+              "pattern": "^[a-fA-F0-9]{64}$"
             }
           },
           "required": ["clientIds", "readTokenSha256"],

@@ -68,6 +68,7 @@ function buildTracker(
     initialFocusedTerminalId: overrides.initialFocusedTerminalId ?? null,
     initialAppVisible: overrides.initialAppVisible ?? true,
     now: clock.now,
+    isLoopPresenceEnabled: overrides.isLoopPresenceEnabled ?? (() => true),
     getTimeZone: overrides.getTimeZone,
     onAppResumed: overrides.onAppResumed,
   });
@@ -257,6 +258,22 @@ describe("client activity tracker", () => {
 });
 
 describe("Loop presence evidence", () => {
+  it("keeps input and notification activity independent when the pilot is off", () => {
+    let enabled = false;
+    const { tracker, client, clock } = buildTracker({ isLoopPresenceEnabled: () => enabled });
+    clock.advance(5_000);
+    tracker.recordAppInput();
+    tracker.sendHeartbeat();
+    expect(client.latest().lastInputAt).toBeUndefined();
+    expect(client.latest().lastActivityAt).toBe(new Date(START_MS).toISOString());
+
+    enabled = true;
+    tracker.recordAppInput();
+    tracker.sendHeartbeat();
+    expect(client.latest().lastInputAt).toBe(new Date(clock.now()).toISOString());
+    expect(client.latest().lastActivityAt).toBe(new Date(START_MS).toISOString());
+  });
+
   it.each(["web", "mobile"] as const)("requires genuine foreground input on %s", (deviceType) => {
     const { tracker, client, clock } = buildTracker({
       deviceType,
@@ -275,7 +292,9 @@ describe("Loop presence evidence", () => {
     clock.advance(5_000);
     tracker.recordAppInput();
     const realInputAt = new Date(clock.now()).toISOString();
+    tracker.sendHeartbeat();
     expect(client.latest()).toMatchObject({
+      lastActivityAt: new Date(START_MS).toISOString(),
       lastInputAt: realInputAt,
       clientTimeZone: "Asia/Tokyo",
     });

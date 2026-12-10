@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { hashDaemonPassword } from "./auth.js";
+import { readLocalCredential } from "./local-credential.js";
 import { loadLoopPresenceConfig, UNKNOWN_LOOP_PRESENCE } from "./loop-presence.js";
 import { DaemonClient } from "./test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
@@ -18,12 +19,17 @@ test("the local watcher sees only enrolled live sockets and a reconnect starts w
   });
   const base = `http://127.0.0.1:${daemon.port}`;
   const clients: DaemonClient[] = [];
-  const connect = async (cid: string, clientType: "browser" | "mobile" | "cli" = "browser") => {
+  const connect = async (
+    cid: string,
+    clientType: "browser" | "mobile" | "cli" = "browser",
+    options: Partial<ConstructorParameters<typeof DaemonClient>[0]> = {},
+  ) => {
     const client = new DaemonClient({
       url: `ws://127.0.0.1:${daemon.port}/ws`,
       clientId: cid,
       clientType,
       password,
+      ...options,
     });
     clients.push(client);
     await client.connect();
@@ -89,6 +95,31 @@ test("the local watcher sees only enrolled live sockets and a reconnect starts w
       timeZone: "Asia/Tokyo",
     });
 
+    const desktopInfo = desktop.observeEvents(["status.server_info"]);
+    await desktopInfo.ready;
+    const sameIdCli = await connect(clientId, "cli");
+    const cliInfo = sameIdCli.observeEvents(["status.server_info"]);
+    await cliInfo.ready;
+    expect(sameIdCli.getLastServerInfoMessage()?.features?.loopPresence).toBe(false);
+
+    expect(await read()).toMatchObject({ timeZone: "Asia/Tokyo" });
+
+    // A password removal rebroadcasts server info separately to the two sockets.
+    await desktop.setDaemonPassword({ password: null, currentPassword: password });
+    await expect.poll(() => desktop.getLastServerInfoMessage()?.passwordConfigured).toBe(false);
+    await desktop.setDaemonPassword({ password });
+    await expect.poll(() => desktop.getLastServerInfoMessage()?.features?.loopPresence).toBe(true);
+    await expect.poll(() => sameIdCli.getLastServerInfoMessage()?.passwordConfigured).toBe(true);
+    expect(sameIdCli.getLastServerInfoMessage()?.features?.loopPresence).toBe(false);
+    expect(await read()).toMatchObject({ timeZone: "Asia/Tokyo" });
+    await sameIdCli.close();
+    expect(await read()).toMatchObject({ timeZone: "Asia/Tokyo" });
+
+    const limited = await connect(clientId, "browser", { sessionPermissions: [] });
+    expect(limited.getLastServerInfoMessage()?.features?.loopPresence).toBe(false);
+    expect(await read()).toMatchObject({ timeZone: "Asia/Tokyo" });
+    await limited.close();
+
     const mobile = await connect(secondId, "mobile");
     const later = new Date().toISOString();
     mobile.sendHeartbeat({
@@ -114,6 +145,57 @@ test("the local watcher sees only enrolled live sockets and a reconnect starts w
     expect(await read()).toEqual(UNKNOWN_LOOP_PRESENCE);
   } finally {
     await Promise.all(clients.map((client) => client.close()));
+    await daemon.close();
+  }
+});
+
+test("an enrolled local socket starts reporting when a password is configured without reconnecting", async () => {
+  const token = "synthetic-presence-read-capability";
+  const clientId = "cid_localenrollment";
+  const daemon = await createTestPaseoDaemon({
+    loopPresence: loadLoopPresenceConfig({
+      PASEO_LOOP_PRESENCE_CLIENT_IDS: clientId,
+      PASEO_LOOP_PRESENCE_READ_TOKEN: token,
+    }),
+  });
+  const url = `http://127.0.0.1:${daemon.port}`;
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    clientId,
+    clientType: "browser",
+    localCredential: () => readLocalCredential(daemon.paseoHome),
+    reconnect: { enabled: false },
+  });
+  const read = () =>
+    fetch(`${url}/api/loop-presence`, { headers: { Authorization: `Bearer ${token}` } });
+  try {
+    await client.connect();
+    const status = client.observeEvents(["status.server_info"]);
+    await status.ready;
+    expect(client.getLastServerInfoMessage()?.localCredentialAuth).toBe(true);
+    expect(client.getLastServerInfoMessage()?.features?.loopPresence).toBe(false);
+    expect((await read()).status).toBe(404);
+
+    await client.setDaemonPassword({ password: "synthetic-admission-password" });
+    await expect.poll(() => client.getLastServerInfoMessage()?.features?.loopPresence).toBe(true);
+    const now = new Date().toISOString();
+    client.sendHeartbeat({
+      deviceType: "web",
+      focusedAgentId: null,
+      appVisible: true,
+      lastActivityAt: now,
+      lastInputAt: now,
+      clientTimeZone: "Asia/Tokyo",
+    });
+    await client.ping();
+    const response = await read();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      engagedInPaseo: "active",
+      timeZone: "Asia/Tokyo",
+    });
+  } finally {
+    await client.close();
     await daemon.close();
   }
 });

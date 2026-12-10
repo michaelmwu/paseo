@@ -1,4 +1,4 @@
-const inputEvents = ["pointerdown", "keydown", "wheel", "touchstart", "input"] as const;
+const inputEvents = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
 export function subscribeWebUserActivity(target: Window, onInput: () => void): () => void {
   const onEvent = (event: Event) => {

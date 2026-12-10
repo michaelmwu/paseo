@@ -31,13 +31,15 @@ ineligible for this read. The route returns a non-cacheable summary.
 
 Without qualifying input the corresponding state is `unknown`. Disconnected
 clients, legacy clients without these fields, and heartbeats at least 45 seconds
-old supply no evidence. Two live sockets claiming the same enrolled ID make
-the summary unknown. Equally recent clients with differing zones produce a null
+old supply no evidence. Two eligible live sockets claiming the same enrolled
+ID make the summary unknown. Equally recent clients with differing zones produce a null
 timezone. Reconnect starts with an empty socket sample and can report the
 client's previously recorded input without refreshing that input time.
 
 Browser and desktop in-app input uses trusted foreground pointer, key, wheel,
-touch, and text events. Native uses foreground touch and composer text events.
+and touch events. Scripted editor changes can emit trusted text events, so
+text events alone do not count. Native uses foreground touch and composer text
+events.
 Foreground, window focus, app restore, and programmatic agent selection can
 change the existing notification heartbeat without advancing this pilot's input
 time. A human returning by clicking or typing supplies corroborating input. On

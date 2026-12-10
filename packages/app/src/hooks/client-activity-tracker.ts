@@ -28,6 +28,7 @@ export interface ClientActivityTrackerInput {
   initialFocusedTerminalId: string | null;
   initialAppVisible: boolean;
   now: () => number;
+  isLoopPresenceEnabled?: () => boolean;
   getTimeZone?: () => string | undefined;
   onAppResumed?: (awayMs: number) => void;
 }
@@ -47,7 +48,7 @@ export interface ClientActivityTracker {
 export function createClientActivityTracker(
   input: ClientActivityTrackerInput,
 ): ClientActivityTracker {
-  const { client, deviceType, now, getTimeZone, onAppResumed } = input;
+  const { client, deviceType, now, isLoopPresenceEnabled, getTimeZone, onAppResumed } = input;
   let lastActivityAtMs = now();
   let lastInput: Pick<HeartbeatPayload, "lastInputAt" | "lastDeviceInputAt" | "clientTimeZone"> =
     {};
@@ -66,7 +67,7 @@ export function createClientActivityTracker(
       focusedAgentId,
       focusedTerminalId,
       lastActivityAt: new Date(lastActivityAtMs).toISOString(),
-      ...lastInput,
+      ...(isLoopPresenceEnabled?.() ? lastInput : {}),
       appVisible,
       appVisibilityChangedAt: new Date(appVisibilityChangedAtMs).toISOString(),
     });
@@ -87,14 +88,12 @@ export function createClientActivityTracker(
   return {
     recordUserActivity,
     recordAppInput() {
-      if (!appVisible) return;
-      recordUserActivity();
+      if (!appVisible || !isLoopPresenceEnabled?.()) return;
       lastInput = {
         ...lastInput,
-        lastInputAt: new Date(lastActivityAtMs).toISOString(),
+        lastInputAt: new Date(now()).toISOString(),
         clientTimeZone: getTimeZone?.(),
       };
-      maybeSendImmediateHeartbeat();
     },
     maybeSendImmediateHeartbeat,
     setFocusedAgentId(id) {
@@ -135,7 +134,11 @@ export function createClientActivityTracker(
     observeDesktopInput(sample) {
       const previous = previousDesktopSample;
       previousDesktopSample =
-        sample && (sample.state === "active" || sample.state === "idle") ? sample : null;
+        isLoopPresenceEnabled?.() &&
+        sample &&
+        (sample.state === "active" || sample.state === "idle")
+          ? sample
+          : null;
       if (
         !previousDesktopSample ||
         !previous ||
@@ -160,7 +163,6 @@ export function createClientActivityTracker(
       if (!lastInput.lastInputAt || inputAt >= Date.parse(lastInput.lastInputAt)) {
         lastInput.clientTimeZone = getTimeZone?.();
       }
-      maybeSendImmediateHeartbeat();
     },
     sendHeartbeat,
   };

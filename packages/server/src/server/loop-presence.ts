@@ -4,10 +4,10 @@ import { z } from "zod";
 export const LoopPresenceEnrollmentSchema = z
   .object({
     clientIds: z
-      .array(z.string().regex(/^cid_[a-z0-9]{8,64}$/i))
+      .array(z.string().regex(/^[cC][iI][dD]_[a-zA-Z0-9]{8,64}$/))
       .min(1)
       .max(64),
-    readTokenSha256: z.string().regex(/^[a-f0-9]{64}$/i),
+    readTokenSha256: z.string().regex(/^[a-fA-F0-9]{64}$/),
   })
   .strict();
 
