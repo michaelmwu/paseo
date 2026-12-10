@@ -4,23 +4,23 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   View,
   Text,
-  ScrollView,
   type GestureResponderEvent,
   type PressableStateCallbackType,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
 import {
+  Children,
   memo,
   useCallback,
   useMemo,
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   type ReactElement,
   type ReactNode,
   type MutableRefObject,
-  type Ref,
   type ComponentProps,
   type PropsWithChildren,
 } from "react";
@@ -44,8 +44,16 @@ import Settings from "lucide-react-native/icons/settings";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash";
-import { NestableScrollContainer } from "react-native-draggable-flatlist";
-import { DraggableList, type DraggableRenderItemInfo } from "./draggable-list";
+import Link2 from "lucide-react-native/icons/link-2";
+import type { DraggableRenderItemInfo } from "./draggable-list";
+import { SidebarDraggableList } from "@/components/sidebar/sidebar-draggable-list";
+import { takeSidebarJump, useSidebarJump } from "@/components/sidebar/sidebar-jump";
+import {
+  createSidebarRowRevealStore,
+  SidebarListScroll,
+  SidebarRowRevealContext,
+  useSidebarRevealRow,
+} from "@/components/sidebar/sidebar-list-scroll";
 import type { DraggableListDragHandleProps } from "./draggable-list.types";
 import {
   getHostRuntimeStore,
@@ -93,7 +101,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ProjectLeadingVisual } from "@/components/sidebar/project-leading-visual";
 import { useToast } from "@/contexts/toast-context";
-import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
+import {
+  SidebarProjectLinksProvider,
+  useOpenSidebarProjectLinks,
+  useSidebarProjectLinks,
+} from "@/components/sidebar/sidebar-project-links";
+import type { ProjectLinkPlacementRef } from "@/projects/local-project-links";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
 import { hasVisibleOrderChanged, mergeWithRemainder } from "@/utils/sidebar-reorder";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -423,7 +436,8 @@ function ProjectRowTrailingActions({
   projectViewKey,
   displayName,
   worktreeTarget,
-  settingsTarget,
+  projectHosts,
+  onOpenProjectLinks,
   projectPath,
   isHovered,
   onBeginWorkspaceSetup,
@@ -433,7 +447,8 @@ function ProjectRowTrailingActions({
   projectViewKey: string;
   displayName: string;
   worktreeTarget: SidebarProjectHostTarget | null;
-  settingsTarget: { serverId: string; projectId: string } | null;
+  projectHosts: readonly ProjectLinkPlacementRef[];
+  onOpenProjectLinks: () => void;
   projectPath: string;
   isHovered: boolean;
   onBeginWorkspaceSetup: () => void;
@@ -459,7 +474,8 @@ function ProjectRowTrailingActions({
         >
           <ProjectKebabMenu
             projectViewKey={projectViewKey}
-            settingsTarget={settingsTarget}
+            projectHosts={projectHosts}
+            onOpenProjectLinks={onOpenProjectLinks}
             projectPath={projectPath}
             onRemoveProject={onRemoveProject}
             removeProjectStatus={removeProjectStatus}
@@ -472,6 +488,8 @@ function ProjectRowTrailingActions({
 
 const trash2LeadingIcon = <ThemedTrash2 size={14} uniProps={foregroundMutedColorMapping} />;
 const settingsLeadingIcon = <ThemedSettings size={14} uniProps={foregroundMutedColorMapping} />;
+const ThemedLink2 = withUnistyles(Link2);
+const projectLinksLeadingIcon = <ThemedLink2 size={14} uniProps={foregroundMutedColorMapping} />;
 const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
@@ -487,13 +505,15 @@ function renderKebabTriggerIcon({ hovered }: { hovered?: boolean }) {
 
 function ProjectKebabMenu({
   projectViewKey,
-  settingsTarget,
+  projectHosts,
+  onOpenProjectLinks,
   projectPath,
   onRemoveProject,
   removeProjectStatus,
 }: {
   projectViewKey: string;
-  settingsTarget: { serverId: string; projectId: string } | null;
+  projectHosts: readonly ProjectLinkPlacementRef[];
+  onOpenProjectLinks: () => void;
   projectPath: string;
   onRemoveProject: () => void;
   removeProjectStatus: "idle" | "pending" | "success";
@@ -514,7 +534,8 @@ function ProjectKebabMenu({
         <ProjectMenuItems
           surface="dropdown"
           projectViewKey={projectViewKey}
-          settingsTarget={settingsTarget}
+          projectHosts={projectHosts}
+          onOpenProjectLinks={onOpenProjectLinks}
           projectPath={projectPath}
           onRemoveProject={onRemoveProject}
           removeProjectStatus={removeProjectStatus}
@@ -542,14 +563,16 @@ function ProjectMenuItem({
 function ProjectMenuItems({
   surface,
   projectViewKey,
-  settingsTarget,
+  projectHosts,
+  onOpenProjectLinks,
   projectPath,
   onRemoveProject,
   removeProjectStatus,
 }: {
   surface: ProjectMenuSurface;
   projectViewKey: string;
-  settingsTarget: { serverId: string; projectId: string } | null;
+  projectHosts: readonly ProjectLinkPlacementRef[];
+  onOpenProjectLinks: () => void;
   projectPath: string;
   onRemoveProject: () => void;
   removeProjectStatus: "idle" | "pending" | "success";
@@ -557,6 +580,9 @@ function ProjectMenuItems({
   const { t } = useTranslation();
   const toast = useToast();
   const localDaemonServerId = useLocalDaemonServerId();
+  const settingsTarget = projectHosts[0];
+  const { suggestions, links } = useSidebarProjectLinks(projectHosts);
+  const hasMatch = suggestions.length > 0;
   const handleOpenProjectSettings = useCallback(() => {
     if (!settingsTarget) return;
     router.navigate(buildProjectSettingsRoute(settingsTarget.serverId, settingsTarget.projectId));
@@ -583,6 +609,20 @@ function ProjectMenuItems({
           onSelect={handleOpenProjectSettings}
         >
           {t("sidebar.project.actions.openSettings")}
+        </ProjectMenuItem>
+      ) : null}
+      {hasMatch || links.length > 0 ? (
+        <ProjectMenuItem
+          surface={surface}
+          testID={`sidebar-project-menu-project-links-${projectViewKey}`}
+          leading={projectLinksLeadingIcon}
+          onSelect={onOpenProjectLinks}
+        >
+          {t(
+            hasMatch
+              ? "settings.projectLinks.entry.linkAction"
+              : "settings.projectLinks.entry.manageAction",
+          )}
         </ProjectMenuItem>
       ) : null}
       {canOpenInNewWindow ? (
@@ -897,12 +937,19 @@ function ProjectHeaderRow({
   removeProjectStatus = "idle",
   dragHandleProps,
 }: ProjectHeaderRowProps) {
+  const revealRow = useSidebarRevealRow(
+    `project:${project.viewKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const localDaemonServerId = useLocalDaemonServerId();
   const projectPath = resolveSidebarProjectLocalPath(project, localDaemonServerId);
-  const settingsTarget = project.hosts[0] ?? null;
+  const openProjectLinks = useOpenSidebarProjectLinks();
+  const handleOpenProjectLinks = useCallback(() => {
+    openProjectLinks?.(project.hosts);
+  }, [openProjectLinks, project.hosts]);
   const handleBeginWorkspaceSetup = useCallback(() => {
     if (!worktreeTarget) {
       return;
@@ -979,7 +1026,8 @@ function ProjectHeaderRow({
         projectViewKey={project.viewKey}
         displayName={displayName}
         worktreeTarget={worktreeTarget}
-        settingsTarget={settingsTarget}
+        projectHosts={project.hosts}
+        onOpenProjectLinks={handleOpenProjectLinks}
         projectPath={projectPath}
         isHovered={isHovered}
         onBeginWorkspaceSetup={handleBeginWorkspaceSetup}
@@ -999,12 +1047,13 @@ function ProjectHeaderRow({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        {...revealRow}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
         <PressHighlight
           accessibilityRole="button"
+          aria-expanded={chevron === null ? undefined : chevron === "collapse"}
           style={projectRowStyle}
           highlightStyle={styles.projectRowPressed}
           onHighlightChange={setIsHighlighted}
@@ -1025,13 +1074,14 @@ function ProjectHeaderRow({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        {...revealRow}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
         <ContextMenuTrigger
           enabledOnMobile={false}
           accessibilityRole="button"
+          aria-expanded={chevron === null ? undefined : chevron === "collapse"}
           style={projectRowStyle}
           highlightStyle={styles.projectRowPressed}
           onHighlightChange={setIsHighlighted}
@@ -1052,7 +1102,8 @@ function ProjectHeaderRow({
         <ProjectMenuItems
           surface="context"
           projectViewKey={project.viewKey}
-          settingsTarget={settingsTarget}
+          projectHosts={project.hosts}
+          onOpenProjectLinks={handleOpenProjectLinks}
           projectPath={projectPath}
           onRemoveProject={onRemoveProject}
           removeProjectStatus={removeProjectStatus}
@@ -1130,6 +1181,10 @@ function WorkspaceRowInner({
     onPressIn: interaction.handlePressIn,
   });
 
+  const revealRow = useSidebarRevealRow(
+    `workspace:${workspace.workspaceKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
   const rowSelected = isSelectionMode ? isBulkSelected : selected;
   const accessibilityState = useMemo(
     () => (isSelectionMode ? { checked: isBulkSelected } : { selected }),
@@ -1165,7 +1220,7 @@ function WorkspaceRowInner({
           <View
             {...dragAttributes}
             {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+            {...revealRow}
             style={styles.workspaceRowContainer}
             {...hoverHandlers}
           >
@@ -1354,14 +1409,18 @@ function WorkspaceRowWithMenu({
     });
   const handleMarkAsRead = useCallback(() => {
     void clearAttention().catch((error) => {
-      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as read");
+      toast.error(
+        error instanceof Error ? error.message : t("sidebar.workspace.toasts.markAsReadFailed"),
+      );
     });
-  }, [clearAttention, toast]);
+  }, [clearAttention, t, toast]);
   const handleMarkAsUnread = useCallback(() => {
     void markUnread().catch((error) => {
-      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as unread");
+      toast.error(
+        error instanceof Error ? error.message : t("sidebar.workspace.toasts.markAsUnreadFailed"),
+      );
     });
-  }, [markUnread, toast]);
+  }, [markUnread, t, toast]);
 
   return (
     <>
@@ -1810,7 +1869,8 @@ function ProjectBlock({
           {manualSort ? (
             <>
               {leadingWorkspaceRow}
-              <DraggableList
+              <SidebarDraggableList
+                kind="workspace"
                 testID={`sidebar-workspace-list-${project.viewKey}`}
                 data={visibleWorkspaces}
                 keyExtractor={workspaceKeyExtractor}
@@ -2000,6 +2060,63 @@ export function SidebarWorkspaceList({
   dragGestureHostActive,
 }: SidebarWorkspaceListProps) {
   const pathname = usePathname();
+  const selection = useActiveWorkspaceSelection();
+  const pending = useSidebarJump((state) => state.pending);
+  const workspaceKey = selection ? activeWorkspaceSelectionKey(selection) : null;
+  const targetWorkspace = workspaceKey ? workspaceEntriesByKey.get(workspaceKey) : null;
+  const pinned = Boolean(
+    targetWorkspace && pinnedGroups.pinnedChats.some((row) => row.workspaceKey === workspaceKey),
+  );
+  const projectKey =
+    targetWorkspace && !pinned && groupMode === "project"
+      ? targetWorkspace.projectViewKey
+      : undefined;
+  const groupKey =
+    targetWorkspace && !pinned && groupMode !== "project"
+      ? workspaceGroups.find((group) => group.rows.some((row) => row.workspaceKey === workspaceKey))
+          ?.key
+      : undefined;
+  const [revealStore] = useState(createSidebarRowRevealStore);
+  useLayoutEffect(() => {
+    if (dragGestureHostActive === false) {
+      revealStore.setState({ request: null });
+      return;
+    }
+    if (!pending) return;
+    if (
+      pending.kind === "project" &&
+      !projects.some((project) => project.viewKey === pending.key)
+    ) {
+      revealStore.setState({ request: null });
+      return;
+    }
+    const revealed = takeSidebarJump(pending, revealStore, {
+      groupMode,
+      visibleWorkspaceKey: targetWorkspace ? workspaceKey : null,
+      projectKey,
+    });
+    if (!revealed || pending.kind === "project") return;
+    const sections = useSidebarCollapsedSectionsStore.getState();
+    if (pinned) {
+      if (sections.collapsedPinned) sections.togglePinnedCollapsed();
+      return;
+    }
+    if (projectKey && sections.collapsedProjectKeys.has(projectKey))
+      sections.setProjectCollapsed(projectKey, false);
+    if (groupKey && sections.collapsedWorkspaceGroupKeys.has(groupKey))
+      sections.toggleWorkspaceGroupCollapsed(groupKey);
+  }, [
+    dragGestureHostActive,
+    groupKey,
+    groupMode,
+    pending,
+    pinned,
+    projectKey,
+    projects,
+    revealStore,
+    targetWorkspace,
+    workspaceKey,
+  ]);
   const hosts = useHosts();
   const rowItems = useSidebarRowItems();
   // Host badge visibility is a lattice, not three competing switches: this gate is the global
@@ -2099,7 +2216,11 @@ export function SidebarWorkspaceList({
       />
     );
 
-  return content;
+  return (
+    <SidebarRowRevealContext.Provider value={revealStore}>
+      <SidebarProjectLinksProvider>{content}</SidebarProjectLinksProvider>
+    </SidebarRowRevealContext.Provider>
+  );
 }
 
 /**
@@ -2316,20 +2437,6 @@ function ProjectModeList({
       return keys;
     });
   }, []);
-  const nativeScrollGestureProps = useMemo(
-    () =>
-      parentGestureRef
-        ? ({
-            // NestableScrollContainer forwards props to an RNGH FlatList. Keep
-            // vertical scroll and sidebar close pan simultaneous: vertical
-            // intent scrolls immediately, clear horizontal intent can still
-            // activate close from inside the list.
-            simultaneousHandlers: parentGestureRef,
-          } as object)
-        : undefined,
-    [parentGestureRef],
-  );
-
   useEffect(() => {
     const timeouts = creatingWorkspaceTimeoutsRef.current;
     return () => {
@@ -2589,7 +2696,8 @@ function ProjectModeList({
     projects.length === 0 ? (
       <SidebarProjectEmptyState onAddProject={onAddProject} onImportSession={onImportSession} />
     ) : (
-      <DraggableList
+      <SidebarDraggableList
+        kind="project"
         testID="sidebar-project-list"
         data={unpinnedProjects}
         keyExtractor={projectViewKeyExtractor}
@@ -2605,100 +2713,86 @@ function ProjectModeList({
       />
     );
 
-  const content = (
-    <>
-      {pinnedChats.length > 0 ? (
-        <View style={styles.pinnedSection} testID="sidebar-pinned-section">
-          <SidebarSectionHeader
-            title={t("sidebar.pinned.title")}
-            collapsed={pinnedCollapsed}
-            onToggle={togglePinnedCollapsed}
-            testID="sidebar-pinned-section-header"
-          />
-          {pinnedCollapsed ? null : (
-            <>
-              {leadingPinnedChat ? renderPinnedChatRow(leadingPinnedChat) : null}
-              <DraggableList
-                testID="sidebar-pinned-list"
-                data={visiblePinnedChats}
-                keyExtractor={workspaceKeyExtractor}
-                renderItem={renderPinnedChat}
-                onDragEnd={onPinnedWorkspaceReorder}
-                extraData={activeWorkspaceSelectionKey(activeWorkspaceSelection)}
-                scrollEnabled={false}
-                useDragHandle
-                nestable={platformIsNative}
-                simultaneousGestureRef={parentGestureRef}
-                gestureHostPresented={dragGestureHostActive}
-                containerStyle={styles.workspaceListContainer}
+  const pinnedSection =
+    pinnedChats.length > 0 ? (
+      <View style={styles.pinnedSection} testID="sidebar-pinned-section">
+        <SidebarSectionHeader
+          title={t("sidebar.pinned.title")}
+          collapsed={pinnedCollapsed}
+          onToggle={togglePinnedCollapsed}
+          testID="sidebar-pinned-section-header"
+        />
+        {pinnedCollapsed ? null : (
+          <>
+            {leadingPinnedChat ? renderPinnedChatRow(leadingPinnedChat) : null}
+            <SidebarDraggableList
+              kind="workspace"
+              testID="sidebar-pinned-list"
+              data={visiblePinnedChats}
+              keyExtractor={workspaceKeyExtractor}
+              renderItem={renderPinnedChat}
+              onDragEnd={onPinnedWorkspaceReorder}
+              extraData={activeWorkspaceSelectionKey(activeWorkspaceSelection)}
+              scrollEnabled={false}
+              useDragHandle
+              nestable={platformIsNative}
+              simultaneousGestureRef={parentGestureRef}
+              gestureHostPresented={dragGestureHostActive}
+              containerStyle={styles.workspaceListContainer}
+            />
+            {canTogglePinnedChats ? (
+              <SidebarGroupToggleRow
+                expanded={pinnedChatsExpanded}
+                onPress={togglePinnedChatsExpanded}
+                testID="sidebar-pinned-show-more"
               />
-              {canTogglePinnedChats ? (
-                <SidebarGroupToggleRow
-                  expanded={pinnedChatsExpanded}
-                  onPress={togglePinnedChatsExpanded}
-                  testID="sidebar-pinned-show-more"
-                />
-              ) : null}
-            </>
-          )}
-        </View>
-      ) : null}
-      {/* The header carries the display menu, which is the only way back out of a filter, so it
-        stays for as long as a filter is what emptied the list. It is absent only when the
-        sidebar is genuinely empty, where a section heading would sit over nothing.
-        Every filter that can empty this branch needs a term here: a project filter pinned to a
-        project whose chats are all pinned leaves `unpinnedProjects` empty, and without its term
-        the header would go with it, taking the only route back to the filter page. */}
-      {unpinnedProjects.length > 0 ||
-      hasActiveHostFilter ||
-      hasActiveProjectFilter ||
-      sidebarFilterEmpty
-        ? listHeaderComponent
-        : null}
-      {sidebarFilterEmpty ? <SidebarFilterEmptyState /> : projectBody}
-      {listFooterComponent}
-      <SidebarToastClearance />
-    </>
-  );
+            ) : null}
+          </>
+        )}
+      </View>
+    ) : null;
+  // A filtered empty list keeps its Display menu so the filter can be cleared.
+  const header =
+    unpinnedProjects.length > 0 ||
+    hasActiveHostFilter ||
+    hasActiveProjectFilter ||
+    sidebarFilterEmpty
+      ? listHeaderComponent
+      : null;
+  const content = Children.toArray([
+    pinnedSection,
+    pinnedSection ? header : null,
+    sidebarFilterEmpty ? <SidebarFilterEmptyState /> : projectBody,
+    listFooterComponent,
+  ]);
+  const stickyHeaderIndices = pinnedSection && header ? [1] : undefined;
 
   return (
     <View style={styles.container}>
-      {platformIsNative ? (
-        <NestableScrollContainer
-          {...nativeScrollGestureProps}
-          style={styles.list}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          testID="sidebar-project-workspace-list-scroll"
-        >
-          {content}
-        </NestableScrollContainer>
-      ) : (
-        <ScrollView
-          style={styles.list}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          testID="sidebar-project-workspace-list-scroll"
-        >
-          {content}
-        </ScrollView>
-      )}
+      {!pinnedSection && header ? <View style={styles.fixedHeader}>{header}</View> : null}
+      <SidebarListScroll
+        testID="sidebar-project-workspace-list-scroll"
+        parentGestureRef={parentGestureRef}
+        stickyHeaderIndices={stickyHeaderIndices}
+        contentContainerStyle={styles.listContent}
+      >
+        {content}
+      </SidebarListScroll>
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
   container: {
+    // Keep the optical inset outside the scroll range so the header sticks at its resting height.
+    paddingTop: 2,
     flex: 1,
   },
-  list: {
-    flex: 1,
+  fixedHeader: {
+    paddingHorizontal: theme.spacing[2],
   },
   listContent: {
     paddingHorizontal: theme.spacing[2],
-    // Optical inset: aligns the visible Pinned/Workspaces glyph edge with the
-    // Schedules icon across the divider; their layout boxes have different insets.
-    paddingTop: 2,
     // Room for the sidebar toast comes from SidebarToastClearance at the end of the content.
     paddingBottom: theme.spacing[4],
   },

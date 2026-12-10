@@ -1502,6 +1502,7 @@ export function projectWorkspaceDescriptorRecord(input: {
   includeGitData: boolean;
   setupStatus?: WorkspaceDescriptorPayload["setupStatus"];
   scripts?: WorkspaceDescriptorPayload["scripts"];
+  launches?: WorkspaceDescriptorPayload["launches"];
   project?: WorkspaceDescriptorPayload["project"];
 }): WorkspaceDescriptorPayload {
   const {
@@ -1511,6 +1512,7 @@ export function projectWorkspaceDescriptorRecord(input: {
     includeGitData,
     setupStatus = null,
     scripts = [],
+    launches,
     project,
   } = input;
   const liveSnapshot = includeGitData && workspace.kind !== "directory" ? snapshot : undefined;
@@ -1546,6 +1548,7 @@ export function projectWorkspaceDescriptorRecord(input: {
     createdAt: workspace.createdAt,
     diffStat: snapshot?.git.diffStat ?? null,
     scripts,
+    launches,
     ...resolveOptionalWorkspaceDescriptorFields({ workspace, project, branch }),
   };
 

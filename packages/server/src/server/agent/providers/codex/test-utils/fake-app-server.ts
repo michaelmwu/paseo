@@ -71,6 +71,7 @@ export interface FakeCodexAppServer {
   disconnect(): void;
   nextResponse(): Promise<string>;
   startsTurn(params: { threadId: string; turnId?: string }): void;
+  asksAsyncQuestion(params: { threadId: string; turnId: string }): void;
   startsCompaction(params: { threadId: string; itemId: string }): void;
   updatesPlan(params: { threadId: string; steps: string[] }): void;
   completeTurn(params?: {
@@ -144,7 +145,7 @@ export interface FakeCodexAppServer {
     serverName: string;
     message: string;
     requestedSchema: Record<string, unknown>;
-    _meta?: Record<string, unknown>;
+    _meta?: Record<string, unknown> | null;
   }): void;
   waitForMcpElicitationDecision(): Promise<unknown>;
   resolvesMcpElicitation(): void;
@@ -173,6 +174,10 @@ export function createFakeCodexAppServer(
   handlers: Record<string, FakeCodexAppServerHandler> = {},
 ): FakeCodexAppServer {
   const child = createCodexAppServerChildProcess();
+  let exited = false;
+  child.once("exit", () => {
+    exited = true;
+  });
   const recordedRollbacks: JsonObject[] = [];
   let nextTurnId = 1;
   let activeTurnId: string | null = null;
@@ -294,6 +299,7 @@ export function createFakeCodexAppServer(
     }
     Promise.resolve(response)
       .then((result) => {
+        if (exited) return;
         if (result === PENDING_RESPONSE) {
           pendingInterrupts.push({ id: message.id as number });
           return undefined;
@@ -311,6 +317,7 @@ export function createFakeCodexAppServer(
         return undefined;
       })
       .catch((error) => {
+        if (exited) return;
         child.stdout.write(
           `${JSON.stringify({
             id: message.id,
@@ -459,6 +466,17 @@ export function createFakeCodexAppServer(
           },
         })}\n`,
       );
+    },
+    asksAsyncQuestion(params) {
+      writeNotification("item/completed", {
+        ...params,
+        item: {
+          type: "agentMessage",
+          id: "async-question",
+          delivery: "async",
+          questions: [{ title: "Which option?", options: ["One", "Two"] }],
+        },
+      });
     },
     startsCompaction(params) {
       writeNotification("item/started", {
@@ -754,8 +772,8 @@ export function createFakeCodexAppServer(
           method: "mcpServer/elicitation/request",
           params: {
             mode: "openai/form",
-            _meta: null,
             ...params,
+            _meta: params._meta ?? null,
           },
         })}\n`,
       );

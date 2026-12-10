@@ -97,6 +97,15 @@ export const ar: TranslationResources = {
       themePlaceholder: "البحث في السمات...",
       workspacePlaceholder: "البحث في مساحات العمل...",
       actionPlaceholder: "البحث في الإجراءات...",
+      messagePlaceholder: "ابحث في الرسائل...",
+      searchingMessages: "جارٍ البحث في الرسائل...",
+      messagesHint: "ابحث فيما كتبته أنت ووكلاؤك في كل الجلسات",
+      newestMessageMatches: "أحدث {{limit}} نتيجة مطابقة",
+      messageSearchUnsupported: "حدّث Paseo على {{hosts}} للبحث في رسائله",
+      messageSearchHostFailed: "تعذر البحث في الرسائل على {{hosts}}",
+      messageSearchIndexing: "جارٍ فهرسة {{sessions}} جلسة أقدم… تتحدث النتائج عند اكتمالها.",
+      messageSearchUnavailable:
+        "لم يُبحث في {{sessions}} جلسة: لا يستطيع المزوّد الخاص بها إعادة تشغيلها في الخلفية.",
       searchingFiles: "جارٍ البحث في الملفات...",
       noMatches: "لا توجد مباريات",
       actions: "الإجراءات",
@@ -107,6 +116,7 @@ export const ar: TranslationResources = {
       tabs: {
         all: "الكل",
         workspaces: "مساحات العمل",
+        messages: "الرسائل",
         actions: "الإجراءات",
       },
       newAgent: "وكيل جديد",
@@ -140,6 +150,20 @@ export const ar: TranslationResources = {
     },
   },
   composer: {
+    outbox: {
+      pending: "تم الحفظ على هذا الجهاز. بانتظار جاهزية المضيف أو الوكيل.",
+      sending: "جارٍ الإرسال…",
+      needsReview: "لم يتم تأكيد التسليم. تحقق من الحالة قبل أي إجراء آخر.",
+      retry: "إعادة محاولة الإرسال",
+      discard: "حذف الرسالة المحفوظة",
+      attachmentMessage: "رسالة مع مرفقات",
+
+      failed: "لم يتم التسليم. أعد إرسال هذه الرسالة المحفوظة.",
+      inFlight: "لا يزال المضيف يعالج الرسالة. جارٍ التحقق تلقائيًا…",
+      checking: "جارٍ التحقق من التسليم…",
+      check: "التحقق من حالة التسليم",
+    },
+    viewMessage: "البحث عن الرسالة",
     placeholders: {
       desktop: "أرسل رسالة إلى الوكيل أو ضع علامة على @files أو استخدم /commands و /skills",
       mobile: "الرسالة، @files ، /commands",
@@ -223,8 +247,13 @@ export const ar: TranslationResources = {
     },
     errors: {
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
+      messageLookupFailed:
+        "تعذر تحديث المحادثة. لا يزال التسليم غير مؤكد. أعد الاتصال وحاول البحث عن الرسالة مرة أخرى.",
+      messageNotFound: "تعذر العثور على هذه الرسالة في السجل المتاح. لا يزال التسليم غير مؤكد.",
       failedToSend: "فشل في إرسال الرسالة",
       failedToCreateAgent: "فشل في إنشاء الوكيل",
+      creationOutcomeUnknown:
+        "قد تكون عملية البدء السابقة لا تزال جارية. تحقق من مساحات العمل والوكلاء قبل بدء عملية أخرى.",
       noHostSelected: "لم يتم تحديد مضيف",
       initialPromptRequired: "مطلوب موجه الأولي",
       alreadyLoading: "جارٍ التحميل بالفعل",
@@ -289,6 +318,7 @@ export const ar: TranslationResources = {
     empty: "ابدأ الدردشة مع هذا الوكيل...",
     scrollToBottom: "قم بالتمرير إلى الأسفل",
     historyLoadFailed: "تعذر تحميل سجل الوكيل",
+    messageJumpFailed: "تعذر فتح هذه الرسالة",
     messageCapped: "تم اقتطاع هذه الرسالة ({{bytes}} بايت).",
     permission: {
       rejectedPlan: "خطة مرفوضة",
@@ -302,6 +332,12 @@ export const ar: TranslationResources = {
       implement: "ينفذ",
       question: "كيف تريد المتابعة؟",
       proposedPlan: "الخطة المقترحة",
+      addFeedback: "إضافة ملاحظات",
+      requestChanges: "طلب تغييرات",
+      implementWithNotes: "التنفيذ مع ملاحظات",
+      feedbackPlaceholder: "أضف ملاحظات على الخطة",
+      stalePlan: "هذه الخطة لم تعد بانتظار المراجعة.",
+      planReviewFailed: "تعذر إرسال الملاحظات على الخطة.",
     },
   },
   agentPanel: {
@@ -436,6 +472,8 @@ export const ar: TranslationResources = {
     },
     question: {
       responseFailed: "تعذر إرسال ردك. حاول مرة أخرى.",
+      sendToChat: "إرسال إلى الدردشة",
+      chatDeliveryWarning: "ستظهر إجابتك في الدردشة. لا تُدخل كلمات مرور أو معلومات سرية.",
       submit: "يُقدِّم",
       next: "التالي",
       answerPlaceholder: "اكتب إجابتك...",
@@ -886,6 +924,7 @@ export const ar: TranslationResources = {
         importSession: "جلسة الاستيراد",
         copyPath: "نسخ مسار مساحة العمل",
         copyBranchName: "انسخ اسم الفرع",
+        rename: "إعادة تسمية مساحة العمل",
         showSetup: "إظهار الإعداد",
       },
       toasts: {
@@ -907,7 +946,7 @@ export const ar: TranslationResources = {
         view: "عرض الوحدة الطرفية",
       },
       accessibility: {
-        trigger: "البرامج النصية Workspace",
+        trigger: "تشغيل أوامر مساحة العمل",
         openService: "عرض خدمة {{scriptName}}",
         viewTerminal: "عرض محطة{{scriptName}}",
         runScript: "قم بتشغيل البرنامج النصي{{scriptName}}",
@@ -945,6 +984,38 @@ export const ar: TranslationResources = {
         runningCount: "{{count}} قيد التشغيل",
       },
     },
+    launches: {
+      title: "عمليات التشغيل",
+      actions: {
+        switch: "تبديل",
+        start: "بدء",
+        stop: "إيقاف",
+        view: "المخرجات",
+        openService: "عرض الخدمة",
+        forwardLocally: "إعادة توجيه محليًا",
+        stopForwarding: "إيقاف إعادة التوجيه",
+        openForward: "فتح {{address}} في المتصفح",
+        copyForward: "نسخ {{address}}",
+      },
+      accessibility: {
+        switchLaunch: "إيقاف {{activeLaunchName}} وتشغيل {{launchName}}",
+        trigger: "عمليات تشغيل مساحة العمل",
+        launch: "تشغيل {{launchName}}",
+        startLaunch: "بدء {{launchName}}",
+        stopLaunch: "إيقاف {{launchName}}",
+        viewTerminal: "عرض محطة {{launchName}}",
+        openService: "عرض خدمة {{hostname}}",
+      },
+      states: {
+        running: "قيد التشغيل",
+        stopped: "متوقف",
+        stopping: "جارٍ الإيقاف…",
+        noListeners: "لم يتم اكتشاف منافذ استماع بعد",
+        startFailed: "تعذر بدء {{launchName}}",
+        stopFailed: "تعذر إيقاف {{launchName}}",
+        portRange: "المنافذ {{base}}–{{end}}",
+      },
+    },
     tree: {
       showFolderTree: "إظهار شجرة المجلدات",
       hideFolderTree: "إخفاء شجرة المجلدات",
@@ -975,6 +1046,7 @@ export const ar: TranslationResources = {
         },
         viewPr: "عرض PR",
         createPr: {
+          ...en.workspace.git.actions.createPr,
           label: "إنشاء PR",
           pending: "إنشاء PR...",
           success: "تم إنشاء PR",
@@ -1123,6 +1195,12 @@ export const ar: TranslationResources = {
         checkingRepository: "فحص المستودع...",
         notRepository: "ليس مستودع جيت",
         diffMode: "وضع الفرق",
+        latestTurn: "آخر دورة",
+        latestTurnOpen: "عرض تغييرات آخر دورة",
+        latestTurnDescription: "تغييرات شجرة العمل خلال آخر دورة للوكيل",
+        latestTurnChooseAgent: "اختر وكيلاً",
+        latestTurnRunning: "ستظهر التغييرات بعد انتهاء هذه الدورة.",
+        latestTurnUnavailable: "لا توجد لقطة لآخر دورة.",
         all: "كل التغييرات",
         uncommitted: "غير ملتزم",
         committed: "ملتزم",
@@ -1156,6 +1234,22 @@ export const ar: TranslationResources = {
           addToChat: "إضافة إلى الدردشة",
           addAllToChat: "إضافة الكل إلى الدردشة",
           addingToChat: "جارٍ الإضافة...",
+        },
+        watch: {
+          manage: "أوقِف هذه المراقبة من الأعمال في الخلفية.",
+          thisAgent: "المراقبة باستخدام هذا الوكيل",
+          watching: "مراقبة {{reference}}",
+          action: "مراقبة {{abbreviation}}",
+          recipient: "إرسال التحديثات إلى",
+          noAgents: "افتح وكيلاً في مساحة العمل هذه لبدء المراقبة.",
+          untitledAgent: "وكيل بلا عنوان",
+          starting: "جارٍ بدء المراقبة…",
+          started: "بدأت المراقبة. يمكنك إدارتها من أعمال الوكيل في الخلفية.",
+          failed: "تعذّر بدء المراقبة. حاول مرة أخرى.",
+          closed: "أُغلق {{abbreviation}} بالفعل.",
+          updateHost:
+            "حدّث المضيف لبدء المراقبة من هنا. في Paseo 0.17.1 أو أحدث، يمكنك أن تطلب من الوكيل مراقبة الرابط في المحادثة.",
+          disconnected: "أعِد الاتصال بالمضيف ثم حاول مرة أخرى.",
         },
         checksOverview: {
           headline: {
@@ -1520,6 +1614,8 @@ export const ar: TranslationResources = {
         archivedCount: "تمت أرشفة {{count}} مساحات عمل",
         undoArchive: "تراجع",
         undoArchiveFailed: "تعذّر التراجع عن الأرشفة",
+        markAsReadFailed: "تعذّر وضع علامة مقروء على مساحة العمل",
+        markAsUnreadFailed: "تعذّر وضع علامة غير مقروء على مساحة العمل",
       },
     },
   },
@@ -2722,6 +2818,7 @@ export const ar: TranslationResources = {
   },
   settings: {
     title: "إعدادات",
+    searchResults: "نتائج البحث",
     loading: "جارٍ تحميل الإعدادات...",
     groups: {
       app: "هذا الجهاز",
@@ -2739,6 +2836,48 @@ export const ar: TranslationResources = {
     projectList: {
       hostLoadFailed: "تعذر تحميل المشاريع من المضيف{{hostName}}:{{message}}",
       editProject: "تحرير{{projectName}}",
+    },
+    projectLinks: {
+      entry: {
+        sectionTitle: "المشاريع عبر المضيفين",
+        linkProjects: "ربط المشاريع",
+        matches: "{{count}} تطابق مؤكّد للمراجعة",
+        matches_one: "{{count}} تطابق مؤكّد للمراجعة",
+        matches_other: "{{count}} تطابق مؤكّد للمراجعة",
+        savedLinks: "روابط محفوظة على هذا الجهاز",
+        linkAction: "ربط المشاريع…",
+        manageAction: "روابط المشاريع…",
+        matches_two: "{{count}} من التطابقات المؤكّدة للمراجعة",
+        matches_few: "{{count}} تطابقات مؤكّدة للمراجعة",
+        hint: "اجمع نُسخ مستودع Git نفسه في الشريط الجانبي.",
+      },
+      sheet: {
+        title: "ربط المشاريع عبر المضيفين",
+        deviceOnly:
+          "يجمع الربط المشاريع في الشريط الجانبي على هذا الجهاز. تبقى مساحات العمل والإعدادات والملفات على مضيفيها.",
+        matchesTitle: "تطابقات تم التحقق منها",
+        matchesDescription:
+          "تمتلك هذه الإدخالات نفس مستودع Git البعيد والدليل الفرعي للمشروع، لكنها ما زالت منفصلة.",
+        linkedTitle: "المشاريع المرتبطة",
+        noMatchesTitle: "لا توجد روابط مشاريع لمراجعتها",
+        noMatchesDescription:
+          "افتح مساحة عمل في المستودع نفسه على مضيفين. تظهر هنا المشاريع المطابقة التي لا تزال منفصلة.",
+        linkProjects: "ربط {{count}} مشاريع",
+        remote: "مستودع Git البعيد",
+        subdirectory: "الدليل الفرعي للمشروع",
+        path: "المسار",
+        needsReviewTitle: "تحتاج إلى مراجعة",
+        needsReviewDescription:
+          "لم تعد أحدث معلومات Git تؤكد هذا الرابط، لذلك يبقي Paseo هذه المشاريع منفصلة.",
+        projectUnavailable: "هذا المشروع غير متاح حاليًا.",
+        saving: "جارٍ حفظ رابط المشروع…",
+        saveFailed: "تعذر حفظ رابط المشروع. حاول مرة أخرى.",
+        unlink: "إلغاء الربط",
+      },
+      toasts: {
+        linked: "تم ربط المشاريع على هذا الجهاز",
+        unlinked: "تمت إزالة رابط المشروع",
+      },
     },
     groupInfo: "حول{{title}}",
     sections: {
@@ -3159,6 +3298,12 @@ export const ar: TranslationResources = {
         description: "عرض مخطط للتنقل بين المطالبات",
       },
       sidebar: {
+        workspaces: {
+          title: "مساحات العمل",
+          sortLabel: "ترتيب مساحات العمل",
+          manualHint: "اختر «يدوي» لسحب مساحات العمل وترتيبها داخل كل مشروع.",
+          projectHint: "يُطبَّق ترتيب مساحات العمل عند تجميعها حسب المشروع.",
+        },
         view: {
           title: "عرض الشريط الجانبي",
           label: "العرض",
@@ -3253,6 +3398,8 @@ export const ar: TranslationResources = {
         switchRecentWorkspace: "التبديل إلى مساحة عمل حديثة",
         switchRecentWorkspaceReverse: "التبديل إلى مساحة عمل حديثة (عكسي)",
         jumpToTab: "انتقل إلى علامة التبويب",
+        goBack: "رجوع",
+        goForward: "تقدّم",
         previousWorkspace: "مساحة العمل السابقة",
         nextWorkspace: "مساحة العمل التالية",
         previousTab: "علامة التبويب السابقة",
@@ -3397,6 +3544,7 @@ export const ar: TranslationResources = {
         removeErrorMessage: "غير قادر على إزالة الاتصال",
         timeout: "نفذ الوقت",
       },
+      instructions: en.settings.host.instructions,
       pairDevices: {
         rowTitle: "إقران جهاز",
       },
@@ -3777,6 +3925,13 @@ export const ar: TranslationResources = {
       },
     },
     project: {
+      details: {
+        title: "تفاصيل المشروع",
+        sourceDirectory: "مجلد المصدر",
+        copySourceDirectory: "نسخ مسار مجلد المصدر",
+        repository: "المستودع",
+        openRepositoryFailed: "تعذر فتح المستودع.",
+      },
       noEditableTarget: "هذا المشروع غير متاح للتحرير على هذا المضيف.",
       backToProjects: "العودة إلى المشاريع",
       edit: {
@@ -3838,6 +3993,27 @@ export const ar: TranslationResources = {
           edit: "يحرر",
           remove: "يزيل",
         },
+      },
+      launches: {
+        title: "عمليات التشغيل",
+        info: "تكوينات التطوير التي يمكنك تشغيلها من أي مساحة عمل في هذا المشروع",
+        empty: "لا توجد عمليات تشغيل بعد.",
+        untitled: "تشغيل بلا عنوان",
+        menuAccessibility: "فتح قائمة التشغيل",
+        removeTitle: "إزالة التشغيل؟",
+        removeMessage: "إزالة {{name}}؟",
+        removeFallbackName: "هذا التشغيل",
+        name: "الاسم",
+        command: "الأمر",
+        nameAccessibility: "اسم التشغيل",
+        commandAccessibility: "أمر التشغيل",
+        nameRequired: "الاسم مطلوب",
+        nameDuplicate: "يجب أن يكون لكل عملية تشغيل اسم فريد",
+        commandRequired: "الأمر مطلوب",
+        newLaunch: "تشغيل جديد",
+        editLaunch: "تعديل {{name}}",
+        commandHint: "يشغّل Paseo هذا الأمر مع كتلة منافذ مساحة العمل واسم مشروع Compose في البيئة.",
+        actions: { add: "إضافة تشغيل", edit: "تعديل", remove: "إزالة" },
       },
       metadata: {
         title: "توليد البيانات الوصفية",
