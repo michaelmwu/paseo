@@ -215,7 +215,7 @@ function RecipientRow({
   const press = useCallback(() => onSelect(agent.id), [agent.id, onSelect]);
   const accessibilityState = useMemo(() => ({ checked: selected, disabled }), [disabled, selected]);
   const rowStyle = useMemo(
-    () => [settingsStyles.row, withBorder && settingsStyles.rowBorder, selected && styles.selected],
+    () => [styles.recipient, withBorder && settingsStyles.rowBorder, selected && styles.selected],
     [selected, withBorder],
   );
   return (
@@ -228,11 +228,11 @@ function RecipientRow({
       style={rowStyle}
       testID={`pr-watch-agent-${agent.id}`}
     >
-      <View style={settingsStyles.rowContent}>
-        <Text numberOfLines={2} style={settingsStyles.rowTitle}>
+      <View style={styles.recipientContent}>
+        <Text numberOfLines={2} style={styles.recipientTitle}>
           {resolveAgentLabel(agent.title) ?? t("workspace.git.pr.watch.untitledAgent")}
         </Text>
-        <Text style={settingsStyles.rowHint}>{agent.provider}</Text>
+        <Text style={styles.recipientHint}>{agent.provider}</Text>
       </View>
       {selected ? <Text style={styles.check}>✓</Text> : null}
     </PressHighlight>
@@ -240,6 +240,15 @@ function RecipientRow({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  recipient: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: theme.spacing[4],
+    gap: theme.spacing[2],
+  },
+  recipientContent: { flex: 1, minWidth: 0, gap: theme.spacing[1] },
+  recipientTitle: { color: theme.colors.foreground, fontSize: theme.fontSize.base },
+  recipientHint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   body: { color: theme.colors.foregroundMuted },
   title: { color: theme.colors.foreground, fontWeight: "600" },
   error: { color: theme.colors.destructive },
