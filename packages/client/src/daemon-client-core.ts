@@ -502,10 +502,12 @@ function chooseConnectionAuth(
   if (localCredential) helloAuth = { kind: "localCredential", token: localCredential };
   else if (password) helloAuth = { kind: "password", password };
   const headers: Record<string, string> = {};
-  const compatibleBearer = localCredential ? null : compatibleBearerPassword(password);
+  const compatibleBearer =
+    localCredential || config.e2ee?.enabled ? null : compatibleBearerPassword(password);
   // COMPAT(headerAuth): added in v0.9.1, remove after 2027-03-24.
   if (compatibleBearer) headers.Authorization = `Bearer ${compatibleBearer}`;
-  else if (!localCredential && config.authHeader) headers.Authorization = config.authHeader;
+  else if (!localCredential && !config.e2ee?.enabled && config.authHeader)
+    headers.Authorization = config.authHeader;
   return {
     helloAuth,
     headers,
@@ -1037,6 +1039,20 @@ export type AgentTimelineSearchPayload = Extract<
   { type: "agent.timeline.search.response" }
 >["payload"];
 
+export interface AgentMessagesSearchOptions {
+  query: string;
+  limit?: number;
+  includeBackground?: boolean;
+  requestId?: string;
+}
+
+export type AgentMessagesSearchPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.messages.search.response" }
+>["payload"];
+
+export type AgentMessageSearchResult = AgentMessagesSearchPayload["results"][number];
+
 export type AgentTimelinePromptIndexPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.timeline.list_prompts.response" }
@@ -1381,6 +1397,19 @@ type PluginCatalogResponseEntry =
 export type PluginCatalogEntry = Omit<PluginCatalogResponseEntry, "clientBundle"> & {
   clientBundle: string;
 };
+
+export class AgentMessageSendError extends Error {
+  readonly deliveryOutcome: "not_submitted" | "rejected" | "unknown";
+  constructor(input: {
+    message: string;
+    deliveryOutcome: "not_submitted" | "rejected" | "unknown";
+    cause?: unknown;
+  }) {
+    super(input.message, { cause: input.cause });
+    this.deliveryOutcome = input.deliveryOutcome;
+    this.name = "AgentMessageSendError";
+  }
+}
 
 export class DaemonRpcError extends Error {
   readonly requestId: string;
@@ -2261,6 +2290,18 @@ export class DaemonClientCore {
         code: "unsupported_capability",
       });
   }
+  async manageHostInstructions(
+    command: import("@getpaseo/protocol/messages").HostInstructionsCommand,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.hostInstructions) {
+      throw new Error("Update the daemon to use host instructions");
+    }
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "host.instructions.manage.request", command },
+      responseType: "host.instructions.manage.response",
+    });
+  }
+
   async listHosts(): Promise<HostDirectory> {
     this.requireConnectedHosts();
     return (
@@ -3687,13 +3728,19 @@ export class DaemonClientCore {
   }
 
   async cloneGithubProject(
-    input: { repo: string; targetDirectory: string; cloneProtocol?: ProjectGithubCloneProtocol },
+    input: {
+      repo: string;
+      targetDirectory: string;
+      cloneProtocol?: ProjectGithubCloneProtocol;
+      folderName?: string;
+    },
     requestId?: string,
   ): Promise<ProjectGithubClonePayload> {
     const message = {
       type: "project.github.clone.request",
       repo: input.repo,
       targetDirectory: input.targetDirectory,
+      ...(input.folderName !== undefined ? { folderName: input.folderName } : {}),
       ...(input.cloneProtocol ? { cloneProtocol: input.cloneProtocol } : {}),
     } as const;
     return this.sendNamespacedCorrelatedSessionRequest<"project.github.clone.response">({
@@ -3800,6 +3847,47 @@ export class DaemonClientCore {
       requestId,
       message: { type: "workspace.script.tunnel.close.request", ...input },
       responseType: "workspace.script.tunnel.close.response",
+    });
+  }
+
+  async listWorkspaceLaunches(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.launch.list.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.launch.list.request", workspaceId },
+      responseType: "workspace.launch.list.response",
+    });
+  }
+
+  async startWorkspaceLaunch(
+    workspaceId: string,
+    launchName: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.launch.start.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.launch.start.request", workspaceId, launchName },
+      responseType: "workspace.launch.start.response",
+    });
+  }
+
+  async stopWorkspaceLaunch(
+    workspaceId: string,
+    launchName: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.launch.stop.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.launch.stop.request", workspaceId, launchName },
+      responseType: "workspace.launch.stop.response",
     });
   }
 
@@ -4571,6 +4659,29 @@ export class DaemonClientCore {
     return payload;
   }
 
+  /** The newest stored messages across the host's agents that contain `query`. */
+  async searchAgentMessages({
+    query,
+    limit,
+    includeBackground,
+    requestId: requestedId,
+  }: AgentMessagesSearchOptions): Promise<AgentMessagesSearchPayload> {
+    const requestId = this.createRequestId(requestedId);
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "agent.messages.search.request",
+        requestId,
+        query,
+        ...(limit === undefined ? {} : { limit }),
+        ...(includeBackground === undefined ? {} : { includeBackground }),
+      },
+      responseType: "agent.messages.search.response",
+    });
+    if (payload.error) throw new Error(payload.error);
+    return payload;
+  }
+
   async listAgentTimelinePrompts(
     agentId: string,
     options: { requestId?: string; timeout?: number } = {},
@@ -4933,7 +5044,10 @@ export class DaemonClientCore {
       },
     });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "sendAgentMessage rejected");
+      throw new AgentMessageSendError({
+        message: payload.error ?? "sendAgentMessage rejected",
+        deliveryOutcome: payload.deliveryOutcome ?? "unknown",
+      });
     }
     return {
       ...(payload.deliveryStatus ? { deliveryStatus: payload.deliveryStatus } : {}),
@@ -4941,6 +5055,32 @@ export class DaemonClientCore {
       ...(payload.guidance ? { guidance: payload.guidance } : {}),
       ...(payload.messageId ? { messageId: payload.messageId } : {}),
     };
+  }
+
+  async getAgentMessageDeliveryStatus(
+    input: SendMessageOptions & { agentId: string; text: string; messageId: string },
+  ) {
+    if (this.getLastServerInfoMessage()?.features?.messageDeliveryStatus !== true)
+      throw new Error("Update the Paseo host to check message delivery status.");
+    const requestId = this.createRequestId();
+    const message = this.codec.parseInbound({
+      ...input,
+      type: "agent.message.get_delivery_status.request",
+      requestId,
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      options: { skipQueue: true },
+      select: (msg) =>
+        msg.type === "agent.message.get_delivery_status.response" &&
+        msg.payload.requestId === requestId
+          ? msg.payload
+          : null,
+    });
+    if (payload.error || payload.status === null)
+      throw new Error(payload.error ?? "Could not check message delivery");
+    return { status: payload.status, failure: payload.failure };
   }
 
   async switchAgentProvider(
@@ -5034,6 +5174,30 @@ export class DaemonClientCore {
     options?: SendMessageOptions,
   ): Promise<AgentMessageReceipt> {
     return this.sendAgentMessage(agentId, text, options);
+  }
+
+  async reviewAgentPlan(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "agent.plan.review.request" }>,
+      "type" | "requestId"
+    >,
+  ): Promise<void> {
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.plan.review.response">(
+      {
+        message: { type: "agent.plan.review.request", ...input },
+        timeout: 180_000,
+      },
+    ).catch((error: unknown) => {
+      if (error instanceof DaemonConnectionError && error.code === "DAEMON_REQUEST_TIMEOUT") {
+        throw new Error(
+          "Could not confirm the plan review. Check the conversation before trying again.",
+        );
+      }
+      throw error;
+    });
+    if (payload.error) {
+      throw new Error(payload.error);
+    }
   }
 
   async rewindAgent(

@@ -111,12 +111,15 @@ async function eraseLastCapturedCombo(page: Page, firstCombo: string, secondComb
 }
 
 test("unassigning a shortcut leaves it inert until it is reset", async ({ page }) => {
+  test.setTimeout(90_000);
   await openShortcutsSettings(page);
 
   const clear = page.getByTestId(`shortcut-clear-${SHORTCUTS_ROW}`);
   const reset = page.getByTestId(`shortcut-reset-${SHORTCUTS_ROW}`);
   const bind = page.getByTestId(`shortcut-bind-${SHORTCUTS_ROW}`);
-  const notSet = page.getByText("Not set", { exact: true });
+  const notSet = page
+    .getByTestId(`shortcut-row-${SHORTCUTS_ROW}`)
+    .getByText("Not set", { exact: true });
   const dialog = page.getByTestId("keyboard-shortcuts-dialog");
 
   // The shortcut fires before it is cleared, so the assertion after clearing

@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { SettingsCard, SettingsDetailRow } from "@/components/settings";
+import { ProjectLinksEntry } from "@/components/project-links-entry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useProjects, type ProjectHostError } from "@/hooks/use-projects";
 import { useProjectIcons } from "@/projects/icons";
@@ -22,7 +23,8 @@ interface HostProject {
 
 export default function ProjectsScreen({ serverId }: ProjectsScreenProps) {
   const { t } = useTranslation();
-  const { projects, hostErrors, isLoading } = useProjects();
+  const { projects, hostErrors, isLoading, projectLinkPlacements, projectLinkSuggestions } =
+    useProjects();
   const hostProjects = useMemo<HostProject[]>(
     () =>
       projects.flatMap((project) =>
@@ -48,25 +50,15 @@ export default function ProjectsScreen({ serverId }: ProjectsScreenProps) {
     projects: iconTargets,
   });
 
-  if (isLoading && hostProjects.length === 0) {
-    return (
-      <View style={styles.centered} testID="projects-list">
-        <LoadingSpinner size="large" color={styles.spinnerColor.color} />
-      </View>
-    );
-  }
-
-  if (hostProjects.length === 0) {
-    return (
-      <View style={styles.centered} testID="projects-list">
-        <Text style={styles.emptyText}>{t("sidebar.project.empty.title")}</Text>
-      </View>
-    );
-  }
-
   return (
-    <View testID="projects-list">
+    <View style={styles.list} testID="projects-list">
       {scopedErrors.length > 0 ? <HostErrorsBanner errors={scopedErrors} /> : null}
+      <ProjectLinksEntry
+        key={serverId}
+        serverId={serverId}
+        placements={projectLinkPlacements}
+        suggestions={projectLinkSuggestions}
+      />
       <SettingsCard>
         {hostProjects.map(({ project, host }) => (
           <ProjectRow
@@ -157,6 +149,9 @@ function ProjectRowIcon({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  list: {
+    gap: theme.spacing[3],
+  },
   centered: {
     flex: 1,
     alignItems: "center",
@@ -172,7 +167,6 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.border,
     borderRadius: theme.borderRadius.lg,
     padding: theme.spacing[3],
-    marginBottom: theme.spacing[3],
     gap: theme.spacing[1],
   },
   errorsBannerText: {
