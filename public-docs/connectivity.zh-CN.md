@@ -69,6 +69,12 @@ paseo daemon pair
 
 在提示时确认。Paseo 会打印二维码和配对链接。用手机上的 Paseo 扫描二维码，或在手机应用中选择 **粘贴配对链接**。
 
+### 自动发现的直连地址 {#learned-direct-connections}
+
+通过中继配对后，Paseo 会获取 daemon 正在监听的私有 IPv4 地址。应用将这些地址保存在同一台主机下，并与中继一起尝试连接。直连会先使用中继配对时获得的 daemon 密钥建立加密会话，再发送密码。daemon 切换网络时，直连地址会随之更新。移除中继连接时，也会移除通过该连接获取的地址。
+
+只有 TCP 监听器能在相应网络接口上接受连接时，daemon 才会报告局域网和 VPN 地址。仅监听回环地址时不会报告任何地址。绑定 Tailscale IP 时只报告该 IP。监听所有 IPv4 接口时，可能同时报告局域网和 VPN 地址。由于 `100.64.0.0/10` 网段本身无法识别 Tailscale，应用会将这些地址显示为直连地址。浏览器的安全规则可能阻止 HTTPS 页面连接到未加密的 WebSocket 地址，此时仍可通过中继连接。
+
 ## Tailscale {#tailscale}
 
 在 daemon 所在的机器和你的手机上安装 [Tailscale](https://tailscale.com/download)，并在两台设备上登录同一个 tailnet。
