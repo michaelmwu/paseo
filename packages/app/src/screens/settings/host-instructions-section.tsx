@@ -17,12 +17,26 @@ import {
 import { settingsStyles } from "@/styles/settings";
 import type { HostProfile } from "@/types/host-connection";
 
-const styles = StyleSheet.create({
-  footer: { justifyContent: "flex-end" },
-});
-const footerRow = [settingsStyles.row, styles.footer];
+const styles = StyleSheet.create((theme) => ({
+  field: {
+    paddingHorizontal: theme.spacing[4],
+    paddingVertical: theme.spacing[3],
+  },
+  review: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    padding: theme.spacing[4],
+    gap: theme.spacing[2],
+  },
+  detail: { flexGrow: 1, flexBasis: 220, gap: theme.spacing[1] },
+  title: { fontSize: theme.fontSize.base, color: theme.colors.foreground },
+  hint: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
+  footer: { flexDirection: "row", justifyContent: "flex-end" },
+}));
+const footerRow = [styles.field, styles.footer];
 const emptyOverrides: HostInstructionWorkspaceOverrides = [];
-const borderedRow = [settingsStyles.row, settingsStyles.rowBorder];
+const borderedRow = [styles.review, settingsStyles.rowBorder];
 
 type Directory = Awaited<ReturnType<DaemonClient["manageHostInstructions"]>>;
 interface Workspace {
@@ -40,7 +54,7 @@ export function HostInstructionsSection({ host }: { host: HostProfile }) {
       {client && connected && supported ? (
         <HostInstructionsForm key={host.serverId} host={host} client={client} />
       ) : (
-        <Text style={settingsStyles.rowHint}>
+        <Text style={styles.hint}>
           {t(
             connected ? "settings.host.instructions.update" : "settings.host.instructions.offline",
           )}
@@ -198,15 +212,15 @@ function HostInstructionsForm({ host, client }: { host: HostProfile; client: Dae
 
   return (
     <View style={settingsStyles.card} testID="host-instructions-section">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowHint}>{t("settings.host.instructions.help")}</Text>
-          <Text style={settingsStyles.rowHint}>{t("settings.host.instructions.trust")}</Text>
+      <View style={styles.field}>
+        <View style={styles.detail}>
+          <Text style={styles.hint}>{t("settings.host.instructions.help")}</Text>
+          <Text style={styles.hint}>{t("settings.host.instructions.trust")}</Text>
           {error ? <Text style={settingsStyles.rowError}>{error}</Text> : null}
         </View>
       </View>
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
+      <View style={styles.field}>
+        <View style={styles.detail}>
           <SelectField
             triggerTestID="host-instruction-source"
             label={t("settings.host.instructions.source")}
@@ -220,8 +234,8 @@ function HostInstructionsForm({ host, client }: { host: HostProfile; client: Dae
           />
         </View>
       </View>
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
+      <View style={styles.field}>
+        <View style={styles.detail}>
           <SelectField
             triggerTestID="host-instruction-policy"
             label={t("settings.host.instructions.policy")}
@@ -324,8 +338,8 @@ function WorkspaceOverrideFields({
 
   return (
     <>
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
+      <View style={styles.field}>
+        <View style={styles.detail}>
           <SelectField
             triggerTestID="host-instruction-workspace"
             label={t("settings.host.instructions.workspace")}
@@ -341,8 +355,8 @@ function WorkspaceOverrideFields({
         </View>
       </View>
       {workspaceId ? (
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
+        <View style={styles.field}>
+          <View style={styles.detail}>
             <SelectField
               label={t("settings.host.instructions.workspacePolicy")}
               placeholder={t("settings.host.instructions.inherit")}
@@ -357,10 +371,10 @@ function WorkspaceOverrideFields({
         </View>
       ) : null}
       {workspaceOverrides.length > 0 ? (
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
+        <View style={styles.field}>
+          <View style={styles.detail}>
             {workspaceOverrides.map((rule) => (
-              <Text key={rule.workspaceId} style={settingsStyles.rowHint}>
+              <Text key={rule.workspaceId} style={styles.hint}>
                 {workspaceOptions.find((entry) => entry.id === rule.workspaceId)?.label ??
                   rule.workspaceId}{" "}
                 · {t(`settings.host.instructions.${rule.policy}`)}
@@ -395,9 +409,9 @@ function InstructionGrantRow({
   );
   return (
     <View style={borderedRow}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{title}</Text>
-        <Text style={settingsStyles.rowHint}>
+      <View style={styles.detail}>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.hint}>
           {conversation} · {t(`settings.host.instructions.${grant.policy}`)}
         </Text>
       </View>
@@ -430,10 +444,10 @@ function InstructionRequestRow({
   );
   return (
     <View style={borderedRow}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{t("settings.host.instructions.pending")}</Text>
-        <Text style={settingsStyles.rowHint}>{title}</Text>
-        <Text selectable style={settingsStyles.rowTitle}>
+      <View style={styles.detail}>
+        <Text style={styles.title}>{t("settings.host.instructions.pending")}</Text>
+        <Text style={styles.hint}>{title}</Text>
+        <Text selectable style={styles.title}>
           {request.prompt}
         </Text>
       </View>
