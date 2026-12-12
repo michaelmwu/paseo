@@ -1,3 +1,8 @@
+import {
+  TERMINAL_AGENTS_TITLE,
+  TERMINAL_AGENT_HOOKS_HINT,
+  TERMINAL_AGENT_HOOKS_TITLE,
+} from "./terminal-agents-copy";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
@@ -50,6 +55,7 @@ import {
 import { ProviderList } from "@/provider-settings";
 import { openProviderSettings } from "@/navigation/settings-navigation";
 import { HostUsageSection } from "@/usage";
+import { HostInstructionsSection } from "./host-instructions-section";
 import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
 import { useSessionStore } from "@/stores/session-store";
 import { settingsStyles } from "@/styles/settings";
@@ -256,6 +262,7 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
     <View>
       <HostConnectionError serverId={serverId} />
       <ConnectedDevicesView serverId={serverId} />
+      <HostInstructionsSection host={host} />
     </View>
   );
 }
@@ -408,7 +415,13 @@ function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostDaemonPage({ serverId }: { serverId: string }) {
+export function HostDaemonPage({
+  serverId,
+  group,
+}: {
+  serverId: string;
+  group?: "status" | "runtime" | "danger";
+}) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const isLocalDaemon = useIsLocalDaemon(serverId);
@@ -419,18 +432,23 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <HostStatusBadges serverId={serverId} />
-      <HostConnectionError serverId={serverId} />
-
-      {isLocalDaemon ? <LocalDaemonSection /> : null}
-
-      {!isLocalDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
-
-      <HostAgentRuntimeSection serverId={serverId} />
-
-      <SettingsSection title={t("settings.host.daemon.dangerZone")}>
-        <RestartDaemonCard host={host} />
-      </SettingsSection>
+      {!group || group === "status" ? (
+        <>
+          <HostStatusBadges serverId={serverId} />
+          <HostConnectionError serverId={serverId} />
+          {isLocalDaemon ? (
+            <LocalDaemonSection />
+          ) : (
+            <UpdateDaemonCard key={host.serverId} host={host} />
+          )}
+        </>
+      ) : null}
+      {!group || group === "runtime" ? <HostAgentRuntimeSection serverId={serverId} /> : null}
+      {!group || group === "danger" ? (
+        <SettingsSection title={t("settings.host.daemon.dangerZone")}>
+          <RestartDaemonCard host={host} />
+        </SettingsSection>
+      ) : null}
     </View>
   );
 }
@@ -831,14 +849,11 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
 
   return (
     <SettingsCard testID="host-page-terminal-agent-hooks-card">
-      <SettingsRow
-        label="Enable terminal agent hooks"
-        hint="Get notifications and status from terminal agents. This installs hooks in your agent config files."
-      >
+      <SettingsRow label={TERMINAL_AGENT_HOOKS_TITLE} hint={TERMINAL_AGENT_HOOKS_HINT}>
         <Switch
           value={config?.enableTerminalAgentHooks === true}
           onValueChange={handleValueChange}
-          accessibilityLabel="Enable terminal agent hooks"
+          accessibilityLabel={TERMINAL_AGENT_HOOKS_TITLE}
           testID="host-page-terminal-agent-hooks-switch"
         />
       </SettingsRow>
@@ -1290,7 +1305,13 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostTerminalsPage({ serverId }: { serverId: string }) {
+export function HostTerminalsPage({
+  serverId,
+  group,
+}: {
+  serverId: string;
+  group?: "agents" | "profiles";
+}) {
   const host = useHostProfile(serverId);
 
   if (!host) {
@@ -1299,10 +1320,12 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <SettingsSection title="Terminal agents">
-        <EnableTerminalAgentHooksCard serverId={serverId} />
-      </SettingsSection>
-      <TerminalProfilesSection serverId={serverId} />
+      {!group || group === "agents" ? (
+        <SettingsSection title={TERMINAL_AGENTS_TITLE}>
+          <EnableTerminalAgentHooksCard serverId={serverId} />
+        </SettingsSection>
+      ) : null}
+      {!group || group === "profiles" ? <TerminalProfilesSection serverId={serverId} /> : null}
     </View>
   );
 }
