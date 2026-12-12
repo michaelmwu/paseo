@@ -294,7 +294,7 @@ describe("WorkspaceGitService metadata watch scoping", () => {
       upstreamRef: "origin/main",
       baseRefExact: "origin/main",
       comparisonBaseRef: "origin/main",
-      defaultBaseRef: "origin/main",
+      defaultBaseRef: "refs/remotes/origin/main",
     }));
     const getCheckoutRefDerivedState = vi.fn(
       async (_cwd: string, facts: CheckoutSnapshotFacts, current: unknown) => ({
@@ -668,6 +668,52 @@ describe("WorkspaceGitService metadata watch scoping", () => {
 
     expect(getCheckoutSnapshotFacts).not.toHaveBeenCalled();
     expect(getCheckoutRefDerivedState).not.toHaveBeenCalled();
+
+    // Atomic updates to an existing branch can also arrive as create events.
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "feat-a"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+    expect(getCalledCwds(getCheckoutSnapshotFacts)).toEqual([WORKTREE_A]);
+    expect(getCheckoutRefDerivedState).not.toHaveBeenCalled();
+
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "master"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+    expect(getCalledCwds(getCheckoutSnapshotFacts).sort()).toEqual([WORKTREE_A, WORKTREE_B].sort());
+  });
+
+  test("known loose branch deletions refresh dependents unless they can change the default", async () => {
+    const { watcher, service, getCheckoutSnapshotFacts, runGitFetch } = setupTwoWorktreeRepo({
+      initialRefs: new Map([
+        ["refs/heads/main", "123"],
+        ["refs/heads/feat-a", "111"],
+        ["refs/heads/feat-b", "222"],
+        ["refs/remotes/origin/main", "333"],
+      ]),
+    });
+    service.registerWorkspace({ cwd: WORKTREE_A }, vi.fn());
+    service.registerWorkspace({ cwd: WORKTREE_B }, vi.fn());
+    await settleInitialObservation(service, watcher, runGitFetch, true);
+
+    const repoWatcher = getWatcherRecordsForDirectory(watcher, GIT_DIR)[0];
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "feat-a"), type: "delete" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getCalledCwds(getCheckoutSnapshotFacts)).toEqual([WORKTREE_A]);
+
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "main"), type: "delete" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getCalledCwds(getCheckoutSnapshotFacts).sort()).toEqual([WORKTREE_A, WORKTREE_B].sort());
   });
 });
 
