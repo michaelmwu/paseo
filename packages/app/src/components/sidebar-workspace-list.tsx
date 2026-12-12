@@ -1,3 +1,10 @@
+import {
+  resolveSidebarJumpProject,
+  takeSidebarJump,
+  useSidebarJump,
+  type SidebarJump,
+} from "./sidebar/sidebar-jump";
+import { useRetainedPanelActive } from "./retained-panel";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import { SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
 import { SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
@@ -18,10 +25,10 @@ import {
   useMemo,
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   type ReactNode,
   type MutableRefObject,
-  type Ref,
   type ComponentProps,
   type PropsWithChildren,
 } from "react";
@@ -45,7 +52,8 @@ import Settings from "lucide-react-native/icons/settings";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash";
-import { DraggableList, type DraggableRenderItemInfo } from "./draggable-list";
+import { SidebarDraggableList } from "@/components/sidebar/sidebar-draggable-list";
+import type { DraggableRenderItemInfo } from "./draggable-list";
 import type { DraggableListDragHandleProps } from "./draggable-list.types";
 import {
   getHostRuntimeStore,
@@ -98,6 +106,9 @@ import {
   SidebarListExtentProvider,
   SidebarListScroll,
   useSidebarGroupReveal,
+  SidebarRowRevealContext,
+  createSidebarRowRevealStore,
+  useSidebarRevealRow,
 } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarArchivedGroup } from "@/sidebar-archived-group";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
@@ -873,6 +884,10 @@ function ProjectHeaderRow({
   removeProjectStatus = "idle",
   dragHandleProps,
 }: ProjectHeaderRowProps) {
+  const revealRow = useSidebarRevealRow(
+    `project:${project.viewKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
@@ -977,7 +992,7 @@ function ProjectHeaderRow({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        {...revealRow}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -1004,7 +1019,7 @@ function ProjectHeaderRow({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        {...revealRow}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -1110,6 +1125,10 @@ function WorkspaceRowInner({
     onPressIn: interaction.handlePressIn,
   });
 
+  const revealRow = useSidebarRevealRow(
+    `workspace:${workspace.workspaceKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
   const rowSelected = isSelectionMode ? isBulkSelected : selected;
   const accessibilityState = useMemo(
     () => (isSelectionMode ? { checked: isBulkSelected } : { selected }),
@@ -1145,7 +1164,7 @@ function WorkspaceRowInner({
           <View
             {...dragAttributes}
             {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+            {...revealRow}
             style={styles.workspaceRowContainer}
             {...hoverHandlers}
           >
@@ -1803,7 +1822,8 @@ function ProjectBlock({
           {manualSort ? (
             <>
               {leadingWorkspaceRow}
-              <DraggableList
+              <SidebarDraggableList
+                kind="workspace"
                 testID={`sidebar-workspace-list-${project.viewKey}`}
                 data={visibleWorkspaces}
                 keyExtractor={workspaceKeyExtractor}
@@ -1974,6 +1994,19 @@ function areProjectBlockSelectionsEqual(
 
 const MemoProjectBlock = memo(ProjectBlock, areProjectBlockPropsEqual);
 
+function resolveJumpProjectKey(
+  jump: SidebarJump | null,
+  projects: readonly SidebarProjectEntry[],
+  workspaceKey: string | null,
+): string | undefined {
+  if (!jump) return undefined;
+  if (jump.kind === "project") return resolveSidebarJumpProject(jump, projects)?.viewKey;
+  if (jump.key !== workspaceKey) return undefined;
+  return projects.find((project) =>
+    project.workspaces.some((row) => row.workspaceKey === workspaceKey),
+  )?.viewKey;
+}
+
 export function SidebarWorkspaceList({
   workspaceGroups,
   projectIconTargets,
@@ -1995,8 +2028,72 @@ export function SidebarWorkspaceList({
   dragGestureHostActive,
 }: SidebarWorkspaceListProps) {
   const pathname = usePathname();
+  const panelActive = useRetainedPanelActive();
+  const selection = useActiveWorkspaceSelection();
+  const workspaceKey = panelActive && selection ? activeWorkspaceSelectionKey(selection) : null;
+  const [revealStore] = useState(createSidebarRowRevealStore);
+  const pending = useSidebarJump((state) => state.pending);
+  const matchingWorkspace = pending?.kind === "workspace" && workspaceKey === pending.key;
+  const pinned =
+    matchingWorkspace && pinnedGroups.pinnedChats.some((row) => row.workspaceKey === workspaceKey);
+  const groupKey =
+    matchingWorkspace && !pinned && groupMode !== "project"
+      ? workspaceGroups.find((group) => group.rows.some((row) => row.workspaceKey === workspaceKey))
+          ?.key
+      : undefined;
+  const projectKey =
+    groupMode === "project"
+      ? resolveJumpProjectKey(pending, pinnedGroups.unpinnedProjects, pinned ? null : workspaceKey)
+      : undefined;
+  const expandSections = useCallback(() => {
+    const sections = useSidebarCollapsedSectionsStore.getState();
+    if (pinned) {
+      if (!sections.collapsedPinned) return false;
+      sections.togglePinnedCollapsed();
+      return true;
+    }
+    let expanded = false;
+    if (sections.collapsedWorkspaces) {
+      sections.toggleWorkspacesCollapsed();
+      expanded = true;
+    }
+    if (projectKey && sections.collapsedProjectKeys.has(projectKey)) {
+      sections.setProjectCollapsed(projectKey, false);
+      expanded = true;
+    }
+    if (groupKey && sections.collapsedWorkspaceGroupKeys.has(groupKey)) {
+      sections.toggleWorkspaceGroupCollapsed(groupKey);
+      expanded = true;
+    }
+    return expanded;
+  }, [pinned, groupKey, projectKey]);
+  useLayoutEffect(() => {
+    if (!panelActive) {
+      revealStore.setState({ request: null });
+      return;
+    }
+    if (!pending) return;
+    const accepted = takeSidebarJump(pending, revealStore, {
+      groupMode,
+      visibleWorkspaceKey: pinned || groupKey || projectKey ? workspaceKey : null,
+      projectKey,
+      expandIfClipped: pending.kind === "workspace" ? expandSections : undefined,
+    });
+    if (accepted && pending.kind === "project") expandSections();
+  }, [
+    pending,
+    panelActive,
+    groupMode,
+    revealStore,
+    workspaceKey,
+    pinned,
+    groupKey,
+    projectKey,
+    expandSections,
+  ]);
   const hosts = useHosts();
   // The height the list and Archived share: Archived may take half of it.
+  const [archivedOverlap, setArchivedOverlap] = useState(0);
   const [space, setSpace] = useState<number | null>(null);
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     setSpace(event.nativeEvent.layout.height);
@@ -2100,10 +2197,13 @@ export function SidebarWorkspaceList({
   // toast stage ends on Archived's top edge, so a toast never covers it.
   return (
     <View style={styles.container} onLayout={handleLayout}>
-      <SidebarListExtentProvider>
-        <View style={styles.listArea}>{content}</View>
+      <SidebarListExtentProvider bottomOverlap={archivedOverlap}>
+        <SidebarRowRevealContext.Provider value={revealStore}>
+          <View style={styles.listArea}>{content}</View>
+        </SidebarRowRevealContext.Provider>
         <SidebarArchivedGroup
           space={space}
+          onOverlapChange={setArchivedOverlap}
           hostBadgeByServerId={hostBadgeByServerId}
           onNavigate={onWorkspacePress}
         >
@@ -2615,7 +2715,8 @@ function ProjectModeList({
     projects.length === 0 ? (
       <SidebarProjectEmptyState onAddProject={onAddProject} onImportSession={onImportSession} />
     ) : (
-      <DraggableList
+      <SidebarDraggableList
+        kind="project"
         testID="sidebar-project-list"
         data={unpinnedProjects}
         keyExtractor={projectViewKeyExtractor}
@@ -2668,7 +2769,8 @@ function ProjectModeList({
             <SidebarSectionBody first="row" last={canTogglePinnedChats ? "link" : "row"}>
               {leadingPinnedChat ? renderLabelledRow(leadingPinnedChat) : null}
               {pinnedCollapsed ? null : (
-                <DraggableList
+                <SidebarDraggableList
+                  kind="workspace"
                   testID="sidebar-pinned-list"
                   data={visiblePinnedChats}
                   keyExtractor={workspaceKeyExtractor}

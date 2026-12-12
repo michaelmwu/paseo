@@ -1,3 +1,5 @@
+import { reconcileSidebarProjectFilters } from "./project-reveal";
+import { resolveSidebarJumpProject, useSidebarJump } from "./sidebar-jump";
 import { useTranslation } from "react-i18next";
 import React, { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import {
@@ -155,6 +157,16 @@ export function SidebarModelProvider({
     list.projects,
     visibleWorkspaceKeys,
   ]);
+  const projectJump = useSidebarJump((state) =>
+    state.pending?.kind === "project" ? state.pending : null,
+  );
+  useEffect(() => {
+    if (active === false || !projectJump || useSidebarJump.getState().pending !== projectJump)
+      return;
+    const target = resolveSidebarJumpProject(projectJump, list.projects);
+    if (target && !filteredProjects.some((project) => project.viewKey === target.viewKey))
+      reconcileSidebarProjectFilters(target.viewKey, list.projects, workspaceEntriesByKey);
+  }, [active, projectJump, filteredProjects, list.projects, workspaceEntriesByKey]);
   const pinnedKeys = usePinnedSidebarKeys(filteredProjects);
   const projectionInput = useMemo(
     () => ({
