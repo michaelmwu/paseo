@@ -1678,6 +1678,16 @@ async function assemblePaseoDaemon({
     createDirectoryWorkspace: createScheduleLocalWorkspaceExternal,
     createPaseoWorktreeWorkspace: createSchedulePaseoWorktreeExternal,
     archiveWorkspace: archiveScheduleWorkspaceExternal,
+    assertQuotaResumeAllowed: async (agent) => {
+      if (agent.workspaceId) {
+        const workspace = await workspaceRegistry.get(agent.workspaceId);
+        if (!workspace || workspace.archivedAt) throw new Error("The workspace is unavailable");
+        await assertWorkspaceAutomationAllowedForWorkspace(workspaceRegistry, agent.workspaceId);
+      }
+      if (await isCheckoutUntrusted(workspaceRegistry, agent.cwd)) {
+        throw new Error("Approve the workspace before scheduling a continuation");
+      }
+    },
   });
   // Only occurrences before recovery count as downtime. Later slots wait for plugin startup.
   await scheduleService.recover();

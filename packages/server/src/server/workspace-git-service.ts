@@ -60,7 +60,10 @@ import {
 import type { GitProcessPriority } from "../utils/git-process-scheduler.js";
 import { GitObservationPaths } from "./git-observation-paths.js";
 import { branchNameFromRef } from "../utils/worktree-metadata.js";
-import { CONVENTIONAL_DEFAULT_BRANCH_NAMES, type CheckoutBaseBranch } from "../utils/worktree-base-ref.js";
+import {
+  CONVENTIONAL_DEFAULT_BRANCH_NAMES,
+  type CheckoutBaseBranch,
+} from "../utils/worktree-base-ref.js";
 import { listPaseoWorktrees, type PaseoWorktreeInfo } from "../utils/worktree.js";
 import { READ_ONLY_GIT_ENV } from "./checkout-git-utils.js";
 import { classifyGitMetadataPath, getPrunedGitMetadataPaths } from "./git-metadata-event-rules.js";

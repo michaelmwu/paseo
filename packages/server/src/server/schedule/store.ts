@@ -103,6 +103,7 @@ function matchesNameAndTarget(
   const scheduleName = normalizeOptionalScheduleName(schedule.name);
   return (
     schedule.status !== "completed" &&
+    !schedule.quotaReset &&
     scheduleName !== null &&
     scheduleName === normalizeScheduleName(name) &&
     nameTargetIdentityKey(scheduleName, schedule.target) === nameTargetIdentityKey(name, target)
@@ -223,6 +224,17 @@ export class ScheduleStore {
   async create(schedule: Omit<StoredSchedule, "id">): Promise<StoredSchedule> {
     const created = StoredScheduleSchema.parse({ ...schedule, id: generateScheduleId() });
     return this.serializeScheduleMutation(created.id, async () => {
+      await this.write(created);
+      return created;
+    });
+  }
+
+  async createIfAbsent(id: string, schedule: Omit<StoredSchedule, "id">): Promise<StoredSchedule> {
+    this.filePath(id);
+    return this.serializeScheduleMutation(id, async () => {
+      const existing = await this.get(id);
+      if (existing) return existing;
+      const created = StoredScheduleSchema.parse({ ...schedule, id });
       await this.write(created);
       return created;
     });
