@@ -451,6 +451,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);
     },
+    canSteerDeferredTurn: inner.canSteerDeferredTurn?.bind(inner),
     subscribe: (callback) => inner.subscribe((event) => callback(mapStreamEvent(provider, event))),
     async *streamHistory() {
       for await (const event of inner.streamHistory()) {
@@ -462,9 +463,11 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     getCurrentMode: () => inner.getCurrentMode(),
     setMode: (modeId) => inner.setMode(modeId),
     getPendingPermissions: () => inner.getPendingPermissions(),
-    respondToPermission: (requestId, response) => inner.respondToPermission(requestId, response),
+    respondToPermission: (requestId, response, options) =>
+      inner.respondToPermission(requestId, response, options),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),
     interrupt: () => inner.interrupt(),
+    hasPendingInterruptRecovery: inner.hasPendingInterruptRecovery?.bind(inner),
     forceInterrupt: inner.forceInterrupt?.bind(inner),
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
     close: () => inner.close(),
@@ -530,6 +533,7 @@ function wrapClientProvider(
       return inner.capabilities;
     },
     catalogRefresh: inner.catalogRefresh,
+    readsHistoryWithoutSideEffects: inner.readsHistoryWithoutSideEffects,
     supportsLaunchWrap,
     createSession: async (config, launchContext, options) =>
       wrapSessionProvider(

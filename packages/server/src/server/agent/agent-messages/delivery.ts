@@ -1,3 +1,4 @@
+import { messageFingerprint } from "../../message-receipts/fingerprint.js";
 import {
   AgentTurnBusyError,
   AgentTurnChangedError,
@@ -15,6 +16,7 @@ import type {
   AgentPromptContentBlock,
   AgentPromptInput,
   AgentTimelineItem,
+  SubmittedMessageFingerprint,
 } from "../agent-sdk-types.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
 import { envelopeMessage, prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
@@ -117,6 +119,7 @@ interface Inbox {
 interface DispatchRequest {
   recipientId: string;
   messageIds: readonly string[];
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   /** Per-message uploaded images so multi-row batches keep each image on the row that owns it. */
@@ -164,6 +167,7 @@ interface JoinedPrompt {
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   messageId?: string;
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   sessionMode?: string;
   unarchive: boolean;
 }
@@ -184,10 +188,12 @@ interface Dependencies {
   ) => Promise<void>;
   /** Includes admitted starts and provider turns, including compaction. */
   isRunning?: (recipientId: string) => boolean;
+  /** A running recipient that can accept a queued prompt without interrupting its turn. */
+  canSteerDeferredTurn?: (recipientId: string) => boolean;
   /** The recipient's provider can take a message into a running turn. */
   canSteer?: (recipientId: string) => boolean;
   hasPendingPermission?: (recipientId: string) => boolean;
-  /** Notify when recipient state changes; admission still checks whether it is idle. */
+  /** Notify when recipient state changes; dispatch still checks current turn readiness. */
   subscribe?: (listener: (recipientId: string) => void) => () => void;
   /** Notify before a recipient's turn is stopped with no prompt replacing it. */
   onStop?: (listener: (recipientId: string) => void) => () => void;
@@ -493,6 +499,16 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     dependencies.canSteer ? dependencies.canSteer(recipientId) : true;
   const isHeld = (recipientId: string): boolean => inboxes.get(recipientId)?.phase === "held";
 
+  /** The mode group that leaves next. Later groups stay queued for the turn ends that follow. */
+  const headGroup = (messages: Admitted[]): Admitted[] =>
+    modeGroups(messages.filter(isQueued))[0] ?? [];
+
+  /** Guarded steers keep the current provider and mode; switches and mode changes wait for idle. */
+  const canSteerDeferred = (recipientId: string, group: Admitted[]): boolean =>
+    group.length > 0 &&
+    !group.some((message) => message.sessionMode || message.providerSwitch) &&
+    Boolean(dependencies.canSteerDeferredTurn?.(recipientId));
+
   function report(error: unknown, recipientId: string, messageIds: readonly string[] = []): void {
     dependencies.onError(error, { recipientId, messageIds });
   }
@@ -571,6 +587,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       prompt: formatBatch(batch),
       uploadedImages: uploadedImagesOf(batch),
       uploadedImagesByMessageId: uploadedImagesByMessageIdOf(batch),
+      submittedMessages: batch.map(({ message, resolved }) => ({
+        clientMessageId: message.id,
+        promptFingerprint: messageFingerprint(resolved.prompt),
+      })),
       // A batch that waited for the turn to end is dispatched idle-only, so it never steers.
       activeTurnBehavior: resolvedBehavior,
       replaceRunning: !idleOnly && (resolvedBehavior === "interrupt" || allowReplace),
@@ -950,8 +970,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   }
 
   /**
-   * Move the queue forward: a steer or an interrupt takes it now, a closed window once the turn
-   * has ended.
+   * Move the queue forward: a steer or an interrupt takes it now. A closed window releases
+   * when the recipient is idle or can accept a guarded steer into a passive deferred turn.
    * `ahead` is what was admitted before this step got in line; it leaves later messages alone.
    */
   async function advance(
@@ -974,12 +994,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const running = (): boolean => waiting() && isRunning(recipientId);
     if (running())
       await offerOutOfBand(recipientId, beforeSwitch(ahead), stopped, running, onDispatched);
-    // Later mode groups stay queued for the turn ends that follow.
-    if (waiting() && !isRunning(recipientId))
-      await deliver(recipientId, modeGroups(ahead.filter(isQueued))[0] ?? [], stopped, {
-        idleOnly: true,
-        onDispatched,
-      });
+    const group = headGroup(ahead);
+    if (waiting() && (!isRunning(recipientId) || canSteerDeferred(recipientId, group))) {
+      await deliver(recipientId, group, stopped, { idleOnly: true, onDispatched });
+    }
   }
 
   /**
@@ -1032,7 +1050,13 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         canInterruptOrDirectSteer(message) || (isUrgent(message) && canSteer(recipientId)),
     );
     const hasOfferable = Boolean(dependencies.tryRunOutOfBand) && inbox.messages.some(isOfferable);
-    if (running && !hasOfferable && !hasSteerableUrgent) return;
+    if (
+      running &&
+      !hasOfferable &&
+      !hasSteerableUrgent &&
+      !canSteerDeferred(recipientId, headGroup(inbox.messages))
+    )
+      return;
     nudge(recipientId, inbox);
   }
 
@@ -1187,6 +1211,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       prompt: own.prompt,
       uploadedImages: direct.uploadedImages ?? [],
       messageId: own.messageId,
+      submittedMessages: own.messageId
+        ? [{ clientMessageId: own.messageId, promptFingerprint: messageFingerprint(direct.prompt) }]
+        : [],
       sessionMode: direct.sessionMode,
       unarchive: direct.unarchive !== false,
     };
@@ -1480,16 +1507,18 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           }
           resolve(result);
           const mayReopenHeld = !direct.resumesTurn && !isCommand(direct.prompt);
-          if (mayReopenHeld && hasHeldMessages() && result.disposition === "turn_started") {
-            try {
-              await (dependencies.awaitStart?.(recipientId, result.started) ?? result.started);
-            } catch {
-              return;
-            }
+          if (!mayReopenHeld) return;
+          if (hasHeldMessages() && result.disposition === "turn_started") {
+            const started =
+              dependencies.awaitStart?.(recipientId, result.started) ?? result.started;
+            // A rescue interrupt must reach the recipient even while this start is pending.
+            void started.then(
+              () => run(recipientId, () => reopenHeld(recipientId, stopped)),
+              () => undefined,
+            );
+            return;
           }
-          if (mayReopenHeld) {
-            await reopenHeld(recipientId, stopped);
-          }
+          await reopenHeld(recipientId, stopped);
         });
       });
     },

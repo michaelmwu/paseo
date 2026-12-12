@@ -1,4 +1,4 @@
-import { Text, View } from "react-native";
+import { Text, View, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import {
   SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE,
@@ -8,7 +8,10 @@ import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+
+const stickyPosition = { position: "sticky", top: 0 } as unknown as ViewStyle;
 
 /**
  * The Workspaces section header. It carries the display menu, which is the way back out of a
@@ -16,11 +19,19 @@ import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sec
  * above it in the list and the nav separator already draws the line; `peek` is as on
  * `SidebarSectionHeader`.
  */
-export function WorkspacesSectionHeader({ ruled, peek }: { ruled: boolean; peek: boolean }) {
+export function WorkspacesSectionHeader({
+  ruled,
+  peek,
+  sticky = false,
+}: {
+  ruled: boolean;
+  peek: boolean;
+  sticky?: boolean;
+}) {
   const isCompact = useIsCompactFormFactor();
   const collapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedWorkspaces);
   const toggle = useSidebarCollapsedSectionsStore((state) => state.toggleWorkspacesCollapsed);
-  return (
+  const header = (
     <SidebarSectionHeader
       title="Workspaces"
       collapsed={collapsed}
@@ -31,6 +42,11 @@ export function WorkspacesSectionHeader({ ruled, peek }: { ruled: boolean; peek:
       testID="sidebar-workspaces-section-header"
       actions={isCompact ? undefined : displayMenuAction}
     />
+  );
+  return isWeb && sticky ? (
+    <View style={[styles.stickySurface, stickyPosition]}>{header}</View>
+  ) : (
+    header
   );
 }
 
@@ -53,6 +69,12 @@ function DisplayMenuAction() {
 const displayMenuAction = <DisplayMenuAction />;
 
 const styles = StyleSheet.create((theme) => ({
+  stickySurface: {
+    zIndex: 1,
+    marginHorizontal: -theme.spacing[2],
+    paddingHorizontal: theme.spacing[2],
+    backgroundColor: theme.colors.surfaceSidebar,
+  },
   railSlot: sectionActionSlot(SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE),
   tooltipText: {
     fontSize: theme.fontSize.base,
