@@ -2101,22 +2101,22 @@ export function SidebarWorkspaceList({
   // from its More sheet instead, and its toasts end above the controls floating over the list.
   return (
     <SidebarProjectLinksProvider>
-    <View style={styles.container} onLayout={handleLayout}>
-      <View style={styles.listArea}>{content}</View>
-      {isCompact ? (
-        <View style={toastAreaStyle} pointerEvents="box-none">
-          <SidebarToastStage />
-        </View>
-      ) : (
-        <SidebarArchivedGroup
-          space={space}
-          hostBadgeByServerId={hostBadgeByServerId}
-          onNavigate={onWorkspacePress}
-        >
-          <SidebarToastStage />
-        </SidebarArchivedGroup>
-      )}
-    </View>
+      <View style={styles.container} onLayout={handleLayout}>
+        <View style={styles.listArea}>{content}</View>
+        {isCompact ? (
+          <View style={toastAreaStyle} pointerEvents="box-none">
+            <SidebarToastStage />
+          </View>
+        ) : (
+          <SidebarArchivedGroup
+            space={space}
+            hostBadgeByServerId={hostBadgeByServerId}
+            onNavigate={onWorkspacePress}
+          >
+            <SidebarToastStage />
+          </SidebarArchivedGroup>
+        )}
+      </View>
     </SidebarProjectLinksProvider>
   );
 }

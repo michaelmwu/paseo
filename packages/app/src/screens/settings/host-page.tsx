@@ -849,10 +849,7 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
 
   return (
     <SettingsCard testID="host-page-terminal-agent-hooks-card">
-      <SettingsRow
-        label={TERMINAL_AGENT_HOOKS_TITLE}
-        hint={TERMINAL_AGENT_HOOKS_HINT}
-      >
+      <SettingsRow label={TERMINAL_AGENT_HOOKS_TITLE} hint={TERMINAL_AGENT_HOOKS_HINT}>
         <Switch
           value={config?.enableTerminalAgentHooks === true}
           onValueChange={handleValueChange}

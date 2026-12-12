@@ -31,7 +31,9 @@ test("workspace grouping and sort are accessible in compact Sidebar settings", a
   await expect(page.getByRole("button", { name: "Workspace sort: Manual" })).toBeEnabled();
 });
 
-test("display preferences and workspace kebabs open action sheets on compact layouts", async ({ page }) => {
+test("display preferences and workspace kebabs open action sheets on compact layouts", async ({
+  page,
+}) => {
   const seeded = await seedWorkspace({ repoPrefix: "sidebar-mobile-menu-sheet-" });
   const secondProject = await seedWorkspace({ repoPrefix: "sidebar-mobile-menu-filter-" });
 
