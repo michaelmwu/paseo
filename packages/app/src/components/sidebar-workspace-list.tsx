@@ -2738,9 +2738,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: 2,
     flex: 1,
   },
-  fixedWorkspacesHeader: {
-    paddingHorizontal: theme.spacing[2],
-  },
   listArea: {
     flex: 1,
     minHeight: 0,

@@ -1,4 +1,4 @@
-import { Text, View, type ViewStyle } from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import {
   SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE,
@@ -10,8 +10,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 
-const stickyPosition = { position: "sticky", top: 0 } as unknown as ViewStyle;
-
 /**
  * The Workspaces section header. It carries the display menu, which is the way back out of a
  * filter, so a list that a filter emptied still shows it. `ruled` is false when nothing sits
@@ -22,7 +20,7 @@ export function WorkspacesSectionHeader({ ruled, peek }: { ruled: boolean; peek:
   const isCompact = useIsCompactFormFactor();
   const collapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedWorkspaces);
   const toggle = useSidebarCollapsedSectionsStore((state) => state.toggleWorkspacesCollapsed);
-  const header = (
+  return (
     <SidebarSectionHeader
       title="Workspaces"
       collapsed={collapsed}
@@ -33,11 +31,6 @@ export function WorkspacesSectionHeader({ ruled, peek }: { ruled: boolean; peek:
       testID="sidebar-workspaces-section-header"
       actions={isCompact ? undefined : displayMenuAction}
     />
-  );
-  return isWeb && sticky ? (
-    <View style={[styles.stickySurface, stickyPosition]}>{header}</View>
-  ) : (
-    header
   );
 }
 

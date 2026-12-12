@@ -1234,9 +1234,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: 2,
     flex: 1,
   },
-  fixedWorkspacesHeader: {
-    paddingHorizontal: theme.spacing[2],
-  },
   statusWorkspaceListContainer: {},
   statusGroupLeadingVisualSlot: {
     position: "relative",
