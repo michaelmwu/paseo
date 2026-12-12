@@ -20,7 +20,11 @@ import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { appVisitHistory } from "@/navigation/app-visit-history";
-import { useHostRuntimeConnectionStatus, useHosts } from "@/runtime/host-runtime";
+import {
+  useHostRuntimeClient,
+  useHostRuntimeConnectionStatus,
+  useHosts,
+} from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { usePluginHostNavigation } from "./host-navigation";
@@ -215,6 +219,7 @@ export function PluginSurfaceScreenView({
     () => resolvePluginSurfaceContribution(plugin, identity),
     [identity, plugin],
   );
+  const client = useHostRuntimeClient(serverId);
   const available = Boolean(surface && client);
   useLayoutEffect(() => {
     if (focused && available && identity) {

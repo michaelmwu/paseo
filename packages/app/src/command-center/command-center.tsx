@@ -1348,7 +1348,6 @@ function MessageResultContent({ result }: { result: CommandCenterMessageResult }
             testID="command-center-message-preview"
           />
           <SubtitleWithTimestamp
-            query=""
             subtitle={result.subtitle}
             activityAt={result.activityAt}
             testID="command-center-message-subtitle"
@@ -1608,10 +1607,10 @@ export function CommandCenter() {
         onChangeQuery={state.setQuery}
         onSubmit={submit}
         onClose={state.close}
-        loading={state.fileSearchLoading}
+        loading={state.searchLoading}
       />
     ),
-    [inputRef, state.close, state.fileSearchLoading, state.query, state.setQuery, submit],
+    [inputRef, state.close, state.searchLoading, state.query, state.setQuery, submit],
   );
   const placeholder = state.activeSublist?.placeholder ?? t(TAB_PLACEHOLDER_KEYS[state.tab]);
 
