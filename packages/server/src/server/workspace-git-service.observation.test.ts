@@ -294,7 +294,7 @@ describe("WorkspaceGitService metadata watch scoping", () => {
       upstreamRef: "origin/main",
       baseRefExact: "origin/main",
       comparisonBaseRef: "origin/main",
-      defaultBaseRef: "origin/main",
+      defaultBaseRef: "refs/remotes/origin/main",
     }));
     const getCheckoutRefDerivedState = vi.fn(
       async (_cwd: string, facts: CheckoutSnapshotFacts, current: unknown) => ({
@@ -312,7 +312,17 @@ describe("WorkspaceGitService metadata watch scoping", () => {
       if (args[0] === "rev-parse" && args.includes("--git-common-dir")) {
         return { stdout: `${GIT_DIR}\n`, stderr: "", truncated: false, exitCode: 0, signal: null };
       }
-      if (args[0] === "for-each-ref") {
+      if (args[0] === "for-each-ref" && args[1] === "--format=%(refname)") {
+        const localRefs = [...initialRefs.keys()].filter((ref) => ref.startsWith("refs/heads/"));
+        return {
+          stdout: localRefs.join("\n"),
+          stderr: "",
+          truncated: false,
+          exitCode: 0,
+          signal: null,
+        };
+      }
+      if (args[0] === "for-each-ref" && args[1] === "--format=%(refname)%00%(objectname)") {
         return {
           stdout: (await options?.currentForEachRefOutput?.()) ?? "",
           stderr: "",
@@ -555,37 +565,31 @@ describe("WorkspaceGitService metadata watch scoping", () => {
   });
 
   test("non-seed packed-refs batch arriving while seed-only packed-refs resolution is in flight is not dropped", async () => {
-    let resolveForEachRef: ((output: string) => void) | null = null;
-    let forEachRefCalls = 0;
+    const seedSnapshot = createDeferred<string>();
     const postBatch2Stdout = [
       "refs/heads/feat-a\u0000112",
       "refs/heads/feat-b\u0000222",
       "refs/remotes/origin/main\u0000333",
       "refs/tags/v1.0\u0000999",
     ].join("\n");
+    const readPackedRefs = vi
+      .fn((): string | Promise<string> => `${postBatch2Stdout}\n`)
+      .mockImplementationOnce(() => seedSnapshot.promise);
 
-    const { watcher, service, getCheckoutSnapshotFacts, getCheckoutRefDerivedState, runGitFetch } =
-      setupTwoWorktreeRepo({
-        initialRefs: new Map<string, string>([
-          ["refs/heads/feat-a", "111"],
-          ["refs/heads/feat-b", "222"],
-          ["refs/remotes/origin/main", "333"],
-          ["refs/tags/v1.0", "999"],
-        ]),
-        currentForEachRefOutput: () => {
-          forEachRefCalls += 1;
-          if (forEachRefCalls === 1) {
-            return new Promise<string>((resolve) => {
-              resolveForEachRef = resolve;
-            });
-          }
-          return `${postBatch2Stdout}\n`;
-        },
-      });
+    const { watcher, service, getCheckoutSnapshotFacts, runGitFetch } = setupTwoWorktreeRepo({
+      initialRefs: new Map<string, string>([
+        ["refs/heads/feat-a", "111"],
+        ["refs/heads/feat-b", "222"],
+        ["refs/remotes/origin/main", "333"],
+        ["refs/tags/v1.0", "999"],
+      ]),
+      currentForEachRefOutput: readPackedRefs,
+    });
 
     service.registerWorkspace({ cwd: WORKTREE_A }, vi.fn());
     service.registerWorkspace({ cwd: WORKTREE_B }, vi.fn());
     await settleInitialObservation(service, watcher, runGitFetch, true);
+    expect(readPackedRefs).not.toHaveBeenCalled();
 
     const repoWatcher = getWatcherRecordsForDirectory(watcher, GIT_DIR)[0];
     expect(repoWatcher).toBeDefined();
@@ -599,22 +603,27 @@ describe("WorkspaceGitService metadata watch scoping", () => {
     await flushPromises();
     await vi.advanceTimersByTimeAsync(1_000);
     await flushPromises();
-    expect(resolveForEachRef).not.toBeNull();
+    expect(readPackedRefs).toHaveBeenCalledTimes(1);
 
     getCheckoutSnapshotFacts.mockClear();
-    getCheckoutRefDerivedState.mockClear();
 
     // Batch 2 arrives with a packed-refs update (seedOnly=false) while Pass 1 is still in flight.
     repoWatcher?.callback(null, [{ path: path.join(GIT_DIR, "packed-refs"), type: "update" }]);
     await flushPromises();
+    expect(readPackedRefs).toHaveBeenCalledTimes(1);
 
     // Pass 1 observes the post-Batch-2 snapshot (feat-a moved 111 -> 112).
-    resolveForEachRef?.(`${postBatch2Stdout}\n`);
+    seedSnapshot.resolve(`${postBatch2Stdout}\n`);
     await flushPromises();
     await vi.advanceTimersByTimeAsync(1_000);
     await flushPromises();
 
+    expect(readPackedRefs).toHaveBeenCalledTimes(2);
     expect(getCalledCwds(getCheckoutSnapshotFacts)).toEqual([WORKTREE_A]);
+    expect(service.getMetrics()).toMatchObject({
+      workspaceObservationSetupInFlightCount: 0,
+      workspaceRefreshInFlightCount: 0,
+    });
   });
 
   test("mixed metadata batch keeps sibling worktrees on narrow refs scope", async () => {
@@ -668,6 +677,52 @@ describe("WorkspaceGitService metadata watch scoping", () => {
 
     expect(getCheckoutSnapshotFacts).not.toHaveBeenCalled();
     expect(getCheckoutRefDerivedState).not.toHaveBeenCalled();
+
+    // Atomic updates to an existing branch can also arrive as create events.
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "feat-a"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+    expect(getCalledCwds(getCheckoutSnapshotFacts)).toEqual([WORKTREE_A]);
+    expect(getCheckoutRefDerivedState).not.toHaveBeenCalled();
+
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "master"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+    expect(getCalledCwds(getCheckoutSnapshotFacts).sort()).toEqual([WORKTREE_A, WORKTREE_B].sort());
+  });
+
+  test("known loose branch deletions refresh dependents unless they can change the default", async () => {
+    const { watcher, service, getCheckoutSnapshotFacts, runGitFetch } = setupTwoWorktreeRepo({
+      initialRefs: new Map([
+        ["refs/heads/main", "123"],
+        ["refs/heads/feat-a", "111"],
+        ["refs/heads/feat-b", "222"],
+        ["refs/remotes/origin/main", "333"],
+      ]),
+    });
+    service.registerWorkspace({ cwd: WORKTREE_A }, vi.fn());
+    service.registerWorkspace({ cwd: WORKTREE_B }, vi.fn());
+    await settleInitialObservation(service, watcher, runGitFetch, true);
+
+    const repoWatcher = getWatcherRecordsForDirectory(watcher, GIT_DIR)[0];
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "feat-a"), type: "delete" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getCalledCwds(getCheckoutSnapshotFacts)).toEqual([WORKTREE_A]);
+
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "main"), type: "delete" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getCalledCwds(getCheckoutSnapshotFacts).sort()).toEqual([WORKTREE_A, WORKTREE_B].sort());
   });
 });
 
