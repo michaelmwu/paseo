@@ -219,10 +219,16 @@ import { withTimeout } from "../utils/promise-timeout.js";
 import { isHostnameAllowed, type HostnamesConfig } from "./hostnames.js";
 import {
   createRequireBearerMiddleware,
+  extractHttpBearerToken,
   resolveAgentMcpCaller,
   type DaemonAuthConfig,
 } from "./auth.js";
 import { AgentMcpTokenRegistry } from "./agent/mcp-token-registry.js";
+import {
+  canReadLoopPresence,
+  UNKNOWN_LOOP_PRESENCE,
+  type LoopPresenceConfig,
+} from "./loop-presence.js";
 import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
 import { deleteLocalCredential, writeLocalCredential } from "./local-credential.js";
 import { createWebUiMiddleware } from "./web-ui.js";
@@ -424,6 +430,7 @@ export interface PaseoDaemonConfig {
   };
   appBaseUrl?: string;
   auth?: DaemonAuthConfig;
+  loopPresence?: LoopPresenceConfig;
   openai?: PaseoOpenAIConfig;
   speech?: PaseoSpeechConfig;
   voiceLlmProvider?: AgentProvider | null;
@@ -939,6 +946,22 @@ async function assemblePaseoDaemon({
     managedByEnv: passwordStore.getStatus().managedByEnv,
     passwordStore,
   };
+  const loopPresence = config.loopPresence;
+  if (loopPresence) {
+    app.get("/api/loop-presence", (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      if (
+        !passwordStore.getStatus().configured ||
+        !isLoopbackRemoteAddress(req.socket.remoteAddress) ||
+        req.get("origin") !== undefined ||
+        !canReadLoopPresence(loopPresence, extractHttpBearerToken(req.get("authorization")))
+      ) {
+        res.status(404).end();
+        return;
+      }
+      res.json(wsServer?.getLoopPresence() ?? UNKNOWN_LOOP_PRESENCE);
+    });
+  }
   app.use(
     createRequireBearerMiddleware(daemonAuth, (context) => {
       logger.warn(context, "Rejected HTTP request with invalid daemon password");
@@ -1655,6 +1678,16 @@ async function assemblePaseoDaemon({
     createDirectoryWorkspace: createScheduleLocalWorkspaceExternal,
     createPaseoWorktreeWorkspace: createSchedulePaseoWorktreeExternal,
     archiveWorkspace: archiveScheduleWorkspaceExternal,
+    assertQuotaResumeAllowed: async (agent) => {
+      if (agent.workspaceId) {
+        const workspace = await workspaceRegistry.get(agent.workspaceId);
+        if (!workspace || workspace.archivedAt) throw new Error("The workspace is unavailable");
+        await assertWorkspaceAutomationAllowedForWorkspace(workspaceRegistry, agent.workspaceId);
+      }
+      if (await isCheckoutUntrusted(workspaceRegistry, agent.cwd)) {
+        throw new Error("Approve the workspace before scheduling a continuation");
+      }
+    },
   });
   // Only occurrences before recovery count as downtime. Later slots wait for plugin startup.
   await scheduleService.recover();
@@ -2172,6 +2205,7 @@ async function assemblePaseoDaemon({
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
                 hostInstructions,
+                loopPresenceClientIds: loopPresence?.clientIds,
               },
               workspaceAutoName,
               workspaceRuntimeStore,

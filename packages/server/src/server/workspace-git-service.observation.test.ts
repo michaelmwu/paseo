@@ -294,7 +294,7 @@ describe("WorkspaceGitService metadata watch scoping", () => {
       upstreamRef: "origin/main",
       baseRefExact: "origin/main",
       comparisonBaseRef: "origin/main",
-      defaultBaseRef: "origin/main",
+      defaultBaseRef: "refs/remotes/origin/main",
     }));
     const getCheckoutRefDerivedState = vi.fn(
       async (_cwd: string, facts: CheckoutSnapshotFacts, current: unknown) => ({
@@ -556,7 +556,7 @@ describe("WorkspaceGitService metadata watch scoping", () => {
 
   test("non-seed packed-refs batch arriving while seed-only packed-refs resolution is in flight is not dropped", async () => {
     let resolveForEachRef: ((output: string) => void) | null = null;
-    let forEachRefCalls = 0;
+    let deferPackedRefsRead = false;
     const postBatch2Stdout = [
       "refs/heads/feat-a\u0000112",
       "refs/heads/feat-b\u0000222",
@@ -573,8 +573,8 @@ describe("WorkspaceGitService metadata watch scoping", () => {
           ["refs/tags/v1.0", "999"],
         ]),
         currentForEachRefOutput: () => {
-          forEachRefCalls += 1;
-          if (forEachRefCalls === 1) {
+          if (!deferPackedRefsRead) return `${postBatch2Stdout.replace("112", "111")}\n`;
+          if (!resolveForEachRef) {
             return new Promise<string>((resolve) => {
               resolveForEachRef = resolve;
             });
@@ -589,6 +589,8 @@ describe("WorkspaceGitService metadata watch scoping", () => {
 
     const repoWatcher = getWatcherRecordsForDirectory(watcher, GIT_DIR)[0];
     expect(repoWatcher).toBeDefined();
+
+    deferPackedRefsRead = true;
 
     // Batch 1 includes a non-packed structural event (tag create) alongside packed-refs,
     // so triggerPackedRefsResolution starts in seedOnly=true while for-each-ref stays in flight.
@@ -668,6 +670,52 @@ describe("WorkspaceGitService metadata watch scoping", () => {
 
     expect(getCheckoutSnapshotFacts).not.toHaveBeenCalled();
     expect(getCheckoutRefDerivedState).not.toHaveBeenCalled();
+
+    // Atomic updates to an existing branch can also arrive as create events.
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "feat-a"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+    expect(getCalledCwds(getCheckoutSnapshotFacts)).toEqual([WORKTREE_A]);
+    expect(getCheckoutRefDerivedState).not.toHaveBeenCalled();
+
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "master"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+    expect(getCalledCwds(getCheckoutSnapshotFacts).sort()).toEqual([WORKTREE_A, WORKTREE_B].sort());
+  });
+
+  test("known loose branch deletions refresh dependents unless they can change the default", async () => {
+    const { watcher, service, getCheckoutSnapshotFacts, runGitFetch } = setupTwoWorktreeRepo({
+      initialRefs: new Map([
+        ["refs/heads/main", "123"],
+        ["refs/heads/feat-a", "111"],
+        ["refs/heads/feat-b", "222"],
+        ["refs/remotes/origin/main", "333"],
+      ]),
+    });
+    service.registerWorkspace({ cwd: WORKTREE_A }, vi.fn());
+    service.registerWorkspace({ cwd: WORKTREE_B }, vi.fn());
+    await settleInitialObservation(service, watcher, runGitFetch, true);
+
+    const repoWatcher = getWatcherRecordsForDirectory(watcher, GIT_DIR)[0];
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "feat-a"), type: "delete" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getCalledCwds(getCheckoutSnapshotFacts)).toEqual([WORKTREE_A]);
+
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "main"), type: "delete" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getCalledCwds(getCheckoutSnapshotFacts).sort()).toEqual([WORKTREE_A, WORKTREE_B].sort());
   });
 });
 

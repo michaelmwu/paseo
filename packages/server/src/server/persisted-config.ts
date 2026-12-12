@@ -1,3 +1,4 @@
+import { LoopPresenceEnrollmentSchema } from "./loop-presence.js";
 import { readFile } from "node:fs/promises";
 import { PluginRegistriesSchema } from "@getpaseo/protocol/plugin-registry";
 import { existsSync, readFileSync } from "node:fs";
@@ -373,6 +374,7 @@ export const PersistedConfigSchema = z
             "Deprecated and ignored. Removed in favor of tunnel providers such as Cloudflare Tunnel and Tailscale Funnel.",
           ),
         auth: DaemonAuthSchema.optional(),
+        loopPresence: LoopPresenceEnrollmentSchema.optional(),
       })
       .strict()
       .transform(({ allowedHosts, ...daemon }) => {

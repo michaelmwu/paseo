@@ -1254,6 +1254,7 @@ export interface CreateScheduleOptions {
   expiresAt?: string;
   runOnCreate?: boolean;
   requestId?: string;
+  quotaResetMessageId?: string;
 }
 export interface InspectScheduleOptions {
   id: string;
@@ -3072,6 +3073,9 @@ export class DaemonClientCore {
     focusedAgentId: string | null;
     focusedTerminalId?: string | null;
     lastActivityAt: string;
+    lastInputAt?: string;
+    lastDeviceInputAt?: string;
+    clientTimeZone?: string;
     appVisible: boolean;
     appVisibilityChangedAt?: string;
   }): void {
@@ -3081,6 +3085,14 @@ export class DaemonClientCore {
       focusedAgentId: params.focusedAgentId,
       focusedTerminalId: params.focusedTerminalId ?? null,
       lastActivityAt: params.lastActivityAt,
+      // COMPAT(loopPresence): optional capability for this v0.20.3 fork pilot.
+      ...(this.lastServerInfoMessage?.features?.loopPresence
+        ? {
+            lastInputAt: params.lastInputAt,
+            lastDeviceInputAt: params.lastDeviceInputAt,
+            clientTimeZone: params.clientTimeZone,
+          }
+        : {}),
       appVisible: params.appVisible,
       appVisibilityChangedAt: params.appVisibilityChangedAt,
     });
@@ -8535,6 +8547,9 @@ export class DaemonClientCore {
         cadence: options.cadence,
         target: options.target,
         ...(options.name ? { name: options.name } : {}),
+        ...(options.quotaResetMessageId
+          ? { quotaResetMessageId: options.quotaResetMessageId }
+          : {}),
         ...(typeof options.maxRuns === "number" ? { maxRuns: options.maxRuns } : {}),
         ...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
         ...(typeof options.runOnCreate === "boolean" ? { runOnCreate: options.runOnCreate } : {}),

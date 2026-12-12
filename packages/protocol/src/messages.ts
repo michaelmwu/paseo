@@ -884,6 +884,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     type: z.literal("assistant_message"),
     text: z.string(),
     messageId: z.string().optional(),
+    quotaResetAt: z.string().optional(),
   }),
   z.object({
     type: z.literal("reasoning"),
@@ -969,6 +970,7 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
     error: z.string(),
     code: z.string().optional(),
     diagnostic: z.string().optional(),
+    quotaResetAt: z.string().optional(),
   }),
   z.object({
     type: z.literal("turn_canceled"),
@@ -3634,6 +3636,9 @@ export const ClientHeartbeatMessageSchema = z.object({
   // COMPAT(terminalFocusHeartbeat): added in v0.1.97, remove optional default after 2026-12-13 once old clients no longer send heartbeats without terminal focus.
   focusedTerminalId: z.string().nullable().optional().default(null),
   lastActivityAt: z.string(),
+  lastInputAt: z.string().optional(),
+  lastDeviceInputAt: z.string().optional(),
+  clientTimeZone: z.string().optional(),
   appVisible: z.boolean(),
   appVisibilityChangedAt: z.string().optional(),
 });
@@ -4588,6 +4593,7 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
+        loopPresence: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
         hostInstructions: z.boolean().optional(),
         hostInstructionWorkspacePolicies: z.boolean().optional(),
@@ -4597,6 +4603,8 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),
         usageSources: z.boolean().optional(),
+        // COMPAT(quotaResetResume): added in v0.21.0, remove gate after 2027-06-10.
+        quotaResetResume: z.boolean().optional(),
         // COMPAT(daemonToolsConfig): added in v0.18.2, remove gate after 2027-06-01.
         daemonToolsConfig: z.boolean().optional(),
         // COMPAT(providerInstallation): added in v0.17.0, remove gate after 2027-05-13.

@@ -2305,6 +2305,10 @@ export class AgentManager {
     return rows.map((row) => row.item);
   }
 
+  getLatestTimelineItem(id: string): Promise<AgentTimelineItem | null> {
+    return this.timeline.lastItem({ agentId: id });
+  }
+
   async getTimelineRows(id: string): Promise<AgentTimelineRow[]> {
     await this.requireHistory(id);
     return await this.timeline.readRows({ agentId: id });
@@ -8804,6 +8808,7 @@ export class AgentManager {
       event.provider,
       this.formatTurnFailedMessage(event),
       options,
+      isForegroundEvent && event.provider === "claude" ? event.quotaResetAt : undefined,
     );
   }
 
@@ -9318,6 +9323,7 @@ export class AgentManager {
     provider: AgentProvider,
     message: string,
     options?: { fromHistory?: boolean },
+    quotaResetAt?: string,
   ): Promise<void> {
     if (options?.fromHistory) {
       return;
@@ -9330,11 +9336,15 @@ export class AgentManager {
 
     const text = `${SYSTEM_ERROR_PREFIX} ${normalized}`;
     const lastItem = await this.timeline.lastItem({ agentId: agent.id });
-    if (lastItem?.type === "assistant_message" && lastItem.text === text) {
+    if (!quotaResetAt && lastItem?.type === "assistant_message" && lastItem.text === text) {
       return;
     }
 
-    const item: AgentTimelineItem = { type: "assistant_message", text };
+    const item: AgentTimelineItem = {
+      type: "assistant_message",
+      text,
+      ...(quotaResetAt ? { quotaResetAt, messageId: randomUUID() } : {}),
+    };
     await this.recordAndDispatchTimelineItem(agent.id, item, provider);
   }
 
