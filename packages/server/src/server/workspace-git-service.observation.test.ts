@@ -294,7 +294,7 @@ describe("WorkspaceGitService metadata watch scoping", () => {
       upstreamRef: "origin/main",
       baseRefExact: "origin/main",
       comparisonBaseRef: "origin/main",
-      defaultBaseRef: "origin/main",
+      defaultBaseRef: "refs/remotes/origin/main",
     }));
     const getCheckoutRefDerivedState = vi.fn(
       async (_cwd: string, facts: CheckoutSnapshotFacts, current: unknown) => ({
@@ -677,6 +677,23 @@ describe("WorkspaceGitService metadata watch scoping", () => {
 
     expect(getCheckoutSnapshotFacts).not.toHaveBeenCalled();
     expect(getCheckoutRefDerivedState).not.toHaveBeenCalled();
+
+    // Atomic updates to an existing branch can also arrive as create events.
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "feat-a"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+    expect(getCalledCwds(getCheckoutSnapshotFacts)).toEqual([WORKTREE_A]);
+    expect(getCheckoutRefDerivedState).not.toHaveBeenCalled();
+
+    getCheckoutSnapshotFacts.mockClear();
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "master"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
+    expect(getCalledCwds(getCheckoutSnapshotFacts).sort()).toEqual([WORKTREE_A, WORKTREE_B].sort());
   });
 });
 
