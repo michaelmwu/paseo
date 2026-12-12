@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import {
+  createHostTransportFactory,
   createLeanHostClient,
   parseHostTarget,
   type DaemonClientCore,
@@ -246,7 +247,7 @@ function resolveCliClientInfo(): HelloClientInfo {
   };
 }
 
-async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonClient> {
+export async function connectToDaemonWithTransport(options: ConnectOptions) {
   const timeout = options.timeout ?? defaultConnectTimeout(options.target);
   const host =
     options.target.kind === "endpoint"
@@ -264,7 +265,9 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
   });
   const effectivePassword =
     password ?? (credential?.kind === "password" ? credential.password : undefined);
+  const transportFactory = createHostTransportFactory(host);
   const client = createLeanHostClient(host, {
+    transportFactory,
     clientId: await getOrCreateCliClientId(home),
     clientType: "cli",
     clientInfo: resolveCliClientInfo(),
@@ -278,7 +281,7 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
   });
   try {
     await client.connect();
-    return client;
+    return { client, transportFactory };
   } catch (error) {
     await client.close();
     throw error;
@@ -287,7 +290,7 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
 
 export async function connectToDaemon(options: ConnectOptions): Promise<DaemonClient> {
   try {
-    return await connectSelectedDaemon(options);
+    return (await connectToDaemonWithTransport(options)).client;
   } catch (error) {
     throw buildDaemonConnectionCommandError({ ...options, error });
   }
