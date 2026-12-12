@@ -12,6 +12,7 @@ import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { useWorkspaceLabelMenuPages, WORKSPACE_LABEL_PAGE_ID } from "@/workspace-labels/picker";
+import { useWorkspaceStatus } from "@/workspace-status";
 import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -31,8 +32,9 @@ function WorkspaceReadStateMenuItem({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const statusBucket = useWorkspaceStatus(serverId, workspaceId);
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
-    useWorkspaceReadState({ serverId, workspaceId });
+    useWorkspaceReadState({ serverId, workspaceId, statusBucket });
   const handleSelect = useCallback(() => {
     const update = hasClearableAttention ? clearAttention : markUnread;
     void update().catch((error: unknown) => {
