@@ -3242,16 +3242,19 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     ) {
       return false;
     }
-    if (event.type === "delete") {
-      known?.delete(ref);
-      return true;
-    }
     if (!known) return true;
-    // Linux reports Git's atomic file replacements as creates, even for existing refs.
-    if (known.has(ref)) return false;
-    known.add(ref);
+    if (event.type === "delete") {
+      // The packed snapshot can still name a branch whose loose ref was removed earlier.
+      // Unknown paths may be namespaces and still need a structural refresh.
+      if (!known.delete(ref) && !target.knownRefs?.has(`refs/heads/${ref}`)) return true;
+    } else {
+      // Linux reports Git's atomic file replacements as creates, even for existing refs.
+      if (known.has(ref)) return false;
+      known.add(ref);
+    }
 
-    // Ordinary new branches cannot supersede an established conventional default.
+    // Packing can remove a loose ref without deleting its branch. Even an actual
+    // change to a nonconventional branch cannot supersede an established conventional default.
     // Checkout and base dependencies have already been routed by branch name.
     return (
       CONVENTIONAL_DEFAULT_BRANCH_NAMES.includes(ref) ||
