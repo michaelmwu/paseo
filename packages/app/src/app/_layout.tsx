@@ -145,6 +145,8 @@ import { usePanelStore, type LeftSidebarPresentation } from "@/stores/panel-stor
 import { flushDraftPersistStorage } from "@/stores/draft-store";
 import { getNextThemePreference } from "@/styles/theme";
 import { iconStrokeWidthForLayout } from "@/components/ui/control-geometry";
+import { ITEM_PREFIX, refreshOutbox, useOutboxStore } from "@/composer/outbox/store";
+import { drainPendingOutbox } from "@/composer/outbox/delivery";
 import { useSessionStore } from "@/stores/session-store";
 import { installWebScrollbarStyles } from "@/styles/install-web-scrollbar-styles";
 import type { HostProfile } from "@/types/host-connection";
@@ -191,9 +193,56 @@ function ManagedDaemonSession({ daemon }: { daemon: HostProfile }) {
 
   return (
     <SessionProvider key={daemon.serverId} serverId={daemon.serverId} client={client}>
+      <OutboxDrain serverId={daemon.serverId} client={client} />
       <LegacyFavoriteProfileMigrationBootstrap serverId={daemon.serverId} client={client} />
     </SessionProvider>
   );
+}
+
+function OutboxDrain({
+  serverId,
+  client,
+}: {
+  serverId: string;
+  client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
+}) {
+  const connected = useHostRuntimeIsConnected(serverId);
+  const hasPending = useOutboxStore((state) =>
+    state.items.some(
+      (item) =>
+        item.serverId === serverId &&
+        (item.status === "pending" || item.status === "in_flight" || item.status === "checking"),
+    ),
+  );
+  useEffect(() => {
+    if (!connected) return;
+    const drain = (checkUnknown = true) =>
+      void refreshOutbox()
+        .then(() => drainPendingOutbox({ serverId, client, checkUnknown }))
+        .catch((error) => console.warn("[Outbox] Could not resume pending messages", error));
+    drain();
+    const onStorage = (event: StorageEvent) => {
+      if (
+        event.key?.startsWith(ITEM_PREFIX) &&
+        (event.oldValue === null || event.newValue === null)
+      )
+        drain(false);
+    };
+    if (isWeb) window.addEventListener("storage", onStorage);
+    return () => {
+      if (isWeb) window.removeEventListener("storage", onStorage);
+    };
+  }, [client, connected, serverId]);
+  useEffect(() => {
+    if (!connected || !hasPending) return;
+    const timer = setInterval(() => {
+      void drainPendingOutbox({ serverId, client, checkUnknown: false }).catch((error) =>
+        console.warn("[Outbox] Drain failed", error),
+      );
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [client, connected, hasPending, serverId]);
+  return null;
 }
 
 function LegacyFavoriteProfileMigrationBootstrap({
