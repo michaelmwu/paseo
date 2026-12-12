@@ -556,7 +556,7 @@ describe("WorkspaceGitService metadata watch scoping", () => {
 
   test("non-seed packed-refs batch arriving while seed-only packed-refs resolution is in flight is not dropped", async () => {
     let resolveForEachRef: ((output: string) => void) | null = null;
-    let forEachRefCalls = 0;
+    let deferPackedRefsRead = false;
     const postBatch2Stdout = [
       "refs/heads/feat-a\u0000112",
       "refs/heads/feat-b\u0000222",
@@ -573,8 +573,8 @@ describe("WorkspaceGitService metadata watch scoping", () => {
           ["refs/tags/v1.0", "999"],
         ]),
         currentForEachRefOutput: () => {
-          forEachRefCalls += 1;
-          if (forEachRefCalls === 1) {
+          if (!deferPackedRefsRead) return `${postBatch2Stdout.replace("112", "111")}\n`;
+          if (!resolveForEachRef) {
             return new Promise<string>((resolve) => {
               resolveForEachRef = resolve;
             });
@@ -589,6 +589,8 @@ describe("WorkspaceGitService metadata watch scoping", () => {
 
     const repoWatcher = getWatcherRecordsForDirectory(watcher, GIT_DIR)[0];
     expect(repoWatcher).toBeDefined();
+
+    deferPackedRefsRead = true;
 
     // Batch 1 includes a non-packed structural event (tag create) alongside packed-refs,
     // so triggerPackedRefsResolution starts in seedOnly=true while for-each-ref stays in flight.
