@@ -822,7 +822,6 @@ function ProjectHeaderRow({
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const localDaemonServerId = useLocalDaemonServerId();
   const projectPath = resolveSidebarProjectLocalPath(project, localDaemonServerId);
-  const settingsTarget = project.hosts[0] ?? null;
   const isTouchSizing = controlSizingForLayout(useIsCompactFormFactor()) === "touch";
   const openProjectLinks = useOpenSidebarProjectLinks();
   const handleOpenProjectLinks = useCallback(() => {

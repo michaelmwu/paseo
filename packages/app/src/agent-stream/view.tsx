@@ -345,6 +345,7 @@ function ScrollToBottomButton({
 }
 
 const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
+  // oxlint-disable-next-line eslint(complexity) -- coordinates the stream viewport and history
   function AgentStreamView(
     {
       agentId,

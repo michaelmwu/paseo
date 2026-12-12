@@ -757,6 +757,7 @@ export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
   ) : null;
 }
 
+// oxlint-disable-next-line eslint(complexity) -- coordinates native, compact web and desktop dismissal
 function AdaptiveModalSheetPresentation({
   header,
   showCloseButton = true,
