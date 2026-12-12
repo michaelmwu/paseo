@@ -22,7 +22,11 @@ import { createStore } from "zustand/vanilla";
 import { NestableScrollContainer } from "react-native-draggable-flatlist";
 import { StyleSheet } from "react-native-unistyles";
 import { finishSidebarJump, useSidebarJump, type SidebarJump } from "./sidebar-jump";
-import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
+import { useRetainedPanelActive } from "@/components/retained-panel";
+import {
+  SidebarToastClearance,
+  useSidebarToastOverlap,
+} from "@/components/sidebar/sidebar-toast-region";
 import { isNative } from "@/constants/platform";
 
 interface RowReveal {
@@ -307,14 +311,13 @@ export function SidebarListScroll({
   const scrollRef = useRef<ScrollView>(null);
   const extent = useRowsPastBottomReporter();
   const archivedOverlap = useContext(BottomOverlapContext);
-  const bottomInset = 0;
-  const bottomOverlap = archivedOverlap + bottomInset;
+  const toastCoverage = useSidebarToastOverlap();
+  const bottomOverlap = toastCoverage === null ? null : archivedOverlap + toastCoverage;
   const overlapRef = useRef(bottomOverlap);
   const [retainedOverlap, setRetainedOverlap] = useState(archivedOverlap);
   const archivedClearance = Math.max(retainedOverlap, archivedOverlap);
   const excessClearance = archivedClearance - archivedOverlap;
-  const overlapHeight = archivedClearance + bottomInset;
-  const overlapStyle = useMemo(() => ({ height: overlapHeight }), [overlapHeight]);
+  const overlapStyle = useMemo(() => ({ height: archivedClearance }), [archivedClearance]);
   const {
     scrolledTo,
     onScroll: reportScroll,
@@ -332,6 +335,7 @@ export function SidebarListScroll({
   const measurement = useRef(0);
   const scrollRevision = useRef(0);
   const rowStore = useContext(SidebarRowRevealContext);
+  const panelActive = useRetainedPanelActive();
   const reveal = useCallback(
     async (block: View, follow?: RowFollow) => {
       const revision = ++measurement.current;
@@ -345,19 +349,17 @@ export function SidebarListScroll({
       let next = offset;
       if (follow) {
         if (!tail) return;
+        const overlap = overlapRef.current;
+        if (overlap === null) {
+          lastReveal.current = { block, follow, offset };
+          return;
+        }
         const {
           alignTop,
           offset: destination,
           room,
           needsLayout,
-        } = rowJumpLayout(
-          group,
-          viewport,
-          content,
-          tail,
-          overlapRef.current,
-          follow.target.alignTop === true,
-        );
+        } = rowJumpLayout(group, viewport, content, tail, overlap, follow.target.alignTop === true);
         follow.target.alignTop = alignTop;
         if (alignTop && !follow.target.complete && follow.target.expandIfClipped?.()) {
           follow.retry();
@@ -396,7 +398,8 @@ export function SidebarListScroll({
   useLayoutEffect(() => {
     const previous = overlapRef.current;
     overlapRef.current = bottomOverlap;
-    if (bottomOverlap > previous && !lastReveal.current?.follow.target.complete) followLastReveal();
+    if (bottomOverlap !== previous && !lastReveal.current?.follow.target.complete)
+      followLastReveal();
   }, [bottomOverlap, followLastReveal]);
 
   useLayoutEffect(() => {
@@ -452,12 +455,11 @@ export function SidebarListScroll({
   );
   const onDragStart = useCallback(() => {
     stopFollowing();
-    const request = rowStore?.getState().request;
-    if (request) {
-      rowStore?.setState({ request: null });
-      finishSidebarJump(request.jump);
-    }
-  }, [rowStore, stopFollowing]);
+    if (!panelActive || !rowStore) return;
+    rowStore.setState({ request: null });
+    // The visible list owns the jump even if the directory cannot place its row yet.
+    finishSidebarJump(useSidebarJump.getState().pending ?? undefined);
+  }, [panelActive, rowStore, stopFollowing]);
 
   const onScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -484,7 +486,7 @@ export function SidebarListScroll({
       <View onLayout={extent.onRowsLayout} collapsable={false}>
         <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
       </View>
-      {overlapHeight > 0 ? <View style={overlapStyle} /> : null}
+      {archivedClearance > 0 ? <View style={overlapStyle} /> : null}
       <SidebarToastClearance />
       <View ref={tailRef} style={tailStyle} collapsable={false} onLayout={followLastReveal} />
     </View>

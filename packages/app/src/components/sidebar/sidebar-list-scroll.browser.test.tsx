@@ -1,5 +1,8 @@
-import React from "react";
-import { takeSidebarJump, useSidebarJump } from "./sidebar-jump";
+import React, { useCallback } from "react";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { ToastProvider, useToast } from "@/contexts/toast-context";
+import { SidebarToastRegion, SidebarToastStage } from "./sidebar-toast-region";
+import { takeSidebarJump, useSidebarJump, type SidebarJump } from "./sidebar-jump";
 import { View } from "react-native";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -243,7 +246,10 @@ it.each(["workspace", "project"] as const)(
   "retries an unmeasured %s jump after reopening",
   async (kind) => {
     const store = createSidebarRowRevealStore();
-    const jump = { kind, key: "last" };
+    const jump: SidebarJump =
+      kind === "project"
+        ? { kind, hosts: [{ serverId: "host", projectId: "project" }] }
+        : { kind, key: "last" };
     const key = kind + ":last";
     const tree = render(
       <View style={containerStyle}>
@@ -314,5 +320,56 @@ it.each([true, false])(
     await waitFor(() => expect(useSidebarJump.getState().pending).toBeNull());
     expect(expand).toHaveBeenCalledTimes(visible ? 0 : 2);
     expect(tree.getByTestId("scroll").scrollTop).toBe(visible ? 0 : gapStyle.height);
+  },
+);
+
+const safeAreaInsets = { top: 0, left: 0, right: 0, bottom: 0 };
+const toastStageStyle = { position: "absolute", bottom: 0, left: 0, right: 0 } as const;
+
+function ShowSidebarToast() {
+  const toast = useToast();
+  const show = useCallback(() => toast.show("Sidebar toast", { durationMs: null }), [toast]);
+  return (
+    <button type="button" onClick={show}>
+      Show toast
+    </button>
+  );
+}
+
+it.each(["workspace", "project"])(
+  "scrolls a %s row that is behind the measured toast",
+  async (kind) => {
+    const store = createSidebarRowRevealStore();
+    const key = `${kind}:target`;
+    const tree = render(
+      <SafeAreaInsetsContext.Provider value={safeAreaInsets}>
+        <ToastProvider>
+          <View style={containerStyle}>
+            <SidebarToastRegion active>
+              <SidebarRowRevealContext.Provider value={store}>
+                <SidebarListScroll testID="scroll">
+                  <View style={beforeRow} />
+                  <Row id={key} />
+                  <View style={gapStyle} />
+                </SidebarListScroll>
+              </SidebarRowRevealContext.Provider>
+              <View style={toastStageStyle}>
+                <SidebarToastStage />
+              </View>
+              <View style={toastStageStyle} pointerEvents="none">
+                <ShowSidebarToast />
+              </View>
+            </SidebarToastRegion>
+          </View>
+        </ToastProvider>
+      </SafeAreaInsetsContext.Provider>,
+    );
+    act(() => tree.getByText("Show toast").click());
+    await waitFor(() =>
+      expect(tree.getByTestId("sidebar-toast-clearance").offsetHeight).toBeGreaterThan(20),
+    );
+    act(() => store.setState({ request: { key, complete: false } }));
+    await waitFor(() => expect(store.getState().request?.complete).toBe(true));
+    expect(tree.getByTestId("scroll").scrollTop).toBe(beforeRow.height);
   },
 );

@@ -1,4 +1,9 @@
-import { takeSidebarJump, useSidebarJump } from "./sidebar/sidebar-jump";
+import {
+  resolveSidebarJumpProject,
+  takeSidebarJump,
+  useSidebarJump,
+  type SidebarJump,
+} from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import { SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
@@ -1989,6 +1994,19 @@ function areProjectBlockSelectionsEqual(
 
 const MemoProjectBlock = memo(ProjectBlock, areProjectBlockPropsEqual);
 
+function resolveJumpProjectKey(
+  jump: SidebarJump | null,
+  projects: readonly SidebarProjectEntry[],
+  workspaceKey: string | null,
+): string | undefined {
+  if (!jump) return undefined;
+  if (jump.kind === "project") return resolveSidebarJumpProject(jump, projects)?.viewKey;
+  if (jump.key !== workspaceKey) return undefined;
+  return projects.find((project) =>
+    project.workspaces.some((row) => row.workspaceKey === workspaceKey),
+  )?.viewKey;
+}
+
 export function SidebarWorkspaceList({
   workspaceGroups,
   projectIconTargets,
@@ -2024,14 +2042,8 @@ export function SidebarWorkspaceList({
           ?.key
       : undefined;
   const projectKey =
-    groupMode === "project" && pending
-      ? pinnedGroups.unpinnedProjects.find((project) =>
-          pending.kind === "project"
-            ? project.viewKey === pending.key
-            : matchingWorkspace &&
-              !pinned &&
-              project.workspaces.some((row) => row.workspaceKey === workspaceKey),
-        )?.viewKey
+    groupMode === "project"
+      ? resolveJumpProjectKey(pending, pinnedGroups.unpinnedProjects, pinned ? null : workspaceKey)
       : undefined;
   const expandSections = useCallback(() => {
     const sections = useSidebarCollapsedSectionsStore.getState();
