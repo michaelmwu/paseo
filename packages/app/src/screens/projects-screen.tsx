@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { SettingsCard, SettingsDetailRow } from "@/components/settings";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ProjectLinksEntry } from "@/components/project-links-entry";
 import { useProjects, type ProjectHostError } from "@/hooks/use-projects";
 import { useProjectIcons } from "@/projects/icons";
@@ -21,7 +22,9 @@ interface HostProject {
 }
 
 export default function ProjectsScreen({ serverId }: ProjectsScreenProps) {
-  const { projects, hostErrors, projectLinkPlacements, projectLinkSuggestions } = useProjects();
+  const { t } = useTranslation();
+  const { projects, hostErrors, isLoading, projectLinkPlacements, projectLinkSuggestions } =
+    useProjects();
   const hostProjects = useMemo<HostProject[]>(
     () =>
       projects.flatMap((project) =>
@@ -47,6 +50,12 @@ export default function ProjectsScreen({ serverId }: ProjectsScreenProps) {
     projects: iconTargets,
   });
 
+  if (isLoading && hostProjects.length === 0)
+    return (
+      <View style={styles.centered} testID="projects-list">
+        <LoadingSpinner size="large" color={styles.spinnerColor.color} />
+      </View>
+    );
   return (
     <View style={styles.list} testID="projects-list">
       {scopedErrors.length > 0 ? <HostErrorsBanner errors={scopedErrors} /> : null}
@@ -56,16 +65,22 @@ export default function ProjectsScreen({ serverId }: ProjectsScreenProps) {
         placements={projectLinkPlacements}
         suggestions={projectLinkSuggestions}
       />
-      <SettingsCard>
-        {hostProjects.map(({ project, host }) => (
-          <ProjectRow
-            key={host.projectId}
-            project={project}
-            host={host}
-            iconDataUri={iconDataByProjectViewKey.get(project.viewKey) ?? null}
-          />
-        ))}
-      </SettingsCard>
+      {hostProjects.length === 0 ? (
+        <View style={styles.centered}>
+          <Text style={styles.emptyText}>{t("sidebar.project.empty.title")}</Text>
+        </View>
+      ) : (
+        <SettingsCard>
+          {hostProjects.map(({ project, host }) => (
+            <ProjectRow
+              key={host.projectId}
+              project={project}
+              host={host}
+              iconDataUri={iconDataByProjectViewKey.get(project.viewKey) ?? null}
+            />
+          ))}
+        </SettingsCard>
+      )}
     </View>
   );
 }

@@ -99,10 +99,7 @@ vi.mock("@/navigation/settings-navigation", async () => {
   };
 });
 
-vi.mock("react-native-reanimated", () => ({
-  default: { View: "div" },
-  useAnimatedStyle: (factory: () => unknown) => factory(),
-}));
+vi.mock("@/components/project-links-sheet", () => ({ ProjectLinksSheet: () => null }));
 
 vi.mock("react-native-gesture-handler", () => ({
   Gesture: { Pan: () => undefined },
@@ -130,8 +127,32 @@ vi.mock("@/contexts/toast-context", () => ({
 }));
 
 vi.mock("@/components/settings/detail-row", () => ({
-  SettingsDetailRow: ({ label, onPress }: { label: string; onPress: () => void }) =>
-    React.createElement("button", { type: "button", "aria-label": label, onClick: onPress }, label),
+  SettingsDetailRow: ({
+    label,
+    accessibilityLabel,
+    testID,
+    onPress,
+  }: {
+    label: string;
+    accessibilityLabel?: string;
+    testID?: string;
+    onPress: () => void;
+  }) => (
+    <div data-testid={testID}>
+      <button
+        type="button"
+        role="button"
+        aria-label={accessibilityLabel ?? label}
+        onClick={onPress}
+      >
+        {label}
+      </button>
+    </div>
+  ),
+}));
+vi.mock("@/components/settings", async () => ({
+  SettingsCard: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  ...(await import("@/components/settings/detail-row")),
 }));
 
 vi.mock("@/components/ui/loading-spinner", () => ({

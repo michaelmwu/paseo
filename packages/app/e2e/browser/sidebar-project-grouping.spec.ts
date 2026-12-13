@@ -427,7 +427,7 @@ test.describe("Sidebar project grouping", () => {
       crossHostSecondaryRemote: "ssh://git@ssh.github.com:443/paseo-e2e/grouped-project.git",
     });
 
-    test("links from the desktop context menu and manages the link from the compact menu", async ({
+    test("links from the desktop context menu and manages the link from the compact project action", async ({
       page,
       crossHostProject,
     }) => {
@@ -455,8 +455,7 @@ test.describe("Sidebar project grouping", () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await openMobileAgentSidebar(page);
       await expectMobileAgentSidebarVisible(page);
-      await primaryGroup.locator('[data-testid^="sidebar-project-kebab-"]').click();
-      await page.getByText("Project links…", { exact: true }).click();
+      await primaryGroup.getByRole("button", { name: "Project links…", exact: true }).click();
       await expect(page.getByText("Linked projects", { exact: true })).toBeVisible();
       await page
         .getByTestId(projectUnlinkTestId(getServerId(), crossHostProject.primaryProjectId))

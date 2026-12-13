@@ -13,7 +13,6 @@ import {
   useState,
   type MutableRefObject,
   type ReactNode,
-  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { View, Text } from "react-native";
@@ -37,7 +36,11 @@ import CircleAlert from "lucide-react-native/icons/circle-alert";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleX from "lucide-react-native/icons/circle-x";
 import { useToast } from "@/contexts/toast-context";
-import { SidebarListScroll, useSidebarGroupReveal } from "@/components/sidebar/sidebar-list-scroll";
+import {
+  SidebarSectionScroll,
+  useSidebarGroupReveal,
+  useSidebarRevealRow,
+} from "@/components/sidebar/sidebar-list-scroll";
 import { useSidebarWorkspaceRename } from "@/workspace-rename";
 import { useWorkspaceClipboardActions } from "@/hooks/use-workspace-clipboard-actions";
 import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-archive-redirect";
@@ -88,7 +91,8 @@ import {
   useWorkspaceSelectionPress,
 } from "@/sidebar-selection";
 import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
-import { DraggableList, type DraggableRenderItemInfo } from "@/components/draggable-list";
+import { SidebarDraggableList } from "@/components/sidebar/sidebar-draggable-list";
+import type { DraggableRenderItemInfo } from "@/components/draggable-list";
 import { PieCircleIcon } from "@/components/icons/pie-circle-icon";
 import { WaitingRingIcon } from "@/components/status-ring/waiting";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
@@ -342,65 +346,65 @@ export function SidebarStatusWorkspaceList({
       {renderPinnedWorkspaceRow(workspacesPeek)}
     </SidebarSectionBody>
   ) : null;
-  const content = (
-    <>
-      {pinnedWorkspaces.length > 0 ? (
-        <View testID="sidebar-pinned-section">
-          <SidebarSectionHeader
-            title={t("sidebar.pinned.title")}
-            collapsed={pinnedCollapsed}
-            onToggle={togglePinnedCollapsed}
-            ruled={false}
-            peek={leadingPinnedWorkspace !== null}
-            testID="sidebar-pinned-section-header"
-          />
-          {pinnedCollapsed && !leadingPinnedWorkspace ? null : (
-            <SidebarSectionBody first="row" last={canTogglePinnedWorkspaces ? "link" : "row"}>
-              {leadingPinnedWorkspace ? renderPinnedWorkspaceRow(leadingPinnedWorkspace) : null}
-              {pinnedCollapsed ? null : (
-                <DraggableList
-                  testID="sidebar-pinned-list"
-                  data={visiblePinnedWorkspaces}
-                  keyExtractor={statusWorkspaceKeyExtractor}
-                  renderItem={renderPinnedWorkspace}
-                  onDragEnd={onPinnedWorkspaceReorder}
-                  scrollEnabled={false}
-                  useDragHandle
-                  nestable={platformIsNative}
-                  simultaneousGestureRef={parentGestureRef}
-                  gestureHostPresented={dragGestureHostActive}
-                />
-              )}
-              {canTogglePinnedWorkspaces ? (
-                <SidebarShowMoreLink
-                  expanded={pinnedWorkspacesExpanded}
-                  hiddenCount={hiddenPinnedWorkspaceCount}
-                  onPress={togglePinnedWorkspacesExpanded}
-                  testID="sidebar-pinned-show-more"
-                />
-              ) : null}
-            </SidebarSectionBody>
-          )}
-        </View>
-      ) : null}
-      <WorkspacesSectionHeader ruled={pinnedWorkspaces.length > 0} peek={workspacesPeek !== null} />
-      {workspacesCollapsed ? (
-        workspacesPeekBody
-      ) : (
-        <SidebarSectionBody
-          first={sidebarFilterEmpty || !groups[0]?.leading ? "row" : "groupHeader"}
-        >
-          {groupList}
-        </SidebarSectionBody>
-      )}
-    </>
+  const pinnedSection =
+    pinnedWorkspaces.length > 0 ? (
+      <View testID="sidebar-pinned-section">
+        <SidebarSectionHeader
+          title={t("sidebar.pinned.title")}
+          collapsed={pinnedCollapsed}
+          onToggle={togglePinnedCollapsed}
+          ruled={false}
+          peek={leadingPinnedWorkspace !== null}
+          testID="sidebar-pinned-section-header"
+        />
+        {pinnedCollapsed && !leadingPinnedWorkspace ? null : (
+          <SidebarSectionBody first="row" last={canTogglePinnedWorkspaces ? "link" : "row"}>
+            {leadingPinnedWorkspace ? renderPinnedWorkspaceRow(leadingPinnedWorkspace) : null}
+            {pinnedCollapsed ? null : (
+              <SidebarDraggableList
+                kind="workspace"
+                testID="sidebar-pinned-list"
+                data={visiblePinnedWorkspaces}
+                keyExtractor={statusWorkspaceKeyExtractor}
+                renderItem={renderPinnedWorkspace}
+                onDragEnd={onPinnedWorkspaceReorder}
+                scrollEnabled={false}
+                useDragHandle
+                nestable={platformIsNative}
+                simultaneousGestureRef={parentGestureRef}
+                gestureHostPresented={dragGestureHostActive}
+              />
+            )}
+            {canTogglePinnedWorkspaces ? (
+              <SidebarShowMoreLink
+                expanded={pinnedWorkspacesExpanded}
+                hiddenCount={hiddenPinnedWorkspaceCount}
+                onPress={togglePinnedWorkspacesExpanded}
+                testID="sidebar-pinned-show-more"
+              />
+            ) : null}
+          </SidebarSectionBody>
+        )}
+      </View>
+    ) : null;
+  const header = (
+    <WorkspacesSectionHeader ruled={pinnedWorkspaces.length > 0} peek={workspacesPeek !== null} />
   );
-
   return (
     <View style={styles.container}>
-      <SidebarListScroll leading={leading} testID="sidebar-status-list-scroll">
-        {content}
-      </SidebarListScroll>
+      <SidebarSectionScroll leading={leading} testID="sidebar-status-list-scroll">
+        {pinnedSection}
+        {header}
+        {workspacesCollapsed ? (
+          workspacesPeekBody
+        ) : (
+          <SidebarSectionBody
+            first={sidebarFilterEmpty || !groups[0]?.leading ? "row" : "groupHeader"}
+          >
+            {groupList}
+          </SidebarSectionBody>
+        )}
+      </SidebarSectionScroll>
     </View>
   );
 }
@@ -953,6 +957,10 @@ function StatusWorkspaceRowInnerContent({
     ? selectWorkspaceServiceSummary(workspace.scripts)
     : null;
 
+  const revealRow = useSidebarRevealRow(
+    `workspace:${workspace.workspaceKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
   const rowSelected = isSelectionMode ? isBulkSelected : selected;
   const accessibilityState = useMemo(
     () => (isSelectionMode ? { checked: isBulkSelected } : { selected }),
@@ -1025,7 +1033,7 @@ function StatusWorkspaceRowInnerContent({
           <View
             {...dragAttributes}
             {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+            {...revealRow}
             style={styles.workspaceRowContainer}
             {...hoverHandlers}
           >
