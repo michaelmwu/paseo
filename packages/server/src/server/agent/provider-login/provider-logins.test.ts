@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
@@ -308,14 +309,21 @@ if (process.argv.slice(2).join(" ") !== "acp --login") process.exit(1);
 console.log("Open this link in a browser to log in with Google:");
 console.log("https://accounts.google.com/example");
 console.log("Then paste the authorization code, or the full URL of the page you land on, and press Enter:");
+process.exitCode = 1;
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.once("line", (code) => {
+  if (code === "fixture-code") process.exitCode = 0;
   input.close();
   process.stdin.destroy();
-  process.exitCode = code === "fixture-code" ? 0 : 1;
 });
 `,
   );
+  const emptyInput = spawnSync(process.execPath, [script, "acp", "--login"], {
+    input: "",
+    timeout: 5_000,
+  });
+  expect(emptyInput.status).toBe(1);
+
   const registry = new PluginAgentClientRegistry(logger);
   registry.replace([
     {
