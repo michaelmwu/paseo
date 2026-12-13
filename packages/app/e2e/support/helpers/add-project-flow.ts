@@ -1,6 +1,8 @@
 import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
+import { phoneFloatingControls, phoneMoreRow, phoneMoreSheet } from "./phone-sidebar";
+
 export type AddProjectTab = "existing" | "clone" | "new-folder";
 
 export function addProjectFlow(page: Page): Locator {
@@ -31,8 +33,17 @@ export async function expectAddProjectTab(page: Page, tab: AddProjectTab): Promi
 }
 
 /** Opens Add project from the sidebar; it starts on Existing with the search focused. */
-export async function openAddProjectFlow(page: Page): Promise<void> {
-  await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+export async function openAddProjectFlow(
+  page: Page,
+  input: "pointer" | "touch" = "pointer",
+): Promise<void> {
+  if (input === "touch") {
+    await phoneFloatingControls(page).getByTestId("sidebar-more").tap();
+    await expect(phoneMoreSheet(page)).toBeVisible();
+    await phoneMoreRow(page, "Add project").tap();
+  } else {
+    await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+  }
   await expect(addProjectFlow(page)).toBeVisible({ timeout: 30_000 });
   await expectAddProjectTab(page, "existing");
   await expect(addProjectFlowInput(page)).toBeFocused();
