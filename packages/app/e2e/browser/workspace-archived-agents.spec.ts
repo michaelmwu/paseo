@@ -150,7 +150,7 @@ test.describe("Workspace archived agents", () => {
     });
   });
 
-  test("the phone header menu leads to the same list", async ({ page }) => {
+  test("the phone header menu leads to the same list", async ({ page }, testInfo) => {
     const nonce = randomUUID().slice(0, 6);
     const [heron, otter] = await seedArchivedAgents(client, {
       cwd: repo.path,
@@ -170,10 +170,23 @@ test.describe("Workspace archived agents", () => {
       });
     });
 
-    await test.step("Show all opens the full list", async () => {
+    await test.step("Show all lets the user search and reopen the exact archived agent", async () => {
       await openArchivedAgentsMenu(page);
       const panel = await showAllArchivedAgents(page);
       await expectArchivedAgentsList(panel, [otter.title, heron.title]);
+      await searchArchivedAgents(panel, otter.title);
+      await expectArchivedAgentsList(panel, [otter.title]);
+      await testInfo.attach("Compact archived agent search", {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      });
+      await openArchivedAgentFromList(panel, otter.id);
+      await expectArchivedAgentFocused(page, otter.id);
+      expect(await fetchAgentArchivedAt(client, otter.id)).not.toBeNull();
+      await testInfo.attach("Exact archived agent reopened", {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      });
     });
   });
 });

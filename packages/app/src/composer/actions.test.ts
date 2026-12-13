@@ -43,6 +43,8 @@ import {
   type ComposerCancelClient,
   type ComposerSendClient,
 } from "./actions";
+import { ComposerMessageSubmissionError } from "./submission/error";
+import { submitAgentInput } from "./submit";
 
 const imageMetadata: AttachmentMetadata = {
   id: "img-1",
@@ -621,25 +623,85 @@ describe("dispatchComposerAgentMessage", () => {
     ).toBe("turn-1");
   });
 
-  it("rolls back optimistic non-steering steer message cleanly on host rejection", async () => {
-    const rejection = new Error("Non-steering host rejected prompt");
-    const stream = createFakeStream();
-    await expect(
-      dispatchComposerAgentMessage({
-        client: createFakeSendClient({ rejection }),
-        agentId: "acp-agent",
-        text: "rejected follow-up",
-        attachments: [],
-        uploadImages: async () => [],
-        submission: stream,
-        activeTurnBehavior: "steer",
-        activeTurnId: "turn-1",
-        supportsActiveTurnSteering: false,
-      }),
-    ).rejects.toBe(rejection);
-    expect(stream.head.get("acp-agent")).toEqual([]);
-    expect(stream.tail.get("acp-agent") ?? []).toEqual([]);
-  });
+  it.each(["Non-steering host rejected prompt", "Transport disconnected"])(
+    "restores the non-steering draft and rolls back the timeline after %s",
+    async (message) => {
+      const rejection = new Error(message);
+      const stream = createFakeStream();
+      const agentId = "acp-agent";
+      const text = "rejected follow-up";
+      const attachments = [reviewWorkspaceAttachment("Synthetic review comment")];
+      const draft = { text, attachments, processing: false };
+      const onSubmitError = vi.fn<(error: unknown) => void>();
+      const setSendError = vi.fn();
+      const clearDraft = vi.fn();
+      const queueMessage = vi.fn();
+      const client = createFakeSendClient({
+        rejection,
+        beforeRejection: ({ options }) => {
+          expect(draft.text).toBe("");
+          expect(draft.attachments).toEqual([]);
+          expect(draft.processing).toBe(true);
+          expect([
+            ...(stream.head.get(agentId) ?? []),
+            ...(stream.tail.get(agentId) ?? []),
+          ]).toContainEqual(
+            expect.objectContaining({ kind: "user_message", clientMessageId: options.messageId }),
+          );
+        },
+      });
+
+      await expect(
+        submitAgentInput({
+          message: text,
+          attachments,
+          isAgentRunning: true,
+          forceSend: true,
+          canSubmit: true,
+          queueMessage,
+          submitMessage: ({ message: outgoing, attachments: outgoingAttachments }) =>
+            dispatchComposerAgentMessage({
+              client,
+              agentId,
+              text: outgoing,
+              attachments: outgoingAttachments,
+              uploadImages: passthroughUploadImages,
+              submission: stream,
+              activeTurnBehavior: "steer",
+              activeTurnId: "turn-1",
+              supportsActiveTurnSteering: false,
+            }),
+          getDraftRevision: () => 0,
+          clearDraft,
+          setSendError,
+          onSubmitError,
+          setUserInput: (value) => {
+            draft.text = value;
+          },
+          setAttachments: (value) => {
+            draft.attachments = value;
+          },
+          setIsProcessing: (value) => {
+            draft.processing = value;
+          },
+        }),
+      ).resolves.toBe("failed");
+
+      const error = onSubmitError.mock.calls[0]?.[0];
+      expect(error).toBeInstanceOf(ComposerMessageSubmissionError);
+      if (!(error instanceof ComposerMessageSubmissionError))
+        throw new Error("Expected submission error");
+      expect(error.cause).toBe(rejection);
+      expect(error.message).toBe(message);
+      expect(client.calls).toHaveLength(1);
+      expect(error.clientMessageId).toBe(client.calls[0]?.options.messageId);
+      expect(setSendError).toHaveBeenLastCalledWith(message, error.clientMessageId);
+      expect(draft).toEqual({ text, attachments, processing: false });
+      expect(clearDraft).not.toHaveBeenCalled();
+      expect(queueMessage).not.toHaveBeenCalled();
+      expect(readSubmission(stream, agentId)).toEqual({ head: [], tail: [], submissions: [] });
+    },
+  );
 
   it("removes the submitted prompt when the host rejects it", async () => {
     const rejection = new Error("Host rejected prompt");
