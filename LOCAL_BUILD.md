@@ -31,6 +31,17 @@ These are feature source revisions, not commits to cherry-pick a second time. Pa
 | #12811 Command Center project jumps  | `1b434b80c179c0c5c9ba51b76f2b9685921894a9` | Feature delta relative to tagged ancestor `15aea04c7`. Finds empty/offscreen projects without switching chats, reveals workspace rows, honors compact Settings, sticky header, Archived and floating controls. Fork #31 is the same feature. No post-tag main merge is pulled in. |
 | 508-dev/paseo#21 usage wrappers      | `3be3597da41bc3db45efd549a341b4380e52b0bd` | Operator opt-in for one exact absolute wrapper path per usage source. Neither a basename nor a session-provided variable confers trust. No wrapper is registered by the build.                                                                                                    |
 
+### Remote provider login
+
+The two auth patches apply in this order on top of the verified #48 baseline `11a0d587a`. No earlier feature or companion plugin pin was removed.
+
+| Source                                                                   | Revision                                                            | What it adds                                                                                                                                                                              |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [getpaseo/paseo#11807](https://github.com/getpaseo/paseo/pull/11807)     | `1b95891bf7` through `cc5f80123602c1c061210546b3a639fe596eac97`     | Start, finish or cancel a host-side provider login from Settings or `paseo provider login <provider>`. A host owner can sign in again when a supported agent reports expired credentials. |
+| [NightMachinery/paseo#1](https://github.com/NightMachinery/paseo/pull/1) | `ec18a1a57cfb5ca8811e81c081fc83042bcf9a2c` (direct child of #11807) | Antigravity paste-code login and recognition of Codex refresh-token failures. A generic 401 by itself does not trigger the Codex refresh-token rule.                                      |
+
+Custom providers that extend Codex can use the login capability, but their configured ID may prevent the Codex-specific expiry prompt from appearing ([source review](https://github.com/NightMachinery/paseo/pull/1#discussion_r4902777966)). This build preserves the pinned source behavior.
+
 ## Upstream ownership and exclusions
 
 - #12668 (`25c5e5cbd`) owns the phone's single scrolling sidebar and floating controls; #12858 (`0c2164020`) owns the compact Settings selection; #12255 (`879f0391e`) owns foldable sections. Do not replay the old footer geometry, workspace selection fallback, or section model. None implements sticky Workspaces or Cmd-K project reveal. #12897 (`178cf654e`) owns the simplified compact project header.
@@ -39,7 +50,7 @@ These are feature source revisions, not commits to cherry-pick a second time. Pa
 - Continue holding #11593 and #10083; no standalone #9946, #5777, #9713, #10736, #7684 or desktop fork #14. Do not resurrect historical optional Settings/desktop/SDK ports, old transcript patches, or other features outside the last validated operator inventory.
 - Companion plugins are external to this build's dependency lock. No pin, installation, wrapper registration, or enabled-plugin list is changed. No macOS or native-device package is produced.
 
-## Validation (Linux x86-64, Node 22.20.0)
+## Previous stack validation at `11a0d587a` (Linux x86-64, Node 22.20.0)
 
 Installed from the unchanged tag lockfile and ran the repository postinstall. All builds and tests used `paseo-resources job`. The server/CLI and audio dependency built; the matching Expo web export passed the per-file limit of 25,165,824 bytes. Packaged CLI reported `0.21.1` and exposed `launch` and named `script forward`. Config-managed preflight passed with the saved loopback listener. Production was not restarted.
 
@@ -50,12 +61,26 @@ Installed from the unchanged tag lockfile and ran the repository postinstall. Al
 - Seven isolated Chromium E2E cases passed: compact clone including a collision/retry; workspace jump; offscreen empty project; overlay when a dock cannot fit; compact Settings; desktop-to-compact linking; orphaned project unlink. Both link cases passed again after sharing one sidebar subscription. No live provider, native-device or Windows runtime smoke.
 - Entry manifest hashes of the local artifacts (SHA-256 of sorted `sha256sum` records using paths relative to repo root): `packages/server/dist` = `ab459ea2f10f9d830af7dab6ca8690b928b71a7db231802154523944f1f5fd06`, `packages/cli/dist` = `4ba79456c787c41ab2c60e8f00ac0e7a6d7477f51ac6a1764aaee1db28131e76`, `packages/app/dist` = `f33db74acdca7cf05482e261d8e0797b9530789cd4440343cc6f8910f45360a2`.
 
+## Auth build validation (Linux x86-64, Node 22.20.0)
+
+Built the server, CLI and matching Expo web client from the unchanged v0.21.1 dependency lock. Typecheck, lint, formatting, web size check, packaged CLI version/login help and check-only config-managed loopback preflight passed. No service was restarted, no web client was deployed, and no real account was used.
+
+202 focused tests passed: 137 server provider, parser, installation and projection tests; 5 manager/session authority tests; 3 client tests; 5 CLI tests; and 52 app snapshot/localization tests. Live and persisted snapshots were exercised for Claude, Codex and Antigravity.
+
+The separate Chromium test opened Settings on an isolated host, tried an invalid synthetic code, retried, and verified success. [Rejected code](docs/qa-evidence/remote-provider-login/provider-login-error.png) · [Login succeeded](docs/qa-evidence/remote-provider-login/provider-login-success.png). Real OAuth, native devices and Windows were not exercised.
+
+| Local artifact         | SHA-256 of sorted file-hash records (paths relative to the repository root) |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `packages/server/dist` | `a330e099292522f7fbbfce061b76e3c5bf8842bc6d55b6bed8bce0ada0c02ef7`          |
+| `packages/cli/dist`    | `263b383da70d633e93efc0e74856464ad54b8a7c92b61948a7867541fb4272fa`          |
+| `packages/app/dist`    | `0d9e77d423d2d335ec2866d6bc11c9696d05aa93227e1464c145f85b53c7109f`          |
+
 ## Operator handoff
 
 Use an independent SSH login or physical console. Run the check first. Preserve a backup suitable for restoring the previous daemon home before upgrading. The script does not deploy the web export (`packages/app/dist`); the client must also match for UI features. The deployment step is an operator action, never a build verification.
 
 ```sh
-cd /home/michaelmwu/dev/paseo-daemon-patches-v0.21.1
+cd /home/michaelmwu/dev/paseo-daemon-patches-v0.21.1-auth
 ./scripts/replace-local-patched-daemon.sh --check --config-listen
 # Only after the check passes and you are ready to interrupt the service:
 ./scripts/replace-local-patched-daemon.sh --config-listen
