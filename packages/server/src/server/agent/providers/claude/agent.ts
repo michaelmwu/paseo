@@ -117,6 +117,7 @@ import {
   type LatestReleaseLookup,
 } from "../release-check.js";
 import { runUpdateCommand, updatedForNewAgents } from "../update-command.js";
+import { CLAUDE_LOGIN } from "../../provider-login/login-definitions.js";
 import { THINKING_APPLIES_NEXT_TURN_NOTICE } from "../../provider-notices.js";
 import {
   isProviderImageMarkdown,
@@ -161,6 +162,7 @@ import {
   type AgentUsage,
   type AgentRuntimeInfo,
   type AgentClientInstallation,
+  type AgentClientLogin,
   type ConversationRewindCut,
   type FetchCatalogOptions,
   type ImportableProviderSession,
@@ -1801,6 +1803,21 @@ export class ClaudeAgentClient implements AgentClient {
         },
         context,
       );
+    },
+  };
+
+  // The command and environment sessions launch with, so the login lands where agents read it
+  // (a profile's CLAUDE_CONFIG_DIR, for example).
+  readonly login: AgentClientLogin = {
+    resolve: async () => {
+      const installed = await resolveInstalledClaude(this.runtimeSettings);
+      if (!installed) return null;
+      return {
+        command: installed.executable,
+        args: installed.args,
+        env: createProviderEnvSpec({ runtimeSettings: this.runtimeSettings }),
+        definition: CLAUDE_LOGIN,
+      };
     },
   };
 
