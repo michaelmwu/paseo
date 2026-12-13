@@ -810,7 +810,8 @@ describe("WorkspaceGitService checkout observation", () => {
     expect(getCheckoutSnapshotFacts).toHaveBeenCalledTimes(2);
     // The initial read, then one checkout read once the watcher covers the tree.
     expect(getCheckoutStatus).toHaveBeenCalledTimes(2);
-    expect(runGitCommand).toHaveBeenCalledTimes(2);
+    expect(runGitCommand).toHaveBeenCalledTimes(3);
+    expect(runGitCommand.mock.calls.filter(([args]) => args[0] === "for-each-ref")).toHaveLength(1);
     expect(watcher.records.filter((record) => record.directory === REPO_CWD)).toHaveLength(1);
     expect(watcher.records.filter((record) => record.directory === GIT_DIR)).toHaveLength(1);
 
@@ -2557,7 +2558,7 @@ describe("WorkspaceGitService checkout observation", () => {
     ignoredDirectories = "node_modules/\nbuild/\n";
     checkoutWatcher?.callback(null, [{ path: path.join(REPO_CWD, ".gitignore"), type: "update" }]);
     await vi.waitFor(() => {
-      expect(runGitCommand).toHaveBeenCalledTimes(3);
+      expect(runGitCommand).toHaveBeenCalledTimes(4);
       expect(checkoutWatcher?.updateIgnore).toHaveBeenCalledTimes(1);
     });
     await vi.advanceTimersByTimeAsync(1_000);
@@ -2695,6 +2696,9 @@ describe("WorkspaceGitService checkout observation", () => {
     const runGitCommand = vi.fn(async (args: string[]) => {
       if (args[0] === "rev-parse") {
         return { stdout: `${REPO_CWD}\n`, stderr: "", truncated: false, exitCode: 0, signal: null };
+      }
+      if (args[0] === "for-each-ref") {
+        return { stdout: "", stderr: "", truncated: false, exitCode: 0, signal: null };
       }
       lsFilesCallCount += 1;
       // The seed load at registration (call 1) succeeds. The refresh
@@ -3119,6 +3123,9 @@ describe("WorkspaceGitService checkout observation", () => {
           exitCode: 0,
           signal: null,
         };
+      }
+      if (args[0] === "for-each-ref") {
+        return { stdout: "", stderr: "", truncated: false, exitCode: 0, signal: null };
       }
       lsFilesCallCount += 1;
       if (lsFilesCallCount === 2) return blockedRefresh.promise;

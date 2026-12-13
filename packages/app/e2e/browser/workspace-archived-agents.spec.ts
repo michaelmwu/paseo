@@ -150,7 +150,7 @@ test.describe("Workspace archived agents", () => {
     });
   });
 
-  test("the phone header menu leads to the same list", async ({ page }) => {
+  test("the phone header menu leads to the same list", async ({ page }, testInfo) => {
     const nonce = randomUUID().slice(0, 6);
     const [heron, otter] = await seedArchivedAgents(client, {
       cwd: repo.path,
@@ -170,10 +170,35 @@ test.describe("Workspace archived agents", () => {
       });
     });
 
-    await test.step("Show all opens the full list", async () => {
+    await test.step("Show all opens Archived and searches by title", async () => {
       await openArchivedAgentsMenu(page);
       const panel = await showAllArchivedAgents(page);
       await expectArchivedAgentsList(panel, [otter.title, heron.title]);
+      await searchArchivedAgents(panel, otter.title);
+      await expectArchivedAgentsList(panel, [otter.title]);
+      await expect(panel.getByTestId(`command-center-archived-agent-${otter.id}`)).toBeVisible();
+      const screenshot = testInfo.outputPath("compact-archived-search.png");
+      await panel.screenshot({ path: screenshot });
+      await testInfo.attach("Compact archived agent search", {
+        path: screenshot,
+        contentType: "image/png",
+      });
+      await openArchivedAgentFromList(panel, otter.id);
+      await expect(
+        page.getByText("This agent is archived").filter({ visible: true }).first(),
+      ).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true }).click();
+      await expect(page.getByTestId(`workspace-tab-menu-agent_${otter.id}-trigger`)).toBeVisible();
+      expect(await fetchAgentArchivedAt(client, otter.id)).not.toBeNull();
+      const reopened = testInfo.outputPath("compact-archived-reopened.png");
+      await page.screenshot({
+        path: reopened,
+        mask: [page.getByRole("button", { name: /^Usage:/ })],
+      });
+      await testInfo.attach("Compact archived agent reopened", {
+        path: reopened,
+        contentType: "image/png",
+      });
     });
   });
 });

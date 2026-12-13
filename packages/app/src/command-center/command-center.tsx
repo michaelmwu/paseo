@@ -8,6 +8,7 @@ import equal from "fast-deep-equal";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import {
   FlatList,
+  Keyboard,
   Pressable,
   Text,
   View,
@@ -37,8 +38,10 @@ import ArchiveRestore from "lucide-react-native/icons/archive-restore";
 import X from "lucide-react-native/icons/x";
 import Check from "lucide-react-native/icons/check";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
+import UserRound from "lucide-react-native/icons/user-round";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { resolveAgentLabel } from "@/agent-presentation";
+import { requestMessageJump } from "@/agent-stream/message-jump";
 import {
   ARCHIVED_WORKSPACES_LIST_LIMIT,
   openArchivedWorkspace,
@@ -120,6 +123,7 @@ import {
   type CommandCenterFileResult,
   type CommandCenterListDirection,
   type CommandCenterListRow,
+  type CommandCenterMessageResult,
   type CommandCenterResult,
   type CommandCenterWorkspaceAgent,
   type CommandCenterWorkspaceResult,
@@ -144,9 +148,17 @@ import {
 } from "./row-state";
 import { useWorkspaceFileSearch } from "./workspace-file-search";
 import { CommandCenterFullscreen } from "./fullscreen";
+import {
+  MESSAGE_SEARCH_LIMIT,
+  useAgentMessageSearch,
+  type MessageSearchHit,
+} from "./message-search";
 
 const ThemedCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.foreground }));
 const ThemedChevronRight = withUnistyles(ChevronRight, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const ThemedUserRound = withUnistyles(UserRound, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner, (theme) => ({
@@ -187,6 +199,31 @@ function groupWorkspaceAgents(
     byWorkspace.set(key, list);
   }
   return byWorkspace;
+}
+
+/** Opens the message's agent and lands its chat on the message, marking what the query found. */
+function createMessageResultAction(hit: MessageSearchHit) {
+  return () => {
+    clearCommandCenterFocusRestoreElement();
+    // The jump is for reading. Android otherwise hands the closing sheet's focus to the chat's
+    // composer and raises the keyboard over the message it lands on.
+    if (isNative) Keyboard.dismiss();
+    requestMessageJump({
+      serverId: hit.serverId,
+      agentId: hit.agentId,
+      epoch: hit.epoch,
+      seq: hit.seq,
+      role: hit.role,
+      query: hit.query,
+    });
+    // As History opens a session: an archived agent opens pinned, which offers Unarchive.
+    navigateToAgent({
+      serverId: hit.serverId,
+      agentId: hit.agentId,
+      workspaceId: hit.workspaceId,
+      pin: true,
+    });
+  };
 }
 
 function titledAgents(
@@ -406,6 +443,81 @@ function useWorkspacesArriving(open: boolean, hosts: readonly { serverId: string
   );
 }
 
+interface CommandCenterMessages {
+  results: readonly CommandCenterMessageResult[];
+  limited: boolean;
+  loading: boolean;
+  /** An empty list is not "no matches": hosts are still indexing, or none could be searched. */
+  inconclusive: boolean;
+  error: string | null;
+  /** Hosts whose messages are missing from the results, and why. */
+  notice: string | null;
+}
+
+/** The Messages tab's rows. Disabled, it searches nothing and reports nothing. */
+function useCommandCenterMessages(input: {
+  enabled: boolean;
+  query: string;
+}): CommandCenterMessages {
+  const { t } = useTranslation();
+  const search = useAgentMessageSearch(input);
+  const showHost = useHosts().length > 1;
+  const results = useMemo(
+    () =>
+      search.hits.map<CommandCenterMessageResult>((hit) => ({
+        kind: "message",
+        id: `message:${hit.serverId}:${hit.agentId}:${hit.epoch}:${hit.seq}`,
+        serverId: hit.serverId,
+        agentId: hit.agentId,
+        provider: hit.provider,
+        role: hit.role,
+        title: hit.preview,
+        matches: hit.matches,
+        subtitle: joinSubtitleParts([
+          resolveAgentLabel(hit.agentTitle) ?? t("agentList.fallbackTitle"),
+          hit.projectName,
+          showHost ? hit.serverLabel : null,
+        ]),
+        activityAt: new Date(hit.timestamp),
+        archived: hit.archived,
+        run: createMessageResultAction(hit),
+      })),
+    [search.hits, showHost, t],
+  );
+  const notice = useMemo(() => {
+    const notices: string[] = [];
+    if (search.unsupportedHosts.length > 0) {
+      notices.push(
+        t("shell.commandCenter.messageSearchUnsupported", {
+          hosts: search.unsupportedHosts.join(", "),
+        }),
+      );
+    }
+    if (search.indexing > 0) {
+      notices.push(t("shell.commandCenter.messageSearchIndexing", { sessions: search.indexing }));
+    }
+    if (search.unavailable > 0) {
+      notices.push(
+        t("shell.commandCenter.messageSearchUnavailable", { sessions: search.unavailable }),
+      );
+    }
+    if (search.failedHosts.length > 0) {
+      notices.push(
+        t("shell.commandCenter.messageSearchHostFailed", { hosts: search.failedHosts.join(", ") }),
+      );
+    }
+    return notices.length > 0 ? notices.join(" ") : null;
+  }, [search.failedHosts, search.indexing, search.unavailable, search.unsupportedHosts, t]);
+  return {
+    results,
+    limited: search.limited,
+    loading: search.loading,
+    inconclusive: input.enabled && (search.indexing > 0 || search.unsearchable),
+    error: search.error,
+    notice: input.enabled ? notice : null,
+  };
+}
+
 interface CommandCenterState {
   open: boolean;
   /** Active drill-down sub-list, or null when viewing the root tabs. */
@@ -430,6 +542,11 @@ interface CommandCenterState {
   searchPending: boolean;
   /** True while the Archived tab waits for both its lists before showing either. */
   showArchivedSkeleton: boolean;
+  /** Shown above the list in Messages: hosts whose messages are missing from the results. */
+  messageSearchNotice: string | null;
+  /** Hosts are still importing older sessions, or none could be searched, so an empty list is
+   * not "no matches". */
+  messageSearchInconclusive: boolean;
   /** What an empty list says. */
   emptyText: string;
   /** Asks for the next page when the list reaches its end. */
@@ -807,6 +924,18 @@ function useCommandCenterNavigation(input: {
   return { exitSublist, close, requestClose, select, selectTab, key };
 }
 
+function remoteSearchLabel(
+  searchingFiles: boolean,
+  searchingMessages: boolean,
+  pendingLabel: string | null | undefined,
+  t: ReturnType<typeof useTranslation>["t"],
+): string {
+  if (searchingFiles) return t("shell.commandCenter.searchingFiles");
+  if (searchingMessages) return t("shell.commandCenter.searchingMessages");
+  return pendingLabel ?? t("shell.commandCenter.searchingArchived");
+}
+
+// oxlint-disable-next-line eslint(complexity) -- combines the workspace, archived, file, and message search sources
 function useCommandCenterState(
   listMetrics: CommandCenterListMetrics,
   listDirection: CommandCenterListDirection,
@@ -828,7 +957,6 @@ function useCommandCenterState(
   const deferredQuery = useDeferredValue(query);
   const isQueryDeferred = deferredQuery !== query;
   const activeWorkspace = useActiveWorkspaceSelection();
-  const hasWorkspace = activeWorkspace !== null;
   const tabs = availableCommandCenterTabs();
   const tab = resolveCommandCenterTab(requestedTab, tabs);
   const activeSublist = useMemo(
@@ -841,6 +969,9 @@ function useCommandCenterState(
   );
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const listsWorkspaces = !activeSublist && (tab === "all" || tab === "workspaces");
+  const listsMessages = !activeSublist && tab === "messages";
+  const messageSearch = useCommandCenterMessages({ enabled: open && listsMessages, query });
+  const hasWorkspace = activeWorkspace !== null;
   const isFileSublist = activeSublist?.kind === "workspace-files";
   const isArchivedTab = !activeSublist && tab === "archived";
   const archivedAgents = useCommandCenterArchivedAgents({
@@ -906,6 +1037,8 @@ function useCommandCenterState(
             archivedAgents: archivedAgents.results,
             archivedAgentsMatchedByHost: archivedAgents.matchedByHost,
             archivedListsPending,
+            messages: messageSearch.results,
+            messagesLimited: messageSearch.limited,
             titles: {
               recentWorkspaces: t("shell.commandCenter.recentWorkspaces"),
               workspaces: t("shell.commandCenter.workspaces"),
@@ -913,6 +1046,9 @@ function useCommandCenterState(
               archivedAgents: t("archivedAgents.title"),
               archivedWorkspaces: t("shell.commandCenter.archivedWorkspaces"),
               files: t("shell.commandCenter.files"),
+              limitedMessages: t("shell.commandCenter.newestMessageMatches", {
+                limit: MESSAGE_SEARCH_LIMIT,
+              }),
             },
           })
         : [],
@@ -926,6 +1062,8 @@ function useCommandCenterState(
       currentWorkspaceId,
       deferredQuery,
       files,
+      messageSearch.limited,
+      messageSearch.results,
       open,
       rankWorkspaces,
       showBackground,
@@ -984,7 +1122,8 @@ function useCommandCenterState(
     ],
   );
   const remoteStatus = useMemo(() => aggregateSearchSourcesStatus(remoteSources), [remoteSources]);
-  const loading = remoteStatus.pending || (listsWorkspaces && workspaceRows.loading);
+  const loading =
+    remoteStatus.pending || messageSearch.loading || (listsWorkspaces && workspaceRows.loading);
   const showArchivedSkeleton = shouldShowArchivedSkeleton({
     isArchivedTab,
     listsPending: archivedListsPending,
@@ -1001,7 +1140,7 @@ function useCommandCenterState(
     interaction.update({
       open,
       scopeKey,
-      deferSelectionWhileLoading: sublistSearchesHost(activeSublist),
+      deferSelectionWhileLoading: listsMessages || sublistSearchesHost(activeSublist),
       followWhileLoading: listsWorkspaces && workspaceRows.loading,
       // Match the query that produced `projection`, so a deferred render never publishes stale
       // rows as the live query's results.
@@ -1015,6 +1154,7 @@ function useCommandCenterState(
     open,
     scopeKey,
     activeSublist,
+    listsMessages,
     listsWorkspaces,
     workspaceRows.loading,
     deferredQuery,
@@ -1043,12 +1183,17 @@ function useCommandCenterState(
     setQuery: interaction.setQuery,
     rows: projection.rows,
     offsets: projection.offsets,
-    remoteSearchLoading: remoteStatus.pending && !showArchivedSkeleton,
-    remoteSearchLoadingLabel: fileSearchLoading
-      ? t("shell.commandCenter.searchingFiles")
-      : (remoteStatus.pendingLabel ?? t("shell.commandCenter.searchingArchived")),
+    remoteSearchLoading: (messageSearch.loading || remoteStatus.pending) && !showArchivedSkeleton,
+    remoteSearchLoadingLabel: remoteSearchLabel(
+      fileSearchLoading,
+      listsMessages,
+      remoteStatus.pendingLabel,
+      t,
+    ),
     remoteSearchFooterText: remoteStatus.pendingLabel,
-    searchError: remoteStatus.error,
+    searchError: messageSearch.error ?? remoteStatus.error,
+    messageSearchNotice: messageSearch.notice,
+    messageSearchInconclusive: messageSearch.inconclusive,
     searchPending: loading || isQueryDeferred,
     showArchivedSkeleton,
     emptyText,
@@ -1097,7 +1242,7 @@ function PlainResultRow({ result, height, onSelect }: Omit<ResultRowProps, "show
   const presentation = result.kind === "contribution" ? result.contribution.presentation : null;
   const choice = presentation?.kind === "choice" ? presentation : null;
   let accessibilityLabel = choice?.path.join(" › ");
-  if (result.kind === "file") {
+  if (result.kind === "file" || result.kind === "message") {
     accessibilityLabel = [result.title, result.subtitle].filter(Boolean).join(" ");
   } else if (result.kind === "archived-agent") {
     accessibilityLabel = result.title;
@@ -1119,12 +1264,6 @@ function PlainResultRow({ result, height, onSelect }: Omit<ResultRowProps, "show
     },
     [active, height, pointerHoverEnabled],
   );
-  let testID = presentation?.testId;
-  if (result.kind === "file") {
-    testID = `command-center-file-row-${result.filePath}`;
-  } else if (result.kind === "archived-agent") {
-    testID = `command-center-archived-agent-${result.agentId}`;
-  }
   return (
     <Pressable
       style={style}
@@ -1134,7 +1273,7 @@ function PlainResultRow({ result, height, onSelect }: Omit<ResultRowProps, "show
       accessibilityState={accessibilityState}
       aria-pressed={isWeb ? choice?.selected : undefined}
       tabIndex={isWeb ? -1 : undefined}
-      testID={testID}
+      testID={resultRowTestId(result)}
     >
       {(state) => {
         const showHover =
@@ -1343,6 +1482,13 @@ function ArchivedAgentResultRow({
       <ArchivedAgentMain result={result} />
     </ArchivedRowFrame>
   );
+}
+
+function resultRowTestId(result: CommandCenterResult): string | undefined {
+  if (result.kind === "file") return `command-center-file-row-${result.filePath}`;
+  if (result.kind === "message") return `command-center-message-row-${result.agentId}`;
+  if (result.kind === "archived-agent") return `command-center-archived-agent-${result.agentId}`;
+  return result.kind === "contribution" ? result.contribution.presentation.testId : undefined;
 }
 
 /**
@@ -1704,6 +1850,9 @@ function ResultContent({
   if (result.kind === "file") {
     return <FileResultContent result={result} />;
   }
+  if (result.kind === "message") {
+    return <MessageResultContent result={result} />;
+  }
   if (result.kind === "workspace") {
     return <WorkspaceResultContent result={result} backdrop={backdrop} />;
   }
@@ -1718,6 +1867,48 @@ function ResultContent({
     return <ActionResultContent result={result} />;
   }
   return <ChoiceResultContent result={result} />;
+}
+
+/** A user message leads with a person; an agent message leads with its provider's icon. */
+function MessageResultIcon({ result }: { result: CommandCenterMessageResult }) {
+  const ProviderIcon = useProviderIcon(result.provider, result.serverId);
+  const Icon = useMemo(() => withUnistyles(ProviderIcon, providerIconMapping), [ProviderIcon]);
+  return result.role === "user" ? <ThemedUserRound size={16} /> : <Icon size={16} />;
+}
+
+/**
+ * The matched text first, marked where the host found the query, then the session it belongs
+ * to. The marks come from the host's matcher, the one chat find lands with.
+ */
+function MessageResultContent({ result }: { result: CommandCenterMessageResult }) {
+  return (
+    <View style={styles.rowContent}>
+      <View style={[styles.rowMain, styles.rowMainMultiLine]}>
+        <View
+          style={[styles.iconSlot, styles.iconSlotMultiLine]}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <MessageResultIcon result={result} />
+        </View>
+        <View style={styles.textContent}>
+          <HighlightedText
+            text={result.title}
+            ranges={result.matches}
+            style={styles.title}
+            numberOfLines={1}
+            testID="command-center-message-preview"
+          />
+          <SubtitleWithTimestamp
+            subtitle={result.subtitle}
+            activityAt={result.activityAt}
+            testID="command-center-message-subtitle"
+          />
+        </View>
+      </View>
+      {result.archived ? <ArchivedBadge /> : null}
+    </View>
+  );
 }
 
 const SectionRow = memo(function SectionRow({
@@ -1788,6 +1979,7 @@ const TAB_PLACEHOLDER_KEYS = {
   all: "shell.commandCenter.placeholder",
   workspaces: "shell.commandCenter.workspacePlaceholder",
   archived: "shell.commandCenter.archivedPlaceholder",
+  messages: "shell.commandCenter.messagePlaceholder",
   actions: "shell.commandCenter.actionPlaceholder",
 } as const satisfies Record<CommandCenterTab, string>;
 
@@ -1877,12 +2069,21 @@ export function CommandCenter({
     [state.offsets, state.rows],
   );
   const keyExtractor = useCallback((row: CommandCenterListRow) => row.key, []);
+  const listsMessages = !state.activeSublist && state.tab === "messages";
   const empty = useMemo(() => {
     if (state.searchError) return null;
     if (state.showArchivedSkeleton) {
       return <ArchivedTabSkeleton rowHeight={listMetrics.twoLineRow} />;
     }
-    if (state.searchPending) return null;
+    if (state.searchPending || state.messageSearchInconclusive) return null;
+    if (listsMessages && !state.query.trim()) {
+      return (
+        <Text style={styles.emptyText} testID="command-center-messages-hint">
+          {t("shell.commandCenter.messagesHint")}
+        </Text>
+      );
+    }
+
     return (
       <Text style={styles.emptyText} testID="command-center-empty">
         {state.emptyText}
@@ -1890,6 +2091,10 @@ export function CommandCenter({
     );
   }, [
     listMetrics.twoLineRow,
+    listsMessages,
+    t,
+    state.query,
+    state.messageSearchInconclusive,
     state.emptyText,
     state.searchError,
     state.searchPending,
@@ -1921,6 +2126,15 @@ export function CommandCenter({
       ) : null,
     [state.searchError, t],
   );
+  const messageSearchNotice = state.messageSearchNotice ? (
+    <Text
+      accessibilityLiveRegion="polite"
+      style={styles.noticeText}
+      testID="command-center-message-search-notice"
+    >
+      {state.messageSearchNotice}
+    </Text>
+  ) : null;
   const commonListProps = {
     data: state.rows,
     renderItem,
@@ -2060,6 +2274,7 @@ export function CommandCenter({
             {(frame) => (
               <>
                 {searchError}
+                {messageSearchNotice}
                 <CommandCenterRowStateProvider value={interaction}>
                   <CommandCenterPhoneResults
                     listRef={setList}
@@ -2110,6 +2325,7 @@ export function CommandCenter({
               />
               <View style={styles.tabBar}>{scopeBar}</View>
               {searchError}
+              {messageSearchNotice}
               <CommandCenterRowStateProvider value={interaction}>
                 <FlatList ref={setList} {...commonListProps} />
               </CommandCenterRowStateProvider>
@@ -2570,6 +2786,12 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     lineHeight: COMMAND_CENTER_LINE_HEIGHT.sectionLabel,
     color: theme.colors.foregroundMuted,
+  },
+  noticeText: {
+    paddingHorizontal: theme.spacing[4],
+    paddingBottom: theme.spacing[2],
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   errorText: {
     paddingHorizontal: theme.spacing[4],

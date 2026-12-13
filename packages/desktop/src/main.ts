@@ -130,6 +130,18 @@ import {
   type PaseoInternalLinkTarget,
 } from "@getpaseo/protocol/internal-link";
 import { InternalNavigationInbox, parseInternalLinkFromArgv } from "./agent-navigation.js";
+import {
+  parseWorkspaceDeepLink,
+  type WorkspaceDeepLinkTarget,
+} from "@getpaseo/protocol/workspace-deep-link";
+import {
+  parseWorkspaceDeepLinkFromArgv,
+  WorkspaceNavigationInbox,
+} from "./workspace-navigation.js";
+
+type DesktopNavigationTarget =
+  | PaseoInternalLinkTarget
+  | { kind: "workspacePath"; target: WorkspaceDeepLinkTarget };
 
 const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
 const APP_SCHEME = "paseo";
@@ -145,6 +157,8 @@ const UPDATE_QUIT_DEADLINE_MS = 5_000;
 const pendingBrowserWindowOpenRequests = new PendingBrowserWindowOpenRequests();
 const internalNavigationInbox = new InternalNavigationInbox<PaseoInternalLinkTarget>();
 const desktopAttachments = createDesktopAttachmentManager();
+const workspaceNavigationInbox = new WorkspaceNavigationInbox();
+const appWindows = new Set<BrowserWindow>();
 
 // A second-instance launch can arrive before the packaged protocol handler,
 // IPC handlers, and first window exist. Wait for full bootstrap, not just
@@ -423,15 +437,15 @@ let pendingOpenProjectPath = parseOpenProjectPathFromArgv({
   isDefaultApp: process.defaultApp,
 });
 let pendingInternalNavigation = parseInternalLinkFromArgv(process.argv);
+let pendingWorkspaceNavigation = parseWorkspaceDeepLinkFromArgv(process.argv);
 
 // Each window pulls its own pending open-project path on mount, keyed by
 // webContents id, so deep-linked windows (second-instance launches, the
 // in-app "Open in new window" action) land on the right project without
 // racing a global.
-let desktopWindowOwner: DesktopWindowOwner<PaseoInternalLinkTarget>;
+let desktopWindowOwner: DesktopWindowOwner<DesktopNavigationTarget>;
 
 if (PASEO_DEBUG) {
-  log.info("[open-project] argv:", process.argv);
   log.info("[open-project] isDefaultApp:", process.defaultApp);
   log.info("[open-project] pendingOpenProjectPath:", pendingOpenProjectPath);
 }
@@ -526,6 +540,11 @@ ipcMain.handle("paseo:browser:remove-profile", async (_event, input: unknown) =>
     });
   }
   return { ok: true } as const;
+});
+ipcMain.handle("paseo:workspace-navigation:ready", (event) => {
+  const pending = workspaceNavigationInbox.windowReady(event.sender.id);
+  // Keep startup delivery on the same IPC stream as cancellations and later links.
+  if (pending) event.sender.send("paseo:event:open-workspace", pending);
 });
 
 ipcMain.handle("paseo:browser:register-attached", (event, rawInput: unknown) => {
@@ -907,6 +926,7 @@ async function createWindow(
   });
   applyDesktopWindowChromeMode({ win: mainWindow, mode: DESKTOP_WINDOW_CHROME_MODE });
 
+  appWindows.add(mainWindow);
   const webContentsId = mainWindow.webContents.id;
   desktopAttachments.registerWindow(webContentsId);
   options.onCreated?.(webContentsId);
@@ -919,6 +939,7 @@ async function createWindow(
     ) {
       internalNavigationInbox.windowLoading(webContentsId);
       desktopAttachments.windowLoading(webContentsId);
+      workspaceNavigationInbox.windowLoading(webContentsId);
     }
   });
   mainWindow.webContents.once("destroyed", () => {
@@ -928,6 +949,7 @@ async function createWindow(
     options.onClosed?.(webContentsId);
     internalNavigationInbox.removeWindow(webContentsId);
     desktopAttachments.unregisterWindow(webContentsId);
+    appWindows.delete(mainWindow);
     unregisterPaseoBrowserHost(webContentsId);
     browserKeyboard.detachHost(webContentsId);
   });
@@ -1051,7 +1073,7 @@ async function createWindow(
   return mainWindow;
 }
 
-function ownedDesktopWindow(win: BrowserWindow): OwnedDesktopWindow<PaseoInternalLinkTarget> {
+function ownedDesktopWindow(win: BrowserWindow): OwnedDesktopWindow<DesktopNavigationTarget> {
   return {
     webContentsId: win.webContents.id,
     isDestroyed: () => win.isDestroyed(),
@@ -1060,11 +1082,17 @@ function ownedDesktopWindow(win: BrowserWindow): OwnedDesktopWindow<PaseoInterna
     restore: () => win.restore(),
     show: () => win.show(),
     focus: () => win.focus(),
-    sendNavigation: (target) => win.webContents.send("paseo:event:open-agent", target),
+    sendNavigation: (target) => {
+      if (target.kind === "workspacePath") {
+        win.webContents.send("paseo:event:open-workspace", target.target);
+      } else {
+        win.webContents.send("paseo:event:open-agent", target);
+      }
+    },
   };
 }
 
-desktopWindowOwner = createDesktopWindowOwner<PaseoInternalLinkTarget>({
+desktopWindowOwner = createDesktopWindowOwner<DesktopNavigationTarget>({
   async create(input) {
     const win = await createWindow({
       initialRoute: input.initialRoute,
@@ -1074,16 +1102,39 @@ desktopWindowOwner = createDesktopWindowOwner<PaseoInternalLinkTarget>({
     });
     return ownedDesktopWindow(win);
   },
-  windows: () => BrowserWindow.getAllWindows().map(ownedDesktopWindow),
+  windows: () => [...appWindows].map(ownedDesktopWindow),
   focusedWindow: () => {
     const win = BrowserWindow.getFocusedWindow();
-    if (!win) return null;
-    return ownedDesktopWindow(win);
+    return win && appWindows.has(win) ? ownedDesktopWindow(win) : null;
   },
-  navigationRoute: buildInternalLinkRoute,
-  deliverNavigation: (webContentsId, target) =>
-    internalNavigationInbox.deliverOrQueue(webContentsId, target),
+  navigationRoute: (target) =>
+    target.kind === "workspacePath" ? null : buildInternalLinkRoute(target),
+  deliverNavigation: (webContentsId, target) => {
+    if (target.kind === "workspacePath") {
+      const workspace = workspaceNavigationInbox.deliverOrQueue(webContentsId, target.target);
+      return workspace ? { kind: "workspacePath", target: workspace } : null;
+    }
+    workspaceNavigationInbox.cancel(webContentsId);
+    webContents.fromId(webContentsId)?.send("paseo:event:open-workspace", null);
+    return internalNavigationInbox.deliverOrQueue(webContentsId, target);
+  },
 });
+
+function openOrFocusWorkspace(target: WorkspaceDeepLinkTarget): Promise<void> {
+  return desktopWindowOwner.openOrFocusNavigation({ kind: "workspacePath", target });
+}
+
+function receiveWorkspaceDeepLink(target: WorkspaceDeepLinkTarget | null): void {
+  if (!target) return;
+  if (!bootstrapIsComplete) {
+    pendingInternalNavigation = null;
+    pendingWorkspaceNavigation = target;
+    return;
+  }
+  void openOrFocusWorkspace(target).catch((error) =>
+    log.error("[window] failed to route workspace link", error),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // App lifecycle
@@ -1095,6 +1146,7 @@ function receiveInternalDeepLink(input: string): void {
     return;
   }
 
+  pendingWorkspaceNavigation = null;
   if (bootstrapIsComplete) {
     void desktopWindowOwner
       .openOrFocusNavigation(target)
@@ -1118,6 +1170,7 @@ function receiveInternalDeepLink(input: string): void {
 app.on("open-url", (event, url) => {
   event.preventDefault();
   receiveInternalDeepLink(url);
+  receiveWorkspaceDeepLink(parseWorkspaceDeepLink(url));
 });
 
 function setupSingleInstanceLock(): boolean {
@@ -1143,7 +1196,12 @@ function setupSingleInstanceLock(): boolean {
       return;
     }
 
-    log.info("[open-project] second-instance commandLine:", commandLine);
+    const workspaceTarget = parseWorkspaceDeepLinkFromArgv(commandLine);
+    if (workspaceTarget) {
+      receiveWorkspaceDeepLink(workspaceTarget);
+      return;
+    }
+
     const openProjectPath = parseOpenProjectPathFromArgv({
       argv: commandLine,
       isDefaultApp: false,
@@ -1293,6 +1351,11 @@ async function bootstrap(): Promise<void> {
     pendingInternalNavigation = null;
     await desktopWindowOwner.openOrFocusNavigation(target);
   }
+  if (pendingWorkspaceNavigation) {
+    const target = pendingWorkspaceNavigation;
+    pendingWorkspaceNavigation = null;
+    await openOrFocusWorkspace(target);
+  }
 
   app.on("activate", () => {
     void desktopWindowOwner.restoreWhenActivated().catch((error) => {
@@ -1302,7 +1365,9 @@ async function bootstrap(): Promise<void> {
 }
 
 void runDesktopStartup({
-  hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingInternalNavigation),
+  hasPendingGuiLaunchRequest: Boolean(
+    pendingOpenProjectPath || pendingInternalNavigation || pendingWorkspaceNavigation,
+  ),
   runCliPassthroughIfRequested,
   inheritLoginShellEnv,
   bootstrapGui: bootstrap,
