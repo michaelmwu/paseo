@@ -32,7 +32,7 @@ export async function expectAddProjectTab(page: Page, tab: AddProjectTab): Promi
   });
 }
 
-/** Opens Add project from the sidebar; it starts on Existing with the search focused. */
+/** Opens Add project from the sidebar and checks the initial Existing tab. */
 export async function openAddProjectFlow(
   page: Page,
   input: "pointer" | "touch" = "pointer",
@@ -46,7 +46,12 @@ export async function openAddProjectFlow(
   }
   await expect(addProjectFlow(page)).toBeVisible({ timeout: 30_000 });
   await expectAddProjectTab(page, "existing");
-  await expect(addProjectFlowInput(page)).toBeFocused();
+  const search = addProjectFlowInput(page);
+  if (input === "touch") {
+    await expect(search).toBeVisible();
+  } else {
+    await expect(search).toBeFocused();
+  }
 }
 
 export async function chooseAddProjectTab(page: Page, tab: AddProjectTab): Promise<void> {

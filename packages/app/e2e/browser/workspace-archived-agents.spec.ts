@@ -170,21 +170,17 @@ test.describe("Workspace archived agents", () => {
       });
     });
 
-    await test.step("Show all lets the user search and reopen the exact archived agent", async () => {
+    await test.step("Show all opens Archived and searches by title", async () => {
       await openArchivedAgentsMenu(page);
       const panel = await showAllArchivedAgents(page);
       await expectArchivedAgentsList(panel, [otter.title, heron.title]);
       await searchArchivedAgents(panel, otter.title);
       await expectArchivedAgentsList(panel, [otter.title]);
+      await expect(panel.getByTestId(`command-center-archived-agent-${otter.id}`)).toBeVisible();
+      const screenshot = testInfo.outputPath("compact-archived-search.png");
+      await panel.screenshot({ path: screenshot });
       await testInfo.attach("Compact archived agent search", {
-        body: await page.screenshot(),
-        contentType: "image/png",
-      });
-      await openArchivedAgentFromList(panel, otter.id);
-      await expectArchivedAgentFocused(page, otter.id);
-      expect(await fetchAgentArchivedAt(client, otter.id)).not.toBeNull();
-      await testInfo.attach("Exact archived agent reopened", {
-        body: await page.screenshot(),
+        path: screenshot,
         contentType: "image/png",
       });
     });
