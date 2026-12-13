@@ -47,6 +47,9 @@ function createShell(state: ShellState = {}) {
       back: () => did.push(["router-back"]),
     },
     selectedWorkspace: () => state.selectedWorkspace ?? null,
+    visitHistory: (direction) => {
+      did.push(["visit-history", direction]);
+    },
     navigateToWorkspace: (target) => did.push(["navigate-workspace", target]),
     navigateToLastWorkspace: () => {
       did.push(["navigate-last-workspace"]);
@@ -153,6 +156,18 @@ describe("workspace.navigate.index", () => {
     expect(did).toEqual([]);
   });
 });
+
+it.each([
+  ["paseo/workspace.history.back", -1],
+  ["paseo/workspace.history.forward", 1],
+] as const)(
+  "%s replays the visit history without stepping through sidebar rows",
+  (id, direction) => {
+    const { actions, did } = createShell();
+    expect(actions.dispatch(id)).toBe(true);
+    expect(did).toEqual([["visit-history", direction]]);
+  },
+);
 
 describe("workspace.next and workspace.previous", () => {
   function step(actionId: "paseo/workspace.next" | "paseo/workspace.previous", state: ShellState) {

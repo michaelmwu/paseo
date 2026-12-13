@@ -3,11 +3,31 @@ import { test, expect } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
+import {
+  openShortcutSettings,
+  pressCapturedKeys,
+  saveRebinding,
+  startRebinding,
+} from "../support/helpers/shortcut-settings";
 import { revealSidebarProjectWorkspaces } from "../support/helpers/sidebar";
 import {
   expectSidebarWorkspaceSelected,
   switchWorkspaceViaSidebar,
 } from "../support/helpers/workspace-ui";
+
+const relativeWorkspaceShortcuts = {
+  previous: { action: "Previous workspace", combo: "Alt+Shift+J" },
+  next: { action: "Next workspace", combo: "Alt+Shift+L" },
+} as const;
+
+async function bindRelativeWorkspaceShortcuts(page: Page): Promise<void> {
+  await openShortcutSettings(page);
+  for (const { action, combo } of Object.values(relativeWorkspaceShortcuts)) {
+    await startRebinding(page, action);
+    await pressCapturedKeys(page, combo);
+    await saveRebinding(page, action);
+  }
+}
 
 async function readVisibleWorkspaceOrder(page: Page): Promise<string[]> {
   const rows = page.getByRole("button", { name: /^Workspace \d{2}$/ });
@@ -24,7 +44,7 @@ async function navigateWorkspace(
   direction: "next" | "previous",
   workspaceId: string,
 ): Promise<void> {
-  await page.keyboard.press(direction === "next" ? "Alt+]" : "Alt+[");
+  await page.keyboard.press(relativeWorkspaceShortcuts[direction].combo);
   await expectSidebarWorkspaceSelected({ page, serverId: getServerId(), workspaceId });
   await expect(page).toHaveURL(new RegExp(`/workspace/${workspaceId}$`));
 }
@@ -46,6 +66,7 @@ test("previous and next traverse every visible workspace while digit shortcuts s
       expect(created.error).toBeNull();
     }
     await page.setViewportSize({ width: 1440, height: 1100 });
+    await bindRelativeWorkspaceShortcuts(page);
     await gotoAppShell(page);
     await revealSidebarProjectWorkspaces(page, project.projectKey);
     const order = await readVisibleWorkspaceOrder(page);
@@ -89,7 +110,7 @@ async function expectCollapsedWorkspaceShortcuts(page: Page, order: string[]) {
   await expect(page).toHaveURL(new RegExp(`/workspace/${order[8]}$`));
   await expectSidebarWorkspaceSelected({ page, serverId: getServerId(), workspaceId: order[8] });
   await expect(rows).toHaveCount(8);
-  await page.keyboard.press("Alt+]");
+  await page.keyboard.press(relativeWorkspaceShortcuts.next.combo);
   await expect(page).toHaveURL(new RegExp(`/workspace/${order[9]}$`));
   await expectSidebarWorkspaceSelected({ page, serverId: getServerId(), workspaceId: order[9] });
   await expect(rows).toHaveCount(8);

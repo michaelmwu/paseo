@@ -2,7 +2,8 @@
  * @vitest-environment jsdom
  */
 import React, { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { createRegistriesRoot } from "@/core-actions/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectHostEntry, ProjectSummary, WorkspaceSummary } from "@/utils/projects";
 import type { ProjectHostError, UseProjectsResult } from "@/hooks/use-projects";
@@ -76,6 +77,9 @@ vi.mock("react-native", async (importOriginal) => {
     Pressable: passthrough,
     Image: ({ source }: { source?: { uri?: string } }) =>
       React.createElement("img", { src: source?.uri ?? "" }),
+    StyleSheet: {
+      create: <T,>(styles: T): T => styles,
+    },
     Platform: {
       OS: "web",
       select: <T,>(options: { web?: T; default?: T }) => options.web ?? options.default,
@@ -85,6 +89,49 @@ vi.mock("react-native", async (importOriginal) => {
 
 vi.mock("expo-router", () => ({
   router: { push },
+}));
+
+vi.mock("@/navigation/settings-navigation", async () => {
+  const { buildProjectSettingsRoute } = await import("@/utils/host-routes");
+  return {
+    openProjectSettings: (serverId: string, projectId: string) =>
+      push(buildProjectSettingsRoute(serverId, projectId)),
+  };
+});
+
+vi.mock("react-native-reanimated", () => ({
+  default: { View: "div" },
+  useAnimatedStyle: (factory: () => unknown) => factory(),
+}));
+
+vi.mock("react-native-gesture-handler", () => ({
+  Gesture: { Pan: () => undefined },
+  GestureDetector: ({ children }: { children?: React.ReactNode }) => children,
+}));
+
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: {
+    getItem: async () => null,
+    setItem: async () => undefined,
+    removeItem: async () => undefined,
+  },
+}));
+
+vi.mock("react-native-unistyles", async () => import("../../test-stubs/react-native-unistyles"));
+
+vi.mock("@gorhom/bottom-sheet", async () => import("../../test-stubs/gorhom-bottom-sheet"));
+
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+
+vi.mock("@/contexts/toast-context", () => ({
+  useToast: () => ({ show: vi.fn(), error: vi.fn() }),
+}));
+
+vi.mock("@/components/settings/detail-row", () => ({
+  SettingsDetailRow: ({ label, onPress }: { label: string; onPress: () => void }) =>
+    React.createElement("button", { type: "button", "aria-label": label, onClick: onPress }, label),
 }));
 
 vi.mock("@/components/ui/loading-spinner", () => ({
@@ -230,7 +277,7 @@ describe("ProjectsScreen", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     container = document.createElement("div");
     document.body.appendChild(container);
-    root = createRoot(container);
+    root = createRegistriesRoot(container);
     setProjectsState({});
     push.mockReset();
   });
@@ -311,12 +358,13 @@ describe("ProjectsScreen", () => {
     expect(container?.querySelector('[data-testid="projects-loading-spinner"]')).not.toBeNull();
   });
 
-  it("renders the empty state when there are no projects", () => {
+  it("keeps project links available when the host has no projects", () => {
     setProjectsState({ projects: [] });
 
     render();
 
     expect(container?.textContent).toContain("No projects yet");
+    expect(container?.querySelector('[aria-label="Link projects across hosts"]')).not.toBeNull();
     expect(container?.textContent).not.toContain("Non-GitHub remote projects aren't supported yet");
   });
 
