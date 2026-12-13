@@ -30,7 +30,7 @@ async function sendEmailIntact(page: Page, email: string): Promise<void> {
   await expect(fileSuggestions(page)).not.toBeVisible();
   await composerLocator(page).press("Enter");
   await expectComposerDraft(page, "");
-  await expect(page.getByText(email, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("user-message").getByText(email, { exact: true })).toBeVisible();
 }
 
 test("Enter sends email formats intact and still completes file mentions", async ({ page }) => {

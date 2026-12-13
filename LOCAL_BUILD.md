@@ -1,0 +1,87 @@
+# Linux patched Paseo v0.21.1
+
+Upstream [v0.21.1](https://github.com/getpaseo/paseo/releases/tag/v0.21.1), tag object `f875f2c70fde210cd9ebd0e89cd81665f5983523`, commit `cfdc734f2bf8a4468138ed1ac9d90510ab872b80`. The dependency lock is the tag's. The previous operator bundle was [fork #36](https://github.com/michaelmwu/paseo/pull/36) at `6e62cdc21b4f4fb449af69d78368c0ef12762e37` on v0.20.3. This Linux branch starts with the six source-port commits in [fork #44](https://github.com/michaelmwu/paseo/pull/44), through `c3958b6c5cb96a639dd278704dd0627b0af57676`. That port alone is not a replacement for #36.
+
+## Inventory against the release
+
+These are feature source revisions, not commits to cherry-pick a second time. Paths/surfaces distinguish the custom behavior from related changes in the exact tag.
+
+| Feature                              | Source revision                            | Behavior carried beyond the tag                                                                                                                                                                                                                                                   |
+| ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #9332 offline outbox                 | `98979145b`                                | The device saves the send and attachments before dispatch and reconciles uncertain delivery with queue/receipts. #12571 improves queue UI; it does not persist a disconnected device's send.                                                                                      |
+| #9820 readable Codex crashes         | `f564acc0c`                                | Friendly failure at exit; once-only structured final stderr and original turn identity at close. #12505 handles explicit Stop, not unexpected process exits.                                                                                                                      |
+| #11106 child failure notifications   | `0409624b7`                                | Recorded provider error and activity pointer in the finish subscription. Tagged notification deduplication (#12565) does not supply that payload.                                                                                                                                 |
+| #11725 Antigravity pending steer     | `d1e84e5a2`                                | Opt-in steering into a live pending prompt without canceling its tool.                                                                                                                                                                                                            |
+| #11339 Antigravity deferred delivery | `5a341c6fb`                                | Guarded delivery during a passive wait and a nonblocking one-shot schedule. Tagged waiting badges (#12252) and settled permission cleanup (#12720) do not implement admission.                                                                                                    |
+| #10958 Antigravity questions         | `db4f54175`                                | Text-only ask_question does not keep the deferred turn open.                                                                                                                                                                                                                      |
+| #4525 workspace launches             | `402f3befe`                                | Named launch definitions, lease recovery, CLI and workspace launch actions on the tag's runtime.                                                                                                                                                                                  |
+| #9334 named CLI forwarding           | `9cc4e1517`                                | Named script forwarding over the release network tunnel; no second tunnel implementation.                                                                                                                                                                                         |
+| #9321 learned direct routes          | `4022ee8a9`                                | Relay pairing can learn or drop a direct endpoint. Tagged transport trust and explicit-password admission remain in force.                                                                                                                                                        |
+| #10320 cross-host instructions       | `dc2ac9b33`                                | Receiver-owned directional grants over the protected relay; instructions have a dedicated turn. Never enables a grant or changes live policy.                                                                                                                                     |
+| #4524 cross-host project links       | `4e2c4d7bb`                                | Device-local placement links in Settings and sidebar. #12897 removes the phone project kebab; retain the release rail and expose a compact link action only for a match/saved link. Preserve loading and empty states, including access to saved links after project removal.     |
+| #10173 Back/Forward history          | `5471a0a86`                                | App visit history. #12583 removes the standalone History page; do not restore it.                                                                                                                                                                                                 |
+| #10674 Project details               | `0085ae2d8`                                | ProjectDetailsGroup in project Settings.                                                                                                                                                                                                                                          |
+| #10446 shared workspace actions      | `9d915bec3`                                | Shared label/read/archive/file-manager actions, preserving the tag's workspace menu and current read state.                                                                                                                                                                       |
+| #8202 editable clone folder          | `17ca4f893`                                | Editable destination on the release Clone tab, including host-scoped drafts and validation. Compact Add project lives in More.                                                                                                                                                    |
+| #10346 CLI labels and PR context     | `9fc7c3a58`                                | Workspace listing/filtering exposes labels, branch and PR data.                                                                                                                                                                                                                   |
+| #10615 latest-turn Changes           | `7c1ee1ffa`                                | Latest turn diff, not just Changes menu contributions (#12882).                                                                                                                                                                                                                   |
+| #10971 plan feedback                 | `ae1b1e282`                                | Shared feedback editor for requesting changes and implementing with notes; fork #16 is not additive.                                                                                                                                                                              |
+| #12258 Command Center Messages       | `120de756b`                                | Stored chat-message search next to the release's Files and Archived lists.                                                                                                                                                                                                        |
+| #10325 sticky Workspaces header      | `8e9daba8e`                                | Fixed when first; sticks after pinned/leading content. The #44 manifest claimed this, but its project and status list code scrolled the heading away. Restore it without undoing the new mobile scrolling layout.                                                                 |
+| #12811 Command Center project jumps  | `1b434b80c179c0c5c9ba51b76f2b9685921894a9` | Feature delta relative to tagged ancestor `15aea04c7`. Finds empty/offscreen projects without switching chats, reveals workspace rows, honors compact Settings, sticky header, Archived and floating controls. Fork #31 is the same feature. No post-tag main merge is pulled in. |
+| 508-dev/paseo#21 usage wrappers      | `3be3597da41bc3db45efd549a341b4380e52b0bd` | Operator opt-in for one exact absolute wrapper path per usage source. Neither a basename nor a session-provided variable confers trust. No wrapper is registered by the build.                                                                                                    |
+
+### Remote provider login
+
+The two auth patches apply in this order on top of the verified #48 baseline `11a0d587a`. No earlier feature or companion plugin pin was removed.
+
+| Source                                                                   | Revision                                                            | What it adds                                                                                                                                                                              |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [getpaseo/paseo#11807](https://github.com/getpaseo/paseo/pull/11807)     | `1b95891bf7` through `cc5f80123602c1c061210546b3a639fe596eac97`     | Start, finish or cancel a host-side provider login from Settings or `paseo provider login <provider>`. A host owner can sign in again when a supported agent reports expired credentials. |
+| [NightMachinery/paseo#1](https://github.com/NightMachinery/paseo/pull/1) | `ec18a1a57cfb5ca8811e81c081fc83042bcf9a2c` (direct child of #11807) | Antigravity paste-code login and recognition of Codex refresh-token failures. A generic 401 by itself does not trigger the Codex refresh-token rule.                                      |
+
+Custom providers that extend Codex can use the login capability, but their configured ID may prevent the Codex-specific expiry prompt from appearing ([source review](https://github.com/NightMachinery/paseo/pull/1#discussion_r4902777966)). This build preserves the pinned source behavior.
+
+## Upstream ownership and exclusions
+
+- #12668 (`25c5e5cbd`) owns the phone's single scrolling sidebar and floating controls; #12858 (`0c2164020`) owns the compact Settings selection; #12255 (`879f0391e`) owns foldable sections. Do not replay the old footer geometry, workspace selection fallback, or section model. None implements sticky Workspaces or Cmd-K project reveal. #12897 (`178cf654e`) owns the simplified compact project header.
+- #12505 (`91a0e0c49`) supplies explicit Codex Stop recovery. A replacement-send timeout still requires explicit Stop. Do not stack #9550, #5339 or #9518. #9332 contains #9547/#9548/#9552. #9333 was replaced by #10615. #6534/#10944 are not separate named-forwarding patches.
+- Already release-owned: #12083/#12128 cover internal workspace links/default worktree base (do not replay #10256/#9522); #10801/#10903 supply Tailscale setup/refresh, not #9321 route learning. #9537, #9580, #9931, #7525, #11152, #11618, #10029, #11424, #11740, #11915, #11029, #10885, #10469, #10924 and #11547 are not backports. Keep release idle cleanup rather than #5259.
+- Continue holding #11593 and #10083; no standalone #9946, #5777, #9713, #10736, #7684 or desktop fork #14. Do not resurrect historical optional Settings/desktop/SDK ports, old transcript patches, or other features outside the last validated operator inventory.
+- Companion plugins are external to this build's dependency lock. No pin, installation, wrapper registration, or enabled-plugin list is changed. No macOS or native-device package is produced.
+
+## Previous stack validation at `11a0d587a` (Linux x86-64, Node 22.20.0)
+
+Installed from the unchanged tag lockfile and ran the repository postinstall. All builds and tests used `paseo-resources job`. The server/CLI and audio dependency built; the matching Expo web export passed the per-file limit of 25,165,824 bytes. Packaged CLI reported `0.21.1` and exposed `launch` and named `script forward`. Config-managed preflight passed with the saved loopback listener. Production was not restarted.
+
+- Full workspace typecheck, formatting and lint passed (0 lint warnings/errors).
+- Shared usage guard: 24 tests; Claude/Codex usage and Antigravity provider: 183; packaged built-in startup: 1.
+- Codex unexpected exit, instruction outbox, launch manager, receipts, child finish notifications: 132. Telemetry, bootstrap auth, authorization, instruction inbox and runtime: 56.
+- Sidebar, Command Center and device outbox: 54. Extended UI/host model set including Settings, sticky headers, route history, clone, Changes, plan feedback and project links: 165. Some suites overlap; these are run counts. CLI commands/surface: 21. Installed native list retention patch test: 1 (not device QA).
+- Seven isolated Chromium E2E cases passed: compact clone including a collision/retry; workspace jump; offscreen empty project; overlay when a dock cannot fit; compact Settings; desktop-to-compact linking; orphaned project unlink. Both link cases passed again after sharing one sidebar subscription. No live provider, native-device or Windows runtime smoke.
+- Entry manifest hashes of the local artifacts (SHA-256 of sorted `sha256sum` records using paths relative to repo root): `packages/server/dist` = `ab459ea2f10f9d830af7dab6ca8690b928b71a7db231802154523944f1f5fd06`, `packages/cli/dist` = `4ba79456c787c41ab2c60e8f00ac0e7a6d7477f51ac6a1764aaee1db28131e76`, `packages/app/dist` = `f33db74acdca7cf05482e261d8e0797b9530789cd4440343cc6f8910f45360a2`.
+
+## Auth build validation (Linux x86-64, Node 22.20.0)
+
+Built the server, CLI and matching Expo web client from the unchanged v0.21.1 dependency lock. Typecheck, lint, formatting, web size check, packaged CLI version/login help and check-only config-managed loopback preflight passed. No service was restarted, no web client was deployed, and no real account was used.
+
+202 focused tests passed: 137 server provider, parser, installation and projection tests; 5 manager/session authority tests; 3 client tests; 5 CLI tests; and 52 app snapshot/localization tests. Live and persisted snapshots were exercised for Claude, Codex and Antigravity.
+
+The separate Chromium test opened Settings on an isolated host, tried an invalid synthetic code, retried, and verified success. [Rejected code](docs/qa-evidence/remote-provider-login/provider-login-error.png) · [Login succeeded](docs/qa-evidence/remote-provider-login/provider-login-success.png). Real OAuth, native devices and Windows were not exercised.
+
+| Local artifact         | SHA-256 of sorted file-hash records (paths relative to the repository root) |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `packages/server/dist` | `a330e099292522f7fbbfce061b76e3c5bf8842bc6d55b6bed8bce0ada0c02ef7`          |
+| `packages/cli/dist`    | `263b383da70d633e93efc0e74856464ad54b8a7c92b61948a7867541fb4272fa`          |
+| `packages/app/dist`    | `0d9e77d423d2d335ec2866d6bc11c9696d05aa93227e1464c145f85b53c7109f`          |
+
+## Operator handoff
+
+Use an independent SSH login or physical console. Run the check first. Preserve a backup suitable for restoring the previous daemon home before upgrading. The script does not deploy the web export (`packages/app/dist`); the client must also match for UI features. The deployment step is an operator action, never a build verification.
+
+```sh
+cd /home/michaelmwu/dev/paseo-daemon-patches-v0.21.1-auth
+./scripts/replace-local-patched-daemon.sh --check --config-listen
+# Only after the check passes and you are ready to interrupt the service:
+./scripts/replace-local-patched-daemon.sh --config-listen
+```
