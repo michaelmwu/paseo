@@ -30,6 +30,7 @@ import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import Check from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import X from "lucide-react-native/icons/x";
+import MessageSquare from "lucide-react-native/icons/message-square";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { openExplorerSidebarView } from "@/workspace-tabs/explorer-sidebar";
 import {
@@ -45,7 +46,8 @@ import {
   type InlinePathTarget,
 } from "@/components/message";
 import { PlanCard } from "@/components/plan-card";
-import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
+import { PlanReviewForm } from "./plan-review-form";
+import { findSubmittedUserMessage, getStreamItemMessageId, type StreamItem } from "@/types/stream";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
 import type { PendingPermission } from "@/types/shared";
@@ -160,22 +162,6 @@ function BottomOverlayInset({ height }: { height: number }) {
   return <View style={style} />;
 }
 
-function renderPendingPermissionsNode(input: {
-  pendingPermissions: PendingPermission[];
-  client: DaemonClient | null;
-}): ReactNode {
-  if (input.pendingPermissions.length === 0) {
-    return null;
-  }
-  return (
-    <View style={stylesheet.permissionsContainer}>
-      {input.pendingPermissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={input.client} />
-      ))}
-    </View>
-  );
-}
-
 /**
  * Where a row sits in an opened turn: its summary line's row, a row inside the turn, or the
  * turn's last row. The rail runs through the gaps between them so the turn reads as one block.
@@ -251,7 +237,16 @@ function renderListEmptyComponent(input: {
   );
 }
 
+interface FocusedSubmittedMessage {
+  request: number;
+  serverId: string;
+  agentId: string;
+  rowId: string;
+  hasScrolled: boolean;
+}
+
 export interface AgentStreamViewHandle {
+  focusSubmittedMessage(clientMessageId: string): Promise<boolean>;
   scrollToBottom(reason?: BottomAnchorLocalRequest["reason"]): void;
   prepareForViewportChange(): void;
 }
@@ -456,6 +451,7 @@ function ScrollToBottomButton({
 }
 
 const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
+  // oxlint-disable-next-line eslint(complexity) -- binds retained history, live turns, and submission navigation
   function AgentStreamView(
     {
       agentId,
@@ -485,6 +481,25 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const chatDisplay = useSettings((settings) => settings.chatDisplay);
     const contentMaxWidth = useSettings(resolveContentMaxWidth);
     const viewportRef = useRef<StreamViewportHandle | null>(null);
+    const submissionFocusRequest = useRef(0);
+    const pendingSubmissionFocus = useRef<{
+      request: number;
+      resolve(found: boolean): void;
+    } | null>(null);
+    const settleSubmissionFocus = useStableEvent((found: boolean, request?: number) => {
+      const pending = pendingSubmissionFocus.current;
+      if (!pending || (request !== undefined && pending.request !== request)) return;
+      pendingSubmissionFocus.current = null;
+      pending.resolve(found);
+    });
+    const [focusedSubmission, setFocusedSubmission] = useState<FocusedSubmittedMessage | null>(
+      null,
+    );
+    const completeSubmissionScroll = useStableEvent((focused: FocusedSubmittedMessage) => {
+      setFocusedSubmission((current) =>
+        current === focused ? { ...current, hasScrolled: true } : current,
+      );
+    });
     const pendingClientMessageIds = useMemo(
       () => new Set(pendingMessageSubmissions.map((submission) => submission.clientMessageId)),
       [pendingMessageSubmissions],
@@ -507,6 +522,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const expandedToolCallGroups = useExpandedToolCallGroups(toolCallExpansion);
     // Get serverId (fallback to agent's serverId if not provided)
     const resolvedServerId = serverId ?? context.serverId ?? "";
+    const highlightedMessageId =
+      focusedSubmission?.agentId === agentId && focusedSubmission.serverId === resolvedServerId
+        ? focusedSubmission.rowId
+        : null;
     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
 
     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
@@ -726,6 +745,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const handleTimelineHistoryLoadError = useCallback(() => {
       toast?.error(t("agentStream.historyLoadFailed"));
     }, [t, toast]);
+    const handleMessageJumpError = useCallback(() => {
+      toast?.error(t("agentStream.messageJumpFailed"));
+    }, [t, toast]);
     // Chat find and the chat outline address messages, and an assistant message is a
     // group of block rows, so these hold message ids and never row ids. Only the head
     // changes per streamed delta, so the history set is keyed on mounted history alone.
@@ -757,17 +779,106 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       revealLoadedMessage: revealLoadedHistory,
     });
 
+    useEffect(
+      () => () => {
+        submissionFocusRequest.current += 1;
+        settleSubmissionFocus(true);
+      },
+      [agentId, resolvedServerId, settleSubmissionFocus],
+    );
+
+    const focusSubmittedMessage = useStableEvent(async (clientMessageId: string) => {
+      settleSubmissionFocus(true);
+      const request = ++submissionFocusRequest.current;
+      let target = findSubmittedUserMessage(
+        effectiveStreamItems,
+        effectiveStreamHead ?? [],
+        clientMessageId,
+      );
+      if (!target) {
+        await getHostRuntimeStore().fetchAgentTimeline(
+          resolvedServerId,
+          agentId,
+          planTimelineTailFetch(),
+        );
+        const session = useSessionStore.getState().sessions[resolvedServerId];
+        target = findSubmittedUserMessage(
+          session?.agentStreamTail.get(agentId) ?? [],
+          session?.agentStreamHead.get(agentId) ?? [],
+          clientMessageId,
+        );
+      }
+      if (submissionFocusRequest.current !== request) return true;
+      if (!target) return false;
+      const rowId = target.id;
+      return new Promise<boolean>((resolve) => {
+        pendingSubmissionFocus.current = { request, resolve };
+        setFocusedSubmission({
+          request,
+          serverId: resolvedServerId,
+          agentId,
+          rowId,
+          hasScrolled: false,
+        });
+      });
+    });
+    // The summary line holds its row around this; chat find opens a turn without a hold.
+    const setTurnExpanded = useStableEvent((hostId: string, expanded: boolean) => {
+      turnCollapse.setTurnExpanded(hostId, expanded, presentation.turns.liveTurn?.hostId);
+    });
+    useEffect(() => {
+      if (
+        !focusedSubmission ||
+        focusedSubmission.agentId !== agentId ||
+        focusedSubmission.serverId !== resolvedServerId ||
+        focusedSubmission.hasScrolled
+      )
+        return;
+      if (!mountedMessageIds.has(focusedSubmission.rowId)) {
+        const hostId = presentation.turns.hostIdByFoldedMessageId.get(focusedSubmission.rowId);
+        if (hostId) {
+          setTurnExpanded(hostId, true);
+          return;
+        }
+        if (!revealLoadedHistory(focusedSubmission.rowId)) {
+          settleSubmissionFocus(false, focusedSubmission.request);
+          setFocusedSubmission(null);
+        }
+        return;
+      }
+      const frame = requestAnimationFrame(() => {
+        viewportRef.current?.scrollToMessage?.(focusedSubmission.rowId);
+        completeSubmissionScroll(focusedSubmission);
+        settleSubmissionFocus(true, focusedSubmission.request);
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [
+      agentId,
+      focusedSubmission,
+      mountedMessageIds,
+      revealLoadedHistory,
+      completeSubmissionScroll,
+      settleSubmissionFocus,
+      setTurnExpanded,
+      presentation.turns.hostIdByFoldedMessageId,
+      resolvedServerId,
+    ]);
+
     useImperativeHandle(
       ref,
       () => ({
+        focusSubmittedMessage,
         scrollToBottom(reason = "jump-to-bottom") {
+          submissionFocusRequest.current += 1;
+          settleSubmissionFocus(true);
+          setFocusedSubmission(null);
           viewportRef.current?.scrollToBottom(reason);
         },
         prepareForViewportChange() {
           viewportRef.current?.prepareForViewportChange();
         },
       }),
-      [],
+      [focusSubmittedMessage, settleSubmissionFocus],
     );
 
     const scrollToBottom = useCallback(() => {
@@ -803,10 +914,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [streamRenderStrategy],
     );
 
-    // The summary line holds its row around this; chat find opens a turn without a hold.
-    const setTurnExpanded = useStableEvent((hostId: string, expanded: boolean) => {
-      turnCollapse.setTurnExpanded(hostId, expanded, presentation.turns.liveTurn?.hostId);
-    });
     // Chat find reveals a match inside a collapsed turn by opening the turn first.
     const revealLoadedMessage = useStableEvent((messageId: string): boolean => {
       const hostId = presentation.turns.hostIdByFoldedMessageId.get(messageId);
@@ -842,6 +949,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         return (
           <UserMessage
             itemId={item.id}
+            isHighlighted={highlightedMessageId === item.id}
             serverId={resolvedServerId}
             agentId={agentId}
             messageId={item.messageId}
@@ -868,6 +976,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         client,
         pendingClientMessageIds,
         resolvedServerId,
+        highlightedMessageId,
       ],
     );
 
@@ -1138,19 +1247,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
-    const pendingPermissionItems = useMemo(
-      () => Array.from(pendingPermissions.values()).filter((perm) => perm.agentId === agentId),
-      [pendingPermissions, agentId],
-    );
-
-    const pendingPermissionsNode = useMemo(
-      () =>
-        renderPendingPermissionsNode({
-          pendingPermissions: pendingPermissionItems,
-          client,
-        }),
-      [client, pendingPermissionItems],
-    );
+    const pendingPermissionsNode = usePendingPermissionsNode({
+      agentId,
+      resolvedServerId,
+      pendingPermissions,
+      client,
+    });
     const turnFooterNode = useMemo(
       () =>
         isTurnActive || bottomTurnFooterHost ? (
@@ -1266,7 +1368,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         ) : null,
       [readOnly, insideChatFooter, hasChatFooterItems, agentId, resolvedServerId],
     );
+    const hasEmptyConversationPrompt = Boolean(listEmptyComponent);
     const renderLiveAuxiliary = useCallback<StreamSegmentRenderers["renderLiveAuxiliary"]>(() => {
+      // The list strategies treat an auxiliary footer as content, even when it is only spacing.
+      if (hasEmptyConversationPrompt) return null;
       const existingTailSpacing =
         auxiliary.turnFooter && !auxiliary.pendingPermissions ? TURN_FOOTER_BOTTOM_SPACING : 0;
       const bottomOverlayInset = resolveBottomOverlayTailInset({
@@ -1278,7 +1383,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         turnFooter: auxiliary.turnFooter,
         bottomOverlayInset,
       });
-    }, [auxiliary.pendingPermissions, auxiliary.turnFooter, bottomOverlayTailClearance]);
+    }, [
+      auxiliary.pendingPermissions,
+      auxiliary.turnFooter,
+      bottomOverlayTailClearance,
+      hasEmptyConversationPrompt,
+    ]);
 
     const renderers = useMemo<StreamSegmentRenderers>(
       () => ({
@@ -1336,6 +1446,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         viewportRef={viewportRef}
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
+        onJumpError={handleMessageJumpError}
       >
         <ToolCallSheetProvider>
           <AssistantSelectionCopySurface style={stylesheet.container}>
@@ -1612,6 +1723,7 @@ function ToolCallSlot({
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedCheckIcon = withUnistyles(Check);
 const ThemedXIcon = withUnistyles(X);
+const ThemedMessageSquareIcon = withUnistyles(MessageSquare);
 
 const primaryColorMapping = (theme: Theme) => ({
   color: theme.colors.foreground,
@@ -1629,17 +1741,17 @@ const pressableStyle = ({
   pressed ? permissionStyles.optionButtonPressed : null,
 ];
 
-interface PermissionActionButtonProps {
-  action: AgentPermissionAction;
-  isRespondingAction: boolean;
+interface PermissionActionButtonProps<Action extends { label: string }> {
+  action: Action;
+  isRespondingAction?: boolean;
   isResponding: boolean;
-  isPrimary: boolean;
+  isPrimary?: boolean;
   Icon: typeof ThemedCheckIcon;
   testID: string;
-  onPress: (action: AgentPermissionAction) => void;
+  onPress: (action: Action) => void;
 }
 
-function PermissionActionButton({
+function PermissionActionButton<Action extends { label: string }>({
   action,
   isRespondingAction,
   isResponding,
@@ -1647,7 +1759,7 @@ function PermissionActionButton({
   Icon,
   testID,
   onPress,
-}: PermissionActionButtonProps) {
+}: PermissionActionButtonProps<Action>) {
   const handlePress = useCallback(() => onPress(action), [onPress, action]);
   const optionTextStyle = isPrimary
     ? [permissionStyles.optionText, permissionStyles.optionTextPrimary]
@@ -1673,15 +1785,165 @@ function PermissionActionButton({
   );
 }
 
+function usePendingPermissionsNode({
+  agentId,
+  resolvedServerId,
+  pendingPermissions,
+  client,
+}: {
+  agentId: string;
+  resolvedServerId: string;
+  pendingPermissions: AgentStreamViewProps["pendingPermissions"];
+  client: DaemonClient | null;
+}): ReactNode {
+  // COMPAT(planReview): added after v0.18.1, remove when the supported daemon floor advertises planReview.
+  const supportsPlanReview = useSessionStore(
+    (state) => state.sessions[resolvedServerId]?.serverInfo?.features?.planReview === true,
+  );
+  const pendingPermissionItems = useMemo(
+    () => Array.from(pendingPermissions.values()).filter((perm) => perm.agentId === agentId),
+    [pendingPermissions, agentId],
+  );
+
+  const permissionScope = JSON.stringify([resolvedServerId, agentId]);
+  const [selectedPlanReview, setSelectedPlanReview] = useState<{
+    scope: string;
+    permission: PendingPermission;
+  } | null>(null);
+  const planReview =
+    selectedPlanReview?.scope === permissionScope ? selectedPlanReview.permission : null;
+  useEffect(() => {
+    setSelectedPlanReview((current) => (current?.scope === permissionScope ? current : null));
+  }, [permissionScope]);
+  const openPlanReview = useCallback(
+    (permission: PendingPermission) =>
+      setSelectedPlanReview({ scope: permissionScope, permission }),
+    [permissionScope],
+  );
+  const closePlanReview = useCallback(() => {
+    setSelectedPlanReview((current) => (current === selectedPlanReview ? null : current));
+  }, [selectedPlanReview]);
+
+  // A selected review keeps its card mounted if the host resolves the permission first.
+  return useMemo(
+    () =>
+      pendingPermissionItems.length > 0 || planReview ? (
+        <PendingPermissionCards
+          key={permissionScope}
+          permissions={pendingPermissionItems}
+          client={client}
+          supportsPlanReview={supportsPlanReview}
+          review={planReview}
+          onOpenReview={openPlanReview}
+          onCloseReview={closePlanReview}
+        />
+      ) : null,
+    [
+      client,
+      closePlanReview,
+      openPlanReview,
+      pendingPermissionItems,
+      permissionScope,
+      planReview,
+      supportsPlanReview,
+    ],
+  );
+}
+
+function PendingPermissionCards({
+  permissions,
+  client,
+  supportsPlanReview,
+  review,
+  onOpenReview,
+  onCloseReview,
+}: {
+  permissions: PendingPermission[];
+  client: DaemonClient | null;
+  supportsPlanReview: boolean;
+  review: PendingPermission | null;
+  onOpenReview: (permission: PendingPermission) => void;
+  onCloseReview: () => void;
+}) {
+  const activeReview = review && permissions.some((permission) => permission.key === review.key);
+  // Keep the draft available if the host consumes or replaces the proposal before replying.
+  const visiblePermissions = review && !activeReview ? [...permissions, review] : permissions;
+  return (
+    <View style={stylesheet.permissionsContainer}>
+      {visiblePermissions.map((permission) => (
+        <PermissionRequestCard
+          key={permission.key}
+          permission={permission}
+          client={client}
+          onOpenPlanReview={supportsPlanReview && !review ? onOpenReview : undefined}
+          isPlanReviewOpen={review?.key === permission.key}
+          canSubmitPlanReview={supportsPlanReview && Boolean(activeReview)}
+          onClosePlanReview={onCloseReview}
+        />
+      ))}
+    </View>
+  );
+}
+
+function PlanFeedbackButton({
+  permission,
+  planMarkdown,
+  isResponding,
+  onOpenPlanReview,
+}: {
+  permission: PendingPermission;
+  planMarkdown: string | undefined;
+  isResponding: boolean;
+  onOpenPlanReview?: (permission: PendingPermission) => void;
+}) {
+  const { t } = useTranslation();
+  const { request } = permission;
+  const openFeedback = useCallback(
+    () => onOpenPlanReview?.(permission),
+    [onOpenPlanReview, permission],
+  );
+  const feedbackAction = useMemo(() => ({ label: t("agentStream.permission.addFeedback") }), [t]);
+  if (
+    !onOpenPlanReview ||
+    request.kind !== "plan" ||
+    !planMarkdown?.trim() ||
+    (request.provider !== "codex" && request.provider !== "claude")
+  ) {
+    return null;
+  }
+  return (
+    <PermissionActionButton
+      action={feedbackAction}
+      isResponding={isResponding}
+      Icon={ThemedMessageSquareIcon}
+      testID="plan-add-feedback"
+      onPress={openFeedback}
+    />
+  );
+}
+
 function PermissionRequestCard({
   permission,
   client,
+  onOpenPlanReview,
+  isPlanReviewOpen,
+  canSubmitPlanReview,
+  onClosePlanReview,
 }: {
   permission: PendingPermission;
   client: DaemonClient | null;
+  onOpenPlanReview?: (permission: PendingPermission) => void;
+  isPlanReviewOpen: boolean;
+  canSubmitPlanReview: boolean;
+  onClosePlanReview: () => void;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
+  const [planReviewDraft, setPlanReviewDraft] = useState("");
+  const finishPlanReview = useCallback(() => {
+    setPlanReviewDraft("");
+    onClosePlanReview();
+  }, [onClosePlanReview]);
 
   const { request } = permission;
   const isPlanRequest = request.kind === "plan";
@@ -1769,18 +2031,33 @@ function PermissionRequestCard({
     resetPermissionMutation();
     setRespondingActionId(null);
   }, [permission.request.id, resetPermissionMutation]);
-  const handleResponse = useCallback(
-    (response: AgentPermissionResponse) => {
+  const submitResponse = useCallback(
+    (response: AgentPermissionResponse) =>
       respondToPermission({
         agentId: permission.agentId,
         requestId: permission.request.id,
         response,
-      }).catch((error) => {
+      }),
+    [permission.agentId, permission.request.id, respondToPermission],
+  );
+  const handleResponse = useCallback(
+    (response: AgentPermissionResponse) => {
+      void submitResponse(response).catch((error) => {
         console.error("[PermissionRequestCard] Failed to respond to permission:", error);
       });
     },
-    [permission.agentId, permission.request.id, respondToPermission],
+    [submitResponse],
   );
+  const implementAction = resolvedActions.find(
+    (action) =>
+      action.behavior === "allow" &&
+      (action.intent === "implement" || action.id === "implement" || action.id === "accept"),
+  );
+  const implementPlan = useCallback(async () => {
+    if (implementAction) {
+      await submitResponse({ behavior: "allow", selectedActionId: implementAction.id });
+    }
+  }, [implementAction, submitResponse]);
   const handleActionPress = useCallback(
     (action: AgentPermissionAction) => {
       setRespondingActionId(action.id);
@@ -1836,7 +2113,7 @@ function PermissionRequestCard({
     );
   }
 
-  const footer = (
+  const permissionActions = (
     <>
       <Text testID="permission-request-question" style={permissionStyles.question}>
         {t("agentStream.permission.question")}
@@ -1866,9 +2143,31 @@ function PermissionRequestCard({
             />
           );
         })}
+        <PlanFeedbackButton
+          permission={permission}
+          planMarkdown={planMarkdown}
+          isResponding={isResponding}
+          onOpenPlanReview={onOpenPlanReview}
+        />
       </View>
     </>
   );
+  let footer = permissionActions;
+  if (isPlanReviewOpen) {
+    footer = (
+      <PlanReviewForm
+        permission={permission}
+        client={client}
+        isAwaitingReview={canSubmitPlanReview}
+        isCompact={isMobile}
+        draft={planReviewDraft}
+        onChangeDraft={setPlanReviewDraft}
+        onClose={onClosePlanReview}
+        onSubmitSuccess={finishPlanReview}
+        onImplement={implementAction ? implementPlan : undefined}
+      />
+    );
+  }
 
   if (isPlanRequest && planMarkdown) {
     return (

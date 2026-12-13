@@ -3,6 +3,7 @@ import type { CommandCenterContribution, CommandCenterSublist } from "./contribu
 import type {
   CommandCenterArchivedAgentResult,
   CommandCenterFileResult,
+  CommandCenterMessageResult,
   CommandCenterWorkspaceResult,
 } from "./results";
 import { COMMAND_CENTER_LIST_METRICS } from "./list-metrics";
@@ -68,6 +69,23 @@ const file: CommandCenterFileResult = {
   run: () => undefined,
 };
 
+function message(id: string): CommandCenterMessageResult {
+  return {
+    kind: "message",
+    id: `message:server:${id}`,
+    serverId: "server",
+    agentId: id,
+    provider: "mock",
+    role: "assistant",
+    title: "the deploy failed on billing",
+    matches: [{ start: 4, length: 6 }],
+    subtitle: "Billing agent · project",
+    activityAt: new Date(Date.UTC(2026, 9, 30)),
+    archived: false,
+    run: () => undefined,
+  };
+}
+
 const workspaces = [
   workspace("current", { daysAgo: 0 }),
   workspace("payments", { daysAgo: 1, title: "Payments refactor" }),
@@ -100,6 +118,7 @@ function listed(
     archivedListsPending?: boolean;
     archivedFootnote?: string;
     farSearchSources?: Parameters<typeof buildCommandCenterSections>[0]["farSearchSources"];
+    messagesLimited?: boolean;
   } = {},
 ) {
   const sections = buildCommandCenterSections({
@@ -121,6 +140,8 @@ function listed(
       ? [...contributions, ...options.extraContributions]
       : contributions,
     files: [file],
+    messages: [message("newer"), message("older")],
+    messagesLimited: options.messagesLimited ?? false,
     farSearchSources: options.farSearchSources,
     titles: {
       recentWorkspaces: "Recent workspaces",
@@ -129,6 +150,7 @@ function listed(
       archivedAgents: "Archived agents",
       archivedWorkspaces: "Archived workspaces",
       files: "Files",
+      limitedMessages: "Newest 2 matches",
     },
   });
   return projectCommandCenterRows(sections, COMMAND_CENTER_LIST_METRICS.desktop).rows.map((row) =>
@@ -458,6 +480,21 @@ describe("command center tabs", () => {
       "models:claude:opus",
     ]);
     expect(listed("all", "opus", { sublist: switchModel.sublist })).toEqual(["models:claude:opus"]);
+  });
+
+  it("Messages lists the hosts' messages in their order, only for a query", () => {
+    expect(listed("messages", "")).toEqual([]);
+    expect(listed("messages", "deploy")).toEqual(["message:server:newer", "message:server:older"]);
+    expect(listed("messages", "deploy", { messagesLimited: true })).toEqual([
+      "# Newest 2 matches",
+      "message:server:newer",
+      "message:server:older",
+    ]);
+  });
+
+  it("keeps messages out of All and Workspaces", () => {
+    expect(listed("all", "deploy").filter((row) => row.startsWith("message:"))).toEqual([]);
+    expect(listed("workspaces", "deploy").filter((row) => row.startsWith("message:"))).toEqual([]);
   });
 
   it("Actions lists every action, including those that otherwise wait for a query", () => {
