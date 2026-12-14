@@ -1680,6 +1680,25 @@ it("suppresses local Claude credentials for env-token overrides and wrapper comm
       });
     };
 
+    const wrapper = join(home, "claude-safe");
+    vi.stubEnv("PASEO_508_CLAUDE_USAGE_WRAPPER", wrapper);
+    try {
+      const env = { HOME: home };
+      const launch = { command: wrapper, args: [], env };
+      expect(await discover({ kind: "global", launch }, lookup, api)).toEqual([
+        expect.objectContaining({ key: "default-account.org" }),
+      ]);
+      const session = { kind: "session" as const, provider: "claude", env, launch };
+      expect(await discover(session, lookup, api)).toEqual([
+        expect.objectContaining({ key: "default-account.org" }),
+      ]);
+      expect(
+        await discover({ ...session, env: { ...env, ANTHROPIC_API_KEY: "fixture" } }, lookup, api),
+      ).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
     // Baseline: default binary and custom CLAUDE_CONFIG_DIR profile both work.
     expect(
       await discover(
