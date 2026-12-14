@@ -528,7 +528,7 @@ async function waitForCapturedLog(
         const paseo = createPaseoApi(destinationClient);
         cleanup.push(() => paseo.dispose());
         const workspace = await paseo.workspaces.create({
-          source: { kind: "directory", path: destination.staticDir },
+          source: { kind: "directory", path: destination.workDir },
         });
         const agent = await workspace.agents.create({
           config: { provider: "claude/claude-test" },
@@ -538,7 +538,7 @@ async function waitForCapturedLog(
           config: { provider: "claude/claude-test" },
           background: true,
         });
-        const hiddenDirectory = await mkdtemp(path.join(destination.staticDir, "background-"));
+        const hiddenDirectory = await mkdtemp(path.join(destination.workDir, "background-"));
         const hiddenWorkspace = await paseo.workspaces.create({
           source: { kind: "directory", path: hiddenDirectory },
           background: true,
@@ -1030,7 +1030,7 @@ async function waitForCapturedLog(
         const paseo = createPaseoApi(destinationClient);
         cleanup.push(() => paseo.dispose());
         const workspace = await paseo.workspaces.create({
-          source: { kind: "directory", path: destination.staticDir },
+          source: { kind: "directory", path: destination.workDir },
         });
         const agent = await workspace.agents.create({
           config: { provider: "claude/claude-test", modeId: "default" },
@@ -1143,7 +1143,7 @@ async function waitForCapturedLog(
         };
         const destination = await createTestPaseoDaemon({ ...destinationOptions, cleanup: false });
         cleanup.push(
-          () => rm(destination.staticDir, { recursive: true, force: true }),
+          () => rm(destination.workDir, { recursive: true, force: true }),
           () => destination.close(),
         );
         const destinationClient = createHostClient(`127.0.0.1:${destination.port}`, {
@@ -1156,7 +1156,7 @@ async function waitForCapturedLog(
         const paseo = createPaseoApi(destinationClient);
         cleanup.push(() => paseo.dispose());
         const workspace = await paseo.workspaces.create({
-          source: { kind: "directory", path: destination.staticDir },
+          source: { kind: "directory", path: destination.workDir },
         });
         const agent = await workspace.agents.create({
           config: { provider: "claude/claude-test" },
@@ -1232,7 +1232,10 @@ async function waitForCapturedLog(
         persist.mockRestore();
         await destinationClient.close();
         await destination.close();
-        const restarted = await createTestPaseoDaemon(destinationOptions);
+        const restarted = await createTestPaseoDaemon({
+          ...destinationOptions,
+          workDir: destination.workDir,
+        });
         cleanup.push(() => restarted.close());
         await expect.poll(status, { timeout: 15000 }).toMatchObject({
           id,
@@ -1273,7 +1276,7 @@ async function waitForCapturedLog(
           relayPublicUseTls: false,
         };
         const destination = await createTestPaseoDaemon({ ...destinationOptions, cleanup: false });
-        cleanup.push(() => rm(destination.staticDir, { recursive: true, force: true }));
+        cleanup.push(() => rm(destination.workDir, { recursive: true, force: true }));
         cleanup.push(() => destination.close());
         const sourceClient = createHostClient(`127.0.0.1:${source.port}`, {
           clientId: crypto.randomUUID(),
@@ -1307,7 +1310,10 @@ async function waitForCapturedLog(
         await destinationClient.manageHostInstructions({ action: "revoke", id: registration.id });
         await destinationClient.close();
         await destination.close();
-        const restarted = await createTestPaseoDaemon(destinationOptions);
+        const restarted = await createTestPaseoDaemon({
+          ...destinationOptions,
+          workDir: destination.workDir,
+        });
         cleanup.push(() => restarted.close());
 
         const mcp = new McpClient({ name: "revoked-instruction-source", version: "1" });
