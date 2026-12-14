@@ -21,6 +21,7 @@ import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { AgentTimelineItemPayloadSchema } from "@getpaseo/protocol/messages";
 import {
   runAcpProvider,
+  type AcpConnector,
   type AcpStreamMessage,
   type AcpTransformer,
   type AcpTurnEndContext,
@@ -3823,6 +3824,7 @@ describe("deferTurnOnRunningTools", () => {
     let promptCount = 0;
     let cancelCount = 0;
     let holdFirstPrompt: (() => void) | null = null;
+    let finishFollowUp: (() => void) | null = null;
     const { connector, instances } = connectorHarness({
       handleMessage(_instance, message) {
         if ("method" in message && message.method === "session/cancel") {
@@ -3852,7 +3854,7 @@ describe("deferTurnOnRunningTools", () => {
           sessionId: "connector-session",
           update: textChunk("Steered ACK"),
         });
-        instance.respond(request, { stopReason: "end_turn" });
+        finishFollowUp = () => instance.respond(request, { stopReason: "end_turn" });
         return true;
       },
     });
@@ -3866,7 +3868,7 @@ describe("deferTurnOnRunningTools", () => {
     });
     const connection = await registration.connect({
       versions: [1],
-      capabilities: ["prompt.message", "prompt.steer"],
+      capabilities: ["prompt.message", "prompt.steer", "prompt.steer_if_deferred"],
     });
     expect(connection.capabilities).toContain("prompt.steer");
     const events: ProviderEvent[] = [];
@@ -3911,7 +3913,11 @@ describe("deferTurnOnRunningTools", () => {
 
       // Resolve the wire prompt so the turn enters deferred mode.
       holdFirstPrompt!();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.deferred_prompt" && event.turnId === "acp:turn-1" && event.ready,
+      );
 
       // Steering while deferred succeeds in-turn without sending session/cancel.
       await connection.send({
@@ -3919,7 +3925,7 @@ describe("deferTurnOnRunningTools", () => {
         sessionId: "session-1",
         prompt: {
           clientMessageId: "steer-1",
-          delivery: "steer",
+          delivery: "steer_if_deferred",
           input: { type: "message", content: [{ type: "text", text: "status?" }] },
         },
       });
@@ -3939,7 +3945,39 @@ describe("deferTurnOnRunningTools", () => {
           event.item.text === "Steered ACK",
       );
       expect(cancelCount).toBe(0);
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "session-1",
+        prompt: {
+          clientMessageId: "steer-while-model-active",
+          delivery: "steer_if_deferred",
+          input: { type: "message", content: [{ type: "text", text: "too soon" }] },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.prompt_result" &&
+          event.clientMessageId === "steer-while-model-active" &&
+          event.result.type === "failed",
+      );
+      expect(promptCount).toBe(2);
+      expect(events).toContainEqual({
+        type: "session.deferred_prompt",
+        sessionId: "session-1",
+        turnId: "acp:turn-1",
+        ready: false,
+      });
+      const beforeFollowUpEnd = events.length;
+      finishFollowUp!();
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.deferred_prompt" &&
+          event.turnId === "acp:turn-1" &&
+          event.ready &&
+          events.indexOf(event) >= beforeFollowUpEnd,
+      );
       expect(
         events.some(
           (event) =>
@@ -6101,9 +6139,15 @@ describe("deferTurnOnRunningTools", () => {
   });
 
   it("defers the turn when a running tool completes immediately after end_turn in the same batch", async () => {
+    let promptCount = 0;
     const { connector, instances } = connectorHarness({
       handleRequest(instance, request) {
         if (request.method !== "session/prompt") return false;
+        promptCount += 1;
+        if (promptCount > 1) {
+          instance.respond(request, { stopReason: "end_turn" });
+          return true;
+        }
         instance.notify("session/update", {
           sessionId: "connector-session",
           update: {
@@ -6133,14 +6177,14 @@ describe("deferTurnOnRunningTools", () => {
       connector,
       acpOptions: {
         deferTurnOnRunningTools: {
-          settleDelayMs: 30,
+          settleDelayMs: 1_000,
           quietLimitMs: 1_500,
         },
       },
     });
     const connection = await registration.connect({
       versions: [1],
-      capabilities: ["prompt.message"],
+      capabilities: ["prompt.message", "prompt.steer", "prompt.steer_if_deferred", "permission"],
     });
     const events: ProviderEvent[] = [];
     connection.onEvent((event) => events.push(event));
@@ -6175,22 +6219,90 @@ describe("deferTurnOnRunningTools", () => {
         ),
       ).toBe(false);
 
-      // Post-tool reply + usage_update arrive and settle the deferred turn.
-      instances[1].notify("session/update", {
-        sessionId: "connector-session",
-        update: textChunk("Background job finished."),
+      const notify = (update: unknown) =>
+        instances[1]!.notify("session/update", { sessionId: "connector-session", update });
+      const closeReply = () => notify({ sessionUpdate: "usage_update", used: 250, size: 1000 });
+      const guardedSteer = async (clientMessageId: string) => {
+        await connection.send({
+          type: "session.prompt",
+          sessionId: "session-1",
+          prompt: {
+            clientMessageId,
+            delivery: "steer_if_deferred",
+            input: { type: "message", content: [{ type: "text", text: "follow up" }] },
+          },
+        });
+        const result = await waitForEvent(
+          events,
+          (event) =>
+            event.type === "session.prompt_result" && event.clientMessageId === clientMessageId,
+        );
+        return result.type === "session.prompt_result" ? result.result.type : null;
+      };
+      const answer = async (kind: "tool" | "question") => {
+        const asked = await waitForEvent(
+          events,
+          (event) => event.type === "session.permission" && event.request.kind === kind,
+        );
+        if (asked.type !== "session.permission") throw new Error("Expected a permission");
+        await connection.send({
+          type: "session.permission",
+          sessionId: "session-1",
+          permissionId: asked.request.id,
+          response: { behavior: "deny" },
+        });
+      };
+
+      // Sent in the same tick as the reply chunk, so admission has to apply it first.
+      notify(textChunk("Background job finished."));
+      await expect(guardedSteer("during-reply")).resolves.toBe("failed");
+      expect(events.findLast((event) => event.type === "session.deferred_prompt")).toMatchObject({
+        ready: false,
       });
-      instances[1].notify("session/update", {
-        sessionId: "connector-session",
-        update: { sessionUpdate: "usage_update", used: 250, size: 1000 },
+      closeReply();
+
+      notify({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Checking the output." },
       });
+      await expect(guardedSteer("during-thought")).resolves.toBe("failed");
+      closeReply();
+
+      void instances[1]!.request("session/request_permission", {
+        sessionId: "connector-session",
+        toolCall: { toolCallId: "ask", title: "Run tool", kind: "execute", status: "pending" },
+        options: [{ optionId: "no", name: "Reject", kind: "reject_once" }],
+      });
+      await expect(guardedSteer("during-permission")).resolves.toBe("failed");
+      await answer("tool");
+
+      void instances[1]!.request("elicitation/create", {
+        sessionId: "connector-session",
+        message: "Pick one",
+        mode: "form",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1: { type: "string", title: "Question", oneOf: [{ const: "1", title: "alpha" }] },
+          },
+        },
+      });
+      await expect(guardedSteer("during-elicitation")).resolves.toBe("failed");
+      await answer("question");
+
+      notify({ sessionUpdate: "compaction_update", compactionId: "c1", status: "in_progress" });
+      await expect(guardedSteer("during-compaction")).resolves.toBe("failed");
+      expect(promptCount).toBe(1);
+      notify({ sessionUpdate: "compaction_update", compactionId: "c1", status: "completed" });
+
+      await expect(guardedSteer("once-settled")).resolves.toBe("steer");
+      await expect.poll(() => promptCount).toBe(2);
       await waitForEvent(
         events,
         (event) =>
           event.type === "session.turn" &&
           event.turnId === "acp:race-turn" &&
           event.state === "completed",
-        400,
       );
       expect(
         events.some(
@@ -6200,6 +6312,12 @@ describe("deferTurnOnRunningTools", () => {
             event.item.text === "Background job finished.",
         ),
       ).toBe(true);
+      // Readiness is published only when it changes.
+      const readiness = events.flatMap((event) =>
+        event.type === "session.deferred_prompt" ? [event.ready] : [],
+      );
+      expect(readiness.filter((ready, index) => ready === readiness[index - 1])).toEqual([]);
+      expect(readiness.at(-1)).toBe(false);
     } finally {
       await connection.close();
     }
@@ -7425,6 +7543,382 @@ describe("runAcpProvider session.close lifetime", () => {
       expect(events.filter((event) => event.type === "session.closed")).toHaveLength(1);
     } finally {
       release();
+      await connection.close();
+    }
+  });
+});
+
+/**
+ * An agent that takes a second session/prompt into its running turn. With
+ * `answerPendingOnSteer`, it answers the turn's pending prompt as soon as a steer arrives,
+ * as `agy acp` does; otherwise both prompts stay open until the turn ends.
+ */
+function steerableAgent({ answerPendingOnSteer }: { answerPendingOnSteer: boolean }) {
+  const prompts: AcpRequestMessage[] = [];
+  let cancels = 0;
+  let agent: ConnectorInstance | undefined;
+  const { connector } = connectorHarness({
+    handleMessage(_instance, message) {
+      if (!("method" in message) || message.method !== "session/cancel") return false;
+      cancels += 1;
+      return true;
+    },
+    handleRequest(instance, request) {
+      if (request.method !== "session/prompt") return false;
+      agent = instance;
+      prompts.push(request);
+      if (prompts.length === 2 && answerPendingOnSteer) {
+        instance.respond(prompts[0], { stopReason: "end_turn" });
+      }
+      return true;
+    },
+  });
+  return {
+    connector,
+    prompts,
+    cancels: () => cancels,
+    update: (update: SessionUpdate) =>
+      agent!.notify("session/update", { sessionId: "connector-session", update }),
+    respond: (index: number, stopReason: string) => agent!.respond(prompts[index], { stopReason }),
+    reject: (index: number, message: string) => agent!.reject(prompts[index], message),
+  };
+}
+
+async function openSteerableSession(
+  connector: AcpConnector,
+  options?: { transformers?: AcpTransformer[] },
+) {
+  const registration = runAcpProvider({
+    id: "pending-steer",
+    label: "Pending Steer",
+    connector,
+    acpOptions: {
+      deferTurnOnRunningTools: {
+        settleDelayMs: 25,
+        quietLimitMs: 10_000,
+        steerPendingPrompt: true,
+      },
+    },
+    ...(options?.transformers ? { transformers: options.transformers } : {}),
+  });
+  const connection = await registration.connect({
+    versions: [1],
+    capabilities: ["prompt.message", "prompt.steer"],
+  });
+  const events: ProviderEvent[] = [];
+  connection.onEvent((event) => events.push(event));
+  await connection.send(openInput());
+  await waitForEvent(events, (event) => event.type === "session.ready");
+  const send = (clientMessageId: string, text: string, delivery: "auto" | "steer") =>
+    connection.send({
+      type: "session.prompt",
+      sessionId: "session-1",
+      prompt: {
+        clientMessageId,
+        delivery,
+        input: { type: "message", content: [{ type: "text", text }] },
+      },
+    });
+  const turnEnds = () =>
+    events.filter(
+      (event) =>
+        event.type === "session.turn" && event.turnId === "acp:turn-1" && event.state !== "started",
+    );
+  return { connection, events, send, turnEnds };
+}
+
+const runningTool: SessionUpdate = {
+  sessionUpdate: "tool_call",
+  toolCallId: "cmd",
+  title: "sleep 20 && echo slept",
+  status: "in_progress",
+};
+
+describe("deferTurnOnRunningTools with steerPendingPrompt", () => {
+  it("steers while the turn's prompt is pending, keeping the running tool and ending the turn once", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: true });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      agent.update(runningTool);
+      await send("steer-1", "also say PINEAPPLE", "steer");
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.prompt_result" &&
+          event.clientMessageId === "steer-1" &&
+          event.result.type === "steer" &&
+          event.result.turnId === "acp:turn-1",
+      );
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      agent.update(textChunk("Got it, waiting for the command."));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(turnEnds()).toEqual([]);
+
+      agent.update({ sessionUpdate: "tool_call_update", toolCallId: "cmd", status: "completed" });
+      agent.update(textChunk("It printed slept. PINEAPPLE"));
+      agent.respond(1, "end_turn");
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(turnEnds().map((event) => event.type === "session.turn" && event.state)).toEqual([
+        "completed",
+      ]);
+      expect(agent.cancels()).toBe(0);
+      const commandRows = events.filter(
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.callId === "cmd",
+      );
+      expect(
+        commandRows.at(-1)?.type === "timeline.item" &&
+          commandRows.at(-1)?.item.type === "tool_call" &&
+          commandRows.at(-1)?.item.status,
+      ).toBe("completed");
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("ends the turn as soon as the steer is answered when no tool is open", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: true });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "think about it", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      await send("steer-1", "keep it short", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      agent.update(textChunk("Short answer."));
+      agent.respond(1, "end_turn");
+      // quietLimitMs is 10s: settling within the poll window means the turn did not wait for it.
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      expect(turnEnds().map((event) => event.type === "session.turn" && event.state)).toEqual([
+        "completed",
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("waits for both prompts to answer a Stop before ending the turn", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: false });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      await send("steer-1", "and then this", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      const stopping = connection.send({
+        type: "session.interrupt",
+        requestId: "stop-1",
+        sessionId: "session-1",
+      });
+      await expect.poll(() => agent.cancels()).toBe(1);
+      agent.respond(0, "cancelled");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(turnEnds()).toEqual([]);
+      agent.update(textChunk("Stopping the follow-up."));
+      agent.respond(1, "cancelled");
+      await stopping;
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      const lastReply = events.findLastIndex(
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "assistant_message" &&
+          event.item.text === "Stopping the follow-up.",
+      );
+      expect(lastReply).toBeGreaterThan(-1);
+      expect(lastReply).toBeLessThan(events.indexOf(turnEnds()[0]!));
+      expect(turnEnds().map((event) => event.type === "session.turn" && event.state)).toEqual([
+        "canceled",
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("cancels the turn when the steer is answered cancelled before the turn's prompt", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: false });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      await send("steer-1", "never mind", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      agent.respond(1, "cancelled");
+      agent.respond(0, "end_turn");
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      expect(turnEnds().map((event) => event.type === "session.turn" && event.state)).toEqual([
+        "canceled",
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("closes open tools when the steer stops on max_tokens", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: true });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      agent.update(runningTool);
+      await send("steer-1", "write a very long summary", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      agent.respond(1, "max_tokens");
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      const commandRows = events.filter(
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.callId === "cmd",
+      );
+      expect(
+        commandRows.at(-1)?.type === "timeline.item" &&
+          commandRows.at(-1)?.item.type === "tool_call" &&
+          commandRows.at(-1)?.item.status,
+      ).toBe("completed");
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("reports a queued steer that the failed turn never sent", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: false });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      await send("steer-1", "first follow-up", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      await send("steer-2", "second follow-up", "steer");
+      agent.reject(0, "model overloaded");
+      agent.respond(1, "end_turn");
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      expect(turnEnds().map((event) => event.type === "session.turn" && event.state)).toEqual([
+        "failed",
+      ]);
+      await waitForEvent(
+        events,
+        (event) => event.type === "session.notice" && event.notice.id === "acp:steer-error:steer-2",
+      );
+      expect(agent.prompts).toHaveLength(2);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("closes open tools and ends the turn when the steer returns max_tokens before the turn's prompt", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: false });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      agent.update(runningTool);
+      await send("steer-1", "write a very long summary", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      agent.respond(1, "max_tokens");
+      agent.respond(0, "end_turn");
+      // quietLimitMs is 10s: resolving within the poll window confirms open tools were closed.
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      expect(turnEnds().map((event) => event.type === "session.turn" && event.state)).toEqual([
+        "completed",
+      ]);
+      const commandRows = events.filter(
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.callId === "cmd",
+      );
+      expect(
+        commandRows.at(-1)?.type === "timeline.item" &&
+          commandRows.at(-1)?.item.type === "tool_call" &&
+          commandRows.at(-1)?.item.status,
+      ).toBe("completed");
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("cancels the turn when the turn's prompt returns max_tokens before its sent steer returns cancelled", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: false });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      await send("steer-1", "first follow-up", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      await send("steer-2", "second follow-up", "steer");
+      agent.respond(0, "max_tokens");
+      agent.respond(1, "cancelled");
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      expect(turnEnds().map((event) => event.type === "session.turn" && event.state)).toEqual([
+        "canceled",
+      ]);
+      await waitForEvent(
+        events,
+        (event) => event.type === "session.notice" && event.notice.id === "acp:steer-error:steer-2",
+      );
+      expect(agent.prompts).toHaveLength(2);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("fails the turn when the steer fails turnEnd before the turn's prompt returns end_turn", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: false });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector, {
+      transformers: [
+        {
+          turnEnd({ lastAssistantMessage }) {
+            return lastAssistantMessage?.includes("executor error")
+              ? { state: "failed", error: { message: "executor error" } }
+              : null;
+          },
+        },
+      ],
+    });
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      await send("steer-1", "keep going", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      agent.update(textChunk("executor error"));
+      agent.respond(1, "end_turn");
+      agent.respond(0, "end_turn");
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      expect(turnEnds()).toEqual([
+        expect.objectContaining({
+          type: "session.turn",
+          turnId: "acp:turn-1",
+          state: "failed",
+          error: { message: "executor error" },
+        }),
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("ends immediately when the steer returns end_turn before the turn's prompt and a tool finishes in between", async () => {
+    const agent = steerableAgent({ answerPendingOnSteer: false });
+    const { connection, events, send, turnEnds } = await openSteerableSession(agent.connector);
+    try {
+      await send("turn-1", "run the command", "auto");
+      await expect.poll(() => agent.prompts.length).toBe(1);
+      agent.update(runningTool);
+      await send("steer-1", "keep it short", "steer");
+      await expect.poll(() => agent.prompts.length).toBe(2);
+      agent.respond(1, "end_turn");
+      agent.update({ sessionUpdate: "tool_call_update", toolCallId: "cmd", status: "completed" });
+      agent.respond(0, "end_turn");
+      // quietLimitMs is 10s: resolving within the poll window confirms it did not defer on crossedEndTurn.
+      await waitForEvent(events, (event) => turnEnds().includes(event));
+      expect(turnEnds().map((event) => event.type === "session.turn" && event.state)).toEqual([
+        "completed",
+      ]);
+    } finally {
       await connection.close();
     }
   });
