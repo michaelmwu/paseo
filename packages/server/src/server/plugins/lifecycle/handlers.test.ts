@@ -358,7 +358,7 @@ test("checkout-branch hooks strip and warn on an unknown field while still enfor
       path: "/work/feature",
     };
     await expect(
-      validateBeforeResult("worktree.create.before", request, { ...request, baseRef: "main" }),
+      validateBeforeResult("worktree.create.before", request, { ...request, futureField: true }),
     ).resolves.toEqual(request);
     expect(warn).toHaveBeenCalled();
 
@@ -371,6 +371,45 @@ test("checkout-branch hooks strip and warn on an unknown field while still enfor
   } finally {
     warn.mockRestore();
   }
+});
+
+test("checkout-branch hooks preserve remoteRef across old hooks", async () => {
+  const request = {
+    kind: "checkout-branch" as const,
+    repoRoot: "/repo",
+    sourceCheckout: "/repo",
+    branch: "topic",
+    slug: "topic",
+    path: "/work/topic",
+    remoteRef: "refs/remotes/company/topic",
+  };
+  const { remoteRef: _remoteRef, ...oldRequest } = request;
+  await expect(
+    validateBeforeResult("worktree.create.before", request, oldRequest),
+  ).resolves.toEqual(request);
+  await expect(
+    validateBeforeResult("worktree.create.before", request, {
+      ...request,
+      remoteRef: "refs/remotes/upstream/topic",
+    }),
+  ).rejects.toThrow(/cannot change remoteRef/);
+  await expect(
+    validateBeforeResult("worktree.create.before", request, { ...request, branch: "other" }),
+  ).resolves.toEqual({ ...oldRequest, branch: "other" });
+});
+
+test("checkout-branch hooks reject a branch-off baseRef", async () => {
+  const request = {
+    kind: "checkout-branch" as const,
+    repoRoot: "/repo",
+    sourceCheckout: "/repo",
+    branch: "feature",
+    slug: "feature",
+    path: "/work/feature",
+  };
+  await expect(
+    validateBeforeResult("worktree.create.before", request, { ...request, baseRef: "main" }),
+  ).rejects.toThrow(/baseRef/);
 });
 
 test("session-open instructions compose, survive old hooks, and are ignored for history", async () => {

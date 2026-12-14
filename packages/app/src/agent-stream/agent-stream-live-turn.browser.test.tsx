@@ -25,6 +25,7 @@ import {
   type MessageSubmissionWriter,
 } from "@/composer/actions";
 import { useSessionStore } from "@/stores/session-store";
+import { ComposerMessageSubmissionError } from "@/composer/submission/error";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
 
@@ -1044,15 +1045,25 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
     expect(frame2.userTops).toHaveLength(2);
     expect(container.textContent).not.toContain("npm run db:check");
 
-    // Failure rollback: host rejects send -> optimistic User #2 is removed and RunningTurnFooter returns cleanly.
+    // The transport drops after dispatch. Rollback removes the optimistic prompt and restores the running turn.
     await deferred.dispatched;
     const rejection = new Error("transport disconnected");
     deferred.reject(rejection);
-    await expect(sendPromise).rejects.toBe(rejection);
+    const error: unknown = await sendPromise.catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ComposerMessageSubmissionError);
+    if (!(error instanceof ComposerMessageSubmissionError))
+      throw new Error("Expected submission error");
+    expect(error.cause).toBe(rejection);
+    expect(error.message).toBe(rejection.message);
+    expect(error.clientMessageId).toBe(deferred.messageId());
+
     renderFrame(baseProps(agentId, harness.getTail(), harness.getHead(), true));
+    await waitForLayout();
     const afterRollback = measureRows();
-    expect(afterRollback.footerTops).toHaveLength(1);
-    expect(afterRollback.userTops).toHaveLength(1);
+    expect(afterRollback.footerTops).toEqual(frame1.footerTops);
+    expect(afterRollback.userTops).toEqual(frame1.userTops);
+    expect(container.textContent).toContain("npm run db:check");
+    expect(container.textContent).not.toContain(text);
   });
 
   it("reconciles collapseTurns into T2 with 0px shift on non-steering mid-turn steer send", async () => {

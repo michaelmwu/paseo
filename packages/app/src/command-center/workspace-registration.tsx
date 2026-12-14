@@ -180,7 +180,7 @@ function useWorkspaceFileSearchAction(
   });
 }
 
-export function useWorkspaceCommandCenterActions(): void {
+export function useWorkspaceCommandCenterActions(): ReactElement | null {
   const actionRegistry = useCommandCenterActionRunner();
   const bindings = useKeybindings();
   const { t } = useTranslation();
@@ -221,7 +221,7 @@ export function useWorkspaceCommandCenterActions(): void {
     fields?.setupStatus ?? null,
     supportsSetupObservation,
   );
-  const { gitActions, isGit, archiveWorkspace } = useGitActions({
+  const { gitActions, isGit, archiveWorkspace, watchDialog } = useGitActions({
     serverId: serverId ?? "",
     workspaceId,
     cwd: cwd ?? "",
@@ -364,9 +364,9 @@ export function useWorkspaceCommandCenterActions(): void {
     enabled: Boolean(serverId && cwd),
     actions,
   });
+  return watchDialog;
 }
 
 export function CommandCenterWorkspaceActions() {
-  useWorkspaceCommandCenterActions();
-  return null;
+  return useWorkspaceCommandCenterActions();
 }

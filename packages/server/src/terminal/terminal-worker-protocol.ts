@@ -1,4 +1,10 @@
-import type { TerminalExitInfo, ServerMessage, ClientMessage } from "./terminal.js";
+import type {
+  TerminalExitInfo,
+  ServerMessage,
+  ClientMessage,
+  WorkspaceLaunchTerminalMetadata,
+  WorkspacePortBlockTerminalMetadata,
+} from "./terminal.js";
 import type { TerminalReplayEvent, TerminalReplayOptions } from "./terminal-replay.js";
 import type { TerminalDefaultColors } from "@getpaseo/protocol/messages";
 export interface WorkerTerminalState {
@@ -7,8 +13,12 @@ export interface WorkerTerminalState {
   cols: number;
   hasOutput: boolean;
   title?: string;
-  /** COMPAT(terminal-worker-v6-drain): v7; v6 draining workers omit this, remove when bumping to v8. */
+  /** COMPAT(terminal-worker-v7-drain): the v0.18.0 custom build can omit this field. */
   defaultColors?: TerminalDefaultColors;
+
+  workspaceLaunch?: WorkspaceLaunchTerminalMetadata;
+  workspacePortBlock?: WorkspacePortBlockTerminalMetadata;
+  workspaceScriptName?: string;
 }
 import type { TerminalActivity, TerminalActivityState } from "@getpaseo/protocol/terminal-activity";
 import type { CaptureTerminalLinesResult } from "./terminal-capture.js";
@@ -20,12 +30,16 @@ export interface WorkerTerminalInfo {
   workspaceId?: string;
   title?: string;
   activity: TerminalActivity | null;
+  retainOnExit?: boolean;
 }
 
 export interface WorkerCreateTerminalOptions {
   id?: string;
   cwd: string;
   workspaceId?: string;
+  workspaceLaunch?: WorkspaceLaunchTerminalMetadata;
+  workspacePortBlock?: WorkspacePortBlockTerminalMetadata;
+  workspaceScriptName?: string;
   name?: string;
   title?: string;
   env?: Record<string, string>;
@@ -36,6 +50,7 @@ export interface WorkerCreateTerminalOptions {
   cols?: number;
   activityToken?: string;
   activityUrl?: string | null;
+  retainOnExit?: boolean;
   // The worker outlives the daemon that started it, so the controlling daemon
   // sends its own environment and Paseo CLI path with every create instead of
   // letting the worker reuse whatever it inherited at launch.
@@ -48,14 +63,12 @@ export interface WorkerCreateTerminalOptions {
 // `shutdown`. A daemon drives a worker of its own version, drains one a version older (no new
 // terminals; it exits after its last terminal), shuts down anything older, and leaves a newer
 // worker running untouched. See docs/terminal-worker.md.
-export const TERMINAL_WORKER_PROTOCOL_VERSION = 7;
+export const TERMINAL_WORKER_PROTOCOL_VERSION = 8;
 
 /**
- * COMPAT(terminal-worker-v6-drain): added in v0.18.0 for worker protocol v7;
- * remove when bumping to v8 once v6 workers are obsolete.
- *
- * Returns true when a request carries a v7-only command that a draining v6
- * worker does not support and must not receive over its socket.
+ * COMPAT(terminal-worker-v7-drain): updated in v0.18.2, remove with protocol v9.
+ * The previous custom stack used v7 for launches before it supported palette messages.
+ * Keep palette sends on workers that advertise the combined contract.
  */
 export function isUnsupportedForWorkerProtocol(
   request: { type: TerminalWorkerRequest["type"]; message?: ClientMessage },
@@ -103,11 +116,15 @@ export interface WorkerListedTerminal {
   state: WorkerTerminalState;
   activityToken: string | null;
   replayPreamble: string;
+  /** Present for a retained terminal whose process exited while no daemon was connected. */
+  exitInfo?: TerminalExitInfo;
 }
 
 export interface WorkerKillAndWaitOptions {
   gracefulTimeoutMs?: number;
   forceTimeoutMs?: number;
+  /** Keep a retained terminal session after stopping its foreground process. */
+  preserveSession?: boolean;
 }
 
 export type TerminalWorkerRequest =
