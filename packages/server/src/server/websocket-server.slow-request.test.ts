@@ -89,7 +89,7 @@ function createSlowRequestHarness(options?: {
   };
 
   const server = new VoiceAssistantWebSocketServer(
-    createStub<HTTPServer>({}),
+    createStub<HTTPServer>({ address: () => null }),
     logger,
     "srv-test",
     createStub<AgentManager>(agentManager),

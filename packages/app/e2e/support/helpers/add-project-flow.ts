@@ -1,3 +1,9 @@
+import {
+  openPhoneMoreSheet,
+  phoneFloatingControls,
+  phoneMoreRow,
+  phoneMoreSheet,
+} from "./phone-sidebar";
 import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -32,7 +38,12 @@ export async function expectAddProjectTab(page: Page, tab: AddProjectTab): Promi
 
 /** Opens Add project from the sidebar; it starts on Existing with the search focused. */
 export async function openAddProjectFlow(page: Page): Promise<void> {
-  await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+  if (await phoneFloatingControls(page).isVisible()) {
+    if (!(await phoneMoreSheet(page).isVisible())) await openPhoneMoreSheet(page);
+    await phoneMoreRow(page, "Add project").click();
+  } else {
+    await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+  }
   await expect(addProjectFlow(page)).toBeVisible({ timeout: 30_000 });
   await expectAddProjectTab(page, "existing");
   await expect(addProjectFlowInput(page)).toBeFocused();
@@ -52,7 +63,8 @@ export async function chooseAddProjectHost(page: Page, serverId: string): Promis
 export async function chooseAddProjectLocation(page: Page, location: string): Promise<void> {
   await page.getByTestId("add-project-flow-location").click();
   await page.getByPlaceholder("Search folders or enter a path").last().fill(location);
-  await page.getByText("Use this folder", { exact: true }).click();
+  await page.getByPlaceholder("Search folders or enter a path").last().press("Enter");
+  await expect(page.getByPlaceholder("Search folders or enter a path")).toBeHidden();
   await expect(page.getByTestId("add-project-flow-location")).toContainText(
     path.basename(location),
   );

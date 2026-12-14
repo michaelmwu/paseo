@@ -263,6 +263,7 @@ describe("toAgentPayload", () => {
     expect(payload.lastUsage).toEqual(agent.lastUsage);
     expect(payload.lastUsage).not.toBe(agent.lastUsage);
     expect(payload.lastError).toBe("boom");
+    expect(payload.lastErrorAuthRequired).toBeUndefined();
     expect((payload as unknown as { session?: unknown }).session).toBeUndefined();
 
     payload.availableModes[0].label = "Changed";
@@ -403,6 +404,22 @@ describe("toAgentPayload", () => {
       provider: "codex",
       sessionId: "persist-mcp-only",
     });
+  });
+
+  it.each([
+    [
+      "claude",
+      "Failed to authenticate: this login reached its time limit ... Run `claude auth login`",
+    ],
+    ["codex", "refresh_token_reused"],
+    ["antigravity", "Authentication required. Run agy acp --login"],
+  ] as const)("marks an expired %s login, live and after a restart", (provider, lastError) => {
+    const agent = createManagedAgent({ provider, lifecycle: "error", lastError });
+
+    expect(toAgentPayload(agent).lastErrorAuthRequired).toBe(true);
+    const stored = buildStoredAgentPayload(toStoredAgentRecord(agent), [provider], ownOptionsOnly);
+    expect(stored.lastError).toBe(lastError);
+    expect(stored.lastErrorAuthRequired).toBe(true);
   });
 
   it("strips MCP metadata from stored wire payloads while preserving private persistence", () => {

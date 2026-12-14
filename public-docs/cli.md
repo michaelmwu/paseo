@@ -103,6 +103,17 @@ paseo --host devbox:6767 provider diagnostic opencode
 
 The diagnostic includes the configured command, daemon `PATH` and shell, matching binaries, resolved path, version, model count, and provider status. Use the global `--host` option for a remote daemon. This is the same diagnostic shown under **Settings → your host → Providers → provider → Diagnostic report**.
 
+## Provider login
+
+When a provider's login expires on a host, its agents fail with an authentication error. Log in again from anywhere, and the daemon runs the provider's own login with the command and environment it launches that provider's agents with, so a profile's login lands in the profile's config:
+
+```bash
+paseo provider login claude
+paseo --host devbox:6767 provider login claude-work
+```
+
+Claude prints a sign-in URL. Open it, sign in, and paste the code the page shows. The CLI reads the code from the terminal, or from the first line of stdin when stdin is not a terminal; it never takes the code as an argument. Codex shows a one-time code to enter on the sign-in page and waits until you finish there. A login needs owner access to the host and stops after 10 minutes. Running Claude agents pick up the new login on their next turn.
+
 ## Running agents
 
 Use `paseo run` to start a new agent with a task:
@@ -207,11 +218,19 @@ Then list, use, rename, or archive it:
 ```bash
 paseo workspace ls
 paseo workspace ls --background               # Also include background workspaces
+paseo workspace ls --label "Needs review" --json
 paseo run --workspace <workspace-id> "implement authentication"
 paseo workspace rename <workspace-id> "Auth rework"
 paseo workspace rename <workspace-id> --reset   # back to the branch or directory name
 paseo workspace archive <workspace-id>
 ```
+
+Workspace listings include labels, the Git branch, and the pull request known to the host.
+Repeat `--label` to match any of the supplied workspace labels. Matching ignores case and
+normalizes whitespace. Label filtering requires a host with workspace label support.
+Use `--json` or the global `--format yaml` option for scripts. A missing branch or pull request
+appears as `null`. PR information comes from the host's current snapshot, which may be empty
+or stale. Check the forge for current status before acting on a PR.
 
 Inside an agent session, `PASEO_WORKSPACE_ID` holds the agent's own workspace ID, so an agent can run `paseo workspace rename "$PASEO_WORKSPACE_ID" "Auth rework"` or `paseo workspace archive "$PASEO_WORKSPACE_ID"` even when other workspaces share its directory.
 
@@ -249,6 +268,8 @@ paseo script stop web
 By default, Paseo selects the workspace whose directory is the current directory. Pass `--cwd <path>` to select a different directory, or `--workspace <workspace-id>` when a directory has multiple workspaces. Use the global `--host` option to target another daemon. These commands also accept standard output options such as `--json`.
 
 The output includes each script's lifecycle and supervised terminal ID. Services also include their assigned port, proxy URL, and health. See [Git worktrees](/docs/worktrees#scripts-and-services) for `paseo.json` configuration.
+
+Use `paseo script forward web --workspace <id> --host <connection>` to reach a running service from this computer. It listens only on IPv4 loopback, using the service port or a free port if it is taken. Pass `--local-port <port>` to require a specific port. Ctrl+C closes the forward and leaves the service running.
 
 ## Plugins
 
