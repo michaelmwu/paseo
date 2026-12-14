@@ -1,3 +1,4 @@
+import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
 import { createMockIdleAgent, openWorkspaceWithAgents } from "../support/helpers/archive-tab";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { expect, test, type Page } from "../support/fixtures";
@@ -175,18 +176,6 @@ async function pausePageClock(page: Page): Promise<void> {
   await page.clock.pauseAt(now + 60_000);
 }
 
-/** The send error shares the footer with Send, so whatever keeps Send visible keeps it visible. */
-async function expectFullscreenErrorAboveSend(page: Page): Promise<void> {
-  const frame = page.getByTestId("composer-fullscreen");
-  const alertBox = (await frame.getByRole("alert").boundingBox())!;
-  const sendBox = (await page
-    .getByRole("button", { name: "Send message", exact: true })
-    .boundingBox())!;
-  const editorBox = (await composerLocator(page).boundingBox())!;
-  expect(alertBox.y).toBeGreaterThanOrEqual(editorBox.y + editorBox.height);
-  expect(alertBox.y + alertBox.height).toBeLessThanOrEqual(sendBox.y);
-}
-
 async function writeCompactDraft(page: Page, text: string): Promise<void> {
   await composerLocator(page).fill(text);
   await expect(composerLocator(page)).toHaveValue(text);
@@ -327,13 +316,11 @@ test("a caret inside an unpublished edit survives a breakpoint remount", async (
   }
 });
 
-test("fullscreen submit rejection retains the editable draft and supports retry", async ({
-  page,
-}) => {
+test("a rejected fullscreen submission stays available for retry", async ({ page }) => {
+  const gate = await gateNextAgentMessage(page);
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "composer-fullscreen-retry-",
     title: "Fullscreen retry",
-    featureValues: { mockPromptRejections: 1 },
   });
   const draft = "First line\nSecond line\nThird line";
   try {
@@ -344,14 +331,23 @@ test("fullscreen submit rejection retains the editable draft and supports retry"
     await enterComposerFullscreen(page);
     await sendComposerWithButton(page);
     await expectWorkspaceHeaderVisible(page);
-    await expect(page.getByRole("alert")).toHaveText("Requested mock prompt rejection");
-    await enterComposerFullscreen(page);
-    await expectFullscreenErrorAboveSend(page);
-    await expect(composerLocator(page)).toHaveValue(draft);
-    await expect(composerLocator(page)).toBeEditable();
-    await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
-    await sendComposerWithButton(page);
+    const firstSend = await gate.waitForRequest();
+    gate.reject({ outcome: "not_submitted" });
+    await expect(
+      page.getByText("Not delivered. Retry this saved message.", { exact: true }),
+    ).toBeVisible();
     await expect(composerLocator(page)).toHaveValue("");
+    await expect(composerLocator(page)).toBeEditable();
+
+    const retry = page.getByRole("button", { name: "Retry delivery", exact: true });
+    await retry.click();
+    const retrySend = await gate.waitForRequest(2);
+    expect(retrySend.messageId).toBe(firstSend.messageId);
+    gate.accept(1);
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByTestId("user-message").filter({ hasText: "Second line" })).toHaveCount(
+      1,
+    );
     await expectWorkspaceHeaderVisible(page);
   } finally {
     await agent.cleanup();

@@ -1,6 +1,8 @@
 import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
+import { phoneFloatingControls, phoneMoreRow, phoneMoreSheet } from "./phone-sidebar";
+
 export type AddProjectTab = "existing" | "clone" | "new-folder";
 
 export function addProjectFlow(page: Page): Locator {
@@ -30,12 +32,26 @@ export async function expectAddProjectTab(page: Page, tab: AddProjectTab): Promi
   });
 }
 
-/** Opens Add project from the sidebar; it starts on Existing with the search focused. */
-export async function openAddProjectFlow(page: Page): Promise<void> {
-  await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+/** Opens Add project from the sidebar and checks the initial Existing tab. */
+export async function openAddProjectFlow(
+  page: Page,
+  input: "pointer" | "touch" = "pointer",
+): Promise<void> {
+  if (input === "touch") {
+    await phoneFloatingControls(page).getByTestId("sidebar-more").tap();
+    await expect(phoneMoreSheet(page)).toBeVisible();
+    await phoneMoreRow(page, "Add project").tap();
+  } else {
+    await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+  }
   await expect(addProjectFlow(page)).toBeVisible({ timeout: 30_000 });
   await expectAddProjectTab(page, "existing");
-  await expect(addProjectFlowInput(page)).toBeFocused();
+  const search = addProjectFlowInput(page);
+  if (input === "touch") {
+    await expect(search).toBeVisible();
+  } else {
+    await expect(search).toBeFocused();
+  }
 }
 
 export async function chooseAddProjectTab(page: Page, tab: AddProjectTab): Promise<void> {
@@ -52,7 +68,8 @@ export async function chooseAddProjectHost(page: Page, serverId: string): Promis
 export async function chooseAddProjectLocation(page: Page, location: string): Promise<void> {
   await page.getByTestId("add-project-flow-location").click();
   await page.getByPlaceholder("Search folders or enter a path").last().fill(location);
-  await page.getByText("Use this folder", { exact: true }).click();
+  await page.getByPlaceholder("Search folders or enter a path").last().press("Enter");
+  await expect(page.getByPlaceholder("Search folders or enter a path")).toBeHidden();
   await expect(page.getByTestId("add-project-flow-location")).toContainText(
     path.basename(location),
   );
