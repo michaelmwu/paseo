@@ -455,8 +455,18 @@ test.describe("Sidebar project grouping", () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await openMobileAgentSidebar(page);
       await expectMobileAgentSidebarVisible(page);
-      await primaryGroup.locator('[data-testid^="sidebar-project-kebab-"]').click();
-      await page.getByText("Project links…", { exact: true }).click();
+      await expect(page).toHaveURL(workspaceUrl);
+      await expectProjectContainsWorkspaces(page, {
+        projectName: GROUPED_PROJECT_NAME,
+        workspaceNames: ["Primary workspace", "Secondary workspace"],
+      });
+      // Resizing the desktop browser keeps its fine pointer and right-click menu.
+      await projectRow.click({ button: "right" });
+      const projectLinksEntry = page
+        .locator('[data-testid^="sidebar-project-context-menu-"]')
+        .locator('[data-testid^="sidebar-project-menu-project-links-"]');
+      await expect(projectLinksEntry).toHaveText("Project links…");
+      await projectLinksEntry.click();
       await expect(page.getByText("Linked projects", { exact: true })).toBeVisible();
       await page
         .getByTestId(projectUnlinkTestId(getServerId(), crossHostProject.primaryProjectId))
