@@ -113,6 +113,7 @@ import type {
   PiAgentMessage,
   PiImageContent,
   PiModel,
+  PiPromptAck,
   PiRpcSlashCommand,
   PiRuntimeEvent,
   PiSessionState,
@@ -1426,21 +1427,26 @@ export class PiRpcAgentSession implements AgentSession {
       subscribe: this.subscribe.bind(this),
       submit: async (accepted) => {
         try {
-          if (this.compactionPromise) {
-            // Pi RPC rejects prompts until the manual compaction request settles.
-            await this.compactionPromise.catch(() => undefined);
-            const turnCanceled =
-              this.closed ||
-              this.activeTurnId !== turnId ||
-              this.interruptingTurn?.turnId === turnId;
-            if (turnCanceled) throw new AgentTurnStartCanceledError();
-          }
-          submitted = true;
           const preflight = { turnId, sawCustomMessage: false };
           this.promptPreflight = preflight;
-          const ack = await this.runtimeSession.prompt(payload.text, payload.images).finally(() => {
+          let ack: PiPromptAck;
+          try {
+            if (this.compactionPromise) {
+              // Pi RPC rejects prompts until the manual compaction request settles.
+              await this.compactionPromise.catch(() => undefined);
+              const turnCanceled =
+                this.closed ||
+                this.activeTurnId !== turnId ||
+                this.interruptingTurn?.turnId === turnId;
+              if (turnCanceled) throw new AgentTurnStartCanceledError();
+              // Context emitted by compaction belongs to the previous request.
+              preflight.sawCustomMessage = false;
+            }
+            submitted = true;
+            ack = await this.runtimeSession.prompt(payload.text, payload.images);
+          } finally {
             if (this.promptPreflight === preflight) this.promptPreflight = null;
-          });
+          }
           accepted();
           this.activePromptRequestId = ack.requestId ?? null;
           const correlatedResult = ack.requestId
