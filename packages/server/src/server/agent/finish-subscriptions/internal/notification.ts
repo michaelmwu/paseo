@@ -61,6 +61,22 @@ function containsSavedSystemError({
   return message === heading || Boolean(message?.startsWith(heading + "\n"));
 }
 
+function appendErrorDetails(
+  sections: string[],
+  errorText: string | null,
+  lastAssistantMessage: string | undefined,
+): void {
+  const error = errorText?.trim();
+  if (error && !containsSavedSystemError({ message: lastAssistantMessage, error })) {
+    const excerpt =
+      error.length > FINISH_NOTIFICATION_MESSAGE_LIMIT
+        ? error.slice(0, FINISH_NOTIFICATION_MESSAGE_LIMIT) + "…"
+        : error;
+    sections.push(`<agent-error>\n${excerpt}\n</agent-error>`);
+  }
+  sections.push("Use get_agent_activity to inspect the child's timeline for details.");
+}
+
 export function formatFinishNotificationBody(params: FinishNotificationBodyInput): string {
   if (params.reason === "was archived" || params.reason === "was deleted") {
     const messageRef = params.undeliveredMessageId ? ` (${params.undeliveredMessageId})` : "";
@@ -82,15 +98,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
   if (params.serverId) sections.push(`Server: ${params.serverId}`);
   let lastAssistantMessage = params.lastAssistantMessage?.trim();
   if (params.reason === "errored") {
-    const error = params.error?.trim();
-    if (error && !containsSavedSystemError({ message: lastAssistantMessage, error })) {
-      const excerpt =
-        error.length > FINISH_NOTIFICATION_MESSAGE_LIMIT
-          ? error.slice(0, FINISH_NOTIFICATION_MESSAGE_LIMIT) + "…"
-          : error;
-      sections.push(`<agent-error>\n${excerpt}\n</agent-error>`);
-    }
-    sections.push("Use get_agent_activity to inspect the child's timeline for details.");
+    appendErrorDetails(sections, params.error, lastAssistantMessage);
   }
   if (params.pendingWork?.length)
     sections.push(

@@ -2784,6 +2784,22 @@ class ClaudeAgentSession implements AgentSession {
   private closed = false;
   readonly openOptionsPatch: Record<string, unknown> = {};
 
+  private restoreAnnotatedPlanApprovals(approvedCallIds: unknown): void {
+    if (Array.isArray(approvedCallIds)) {
+      for (const id of approvedCallIds) {
+        if (typeof id === "string") {
+          this.annotatedPlanApprovals.set(id, "implement_with_notes");
+        } else if (
+          isObjectRecord(id) &&
+          typeof id.callId === "string" &&
+          typeof id.actionId === "string"
+        ) {
+          this.annotatedPlanApprovals.set(id.callId, id.actionId);
+        }
+      }
+    }
+  }
+
   constructor(config: ClaudeAgentConfig, options: ClaudeAgentSessionOptions) {
     this.config = config;
     assertClaudeThinkingOptionSupported(config.model, config.thinkingOptionId);
@@ -2816,20 +2832,7 @@ class ClaudeAgentSession implements AgentSession {
         handle.metadata?.claudePromptSnapshot,
         handle.sessionId,
       );
-      const approvedCallIds = handle.metadata?.annotatedPlanApprovals;
-      if (Array.isArray(approvedCallIds)) {
-        for (const id of approvedCallIds) {
-          if (typeof id === "string") {
-            this.annotatedPlanApprovals.set(id, "implement_with_notes");
-          } else if (
-            isObjectRecord(id) &&
-            typeof id.callId === "string" &&
-            typeof id.actionId === "string"
-          ) {
-            this.annotatedPlanApprovals.set(id.callId, id.actionId);
-          }
-        }
-      }
+      this.restoreAnnotatedPlanApprovals(handle.metadata?.annotatedPlanApprovals);
     } else {
       this.claudeSessionId = null;
       this.persistence = null;
