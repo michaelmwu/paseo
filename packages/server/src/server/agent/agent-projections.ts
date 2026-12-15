@@ -104,6 +104,7 @@ export function toStoredAgentRecord(
     runtimeInfo,
     controls: normalizeControls(agent.controls),
     persistence,
+    latestTurnChanges: agent.latestTurnChanges ?? undefined,
     ...projectSessionMetrics(agent.sessionMetrics),
     lastError: agent.lastError ?? undefined,
     requiresAttention: agent.attention.requiresAttention,
@@ -148,6 +149,13 @@ function projectAgentStatusAndTurn(
   };
 }
 
+function projectInterruptRecovery(
+  agent: ManagedAgent,
+): Pick<AgentSnapshotPayload, "interruptRecoveryPending"> {
+  const interruptRecoveryPending = agent.session?.hasPendingInterruptRecovery?.();
+  return interruptRecoveryPending === undefined ? {} : { interruptRecoveryPending };
+}
+
 export function toAgentPayload(
   agent: ManagedAgent,
   options?: ProjectionOptions,
@@ -172,6 +180,10 @@ export function toAgentPayload(
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt ? agent.lastUserMessageAt.toISOString() : null,
     ...projectAgentStatusAndTurn(agent),
+    ...projectInterruptRecovery(agent),
+    ...(agent.latestTurnChanges !== undefined
+      ? { latestTurnChanges: agent.latestTurnChanges }
+      : {}),
     capabilities: projectCapabilities(agent),
     currentModeId: agent.currentModeId,
     availableModes: cloneAvailableModes(agent.availableModes),

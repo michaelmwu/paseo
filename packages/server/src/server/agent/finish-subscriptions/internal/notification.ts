@@ -39,6 +39,7 @@ interface FinishNotificationBodyInput {
   serverId?: string;
   title: string;
   reason: FinishNotificationReason;
+  error: string | null;
   lastAssistantMessage: string | null;
   permissionRequest?: AgentPermissionRequest;
   /** The turn ended with this work pending; the subscription stays. */
@@ -47,6 +48,17 @@ interface FinishNotificationBodyInput {
   followLimit?: true;
   /** Set when the queued prompt was cleared before delivery. */
   undeliveredMessageId?: string;
+}
+
+function containsSavedSystemError({
+  message,
+  error,
+}: {
+  message: string | undefined;
+  error: string;
+}): boolean {
+  const heading = `[System Error] ${error}`;
+  return message === heading || Boolean(message?.startsWith(heading + "\n"));
 }
 
 export function formatFinishNotificationBody(params: FinishNotificationBodyInput): string {
@@ -68,6 +80,18 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
   const statusLine = `Agent ${params.childAgentId} (${params.title}) ${params.reason}.`;
   const sections = [statusLine];
   if (params.serverId) sections.push(`Server: ${params.serverId}`);
+  let lastAssistantMessage = params.lastAssistantMessage?.trim();
+  if (params.reason === "errored") {
+    const error = params.error?.trim();
+    if (error && !containsSavedSystemError({ message: lastAssistantMessage, error })) {
+      const excerpt =
+        error.length > FINISH_NOTIFICATION_MESSAGE_LIMIT
+          ? error.slice(0, FINISH_NOTIFICATION_MESSAGE_LIMIT) + "…"
+          : error;
+      sections.push(`<agent-error>\n${excerpt}\n</agent-error>`);
+    }
+    sections.push("Use get_agent_activity to inspect the child's timeline for details.");
+  }
   if (params.pendingWork?.length)
     sections.push(
       `It still has ${params.pendingWork.map((work) => PENDING_WORK_DESCRIPTIONS[work]).join(", ")}. You will be notified again when it settles, errors, or needs permission.`,
@@ -91,7 +115,6 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
       )}\n</permission-request>`,
     );
   }
-  let lastAssistantMessage = params.lastAssistantMessage?.trim();
   if (lastAssistantMessage) {
     if (lastAssistantMessage.length > FINISH_NOTIFICATION_MESSAGE_LIMIT) {
       const omitted = lastAssistantMessage.length - FINISH_NOTIFICATION_MESSAGE_LIMIT;

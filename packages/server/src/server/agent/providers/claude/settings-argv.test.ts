@@ -32,7 +32,9 @@ test("the real SDK passes the user's settings file contents alongside Paseo flag
       providerOptions: { extraArgs: { settings: settingsPath } },
     });
     try {
-      await session.startTurn("hello");
+      await expect(session.startTurn("hello")).rejects.toMatchObject({
+        deliveryOutcome: "not_submitted",
+      });
     } finally {
       await session.close();
     }
