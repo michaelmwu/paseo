@@ -13,6 +13,7 @@ import {
   writeSocks5Reply,
 } from "./socks5.js";
 import { TunnelMuxClient } from "./tunnel-mux.js";
+import { startLocalForward, type LocalForward } from "./local-forward.js";
 import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
 import { targetsEqual } from "./target.js";
 import { openTunnelWireConnection, type TunnelWireConnection } from "./tunnel-transport.js";
@@ -71,6 +72,28 @@ export interface BrowserProxyManager {
   releaseProfile(profileSlug: string): void;
   releaseHostProxy(serverId: string): Promise<void>;
   disposeAll(): Promise<void>;
+  workspacePortForward(owner: number, request: WorkspacePortForwardRequest): Promise<number | null>;
+  closeWorkspaceForwardsForOwner(owner: number): Promise<void>;
+}
+
+interface ForwardScope {
+  serverId: string;
+  workspaceId: string;
+}
+interface ForwardEndpoint {
+  terminalId: string;
+  port: number;
+}
+export type WorkspacePortForwardRequest = ForwardScope &
+  (
+    | ({ action: "get" | "stop" } & ForwardEndpoint)
+    | ({ action: "start"; target: HostTransportSpec } & ForwardEndpoint)
+    | { action: "prune"; endpoints: ForwardEndpoint[] }
+  );
+
+interface ForwardEntry extends ForwardScope, ForwardEndpoint {
+  owner: number;
+  listener: Promise<LocalForward>;
 }
 
 /**
@@ -119,6 +142,84 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
   const knownPartitions = new Set<string>();
   const proxiedSessions = new WeakSet<object>();
   const profileReleaseGeneration = new Map<string, number>();
+  const forwards = new Map<string, ForwardEntry>();
+
+  async function closeForwards(predicate: (forward: ForwardEntry) => boolean): Promise<void> {
+    const closing: Promise<void>[] = [];
+    for (const [key, entry] of forwards) {
+      if (!predicate(entry)) continue;
+      forwards.delete(key);
+      closing.push(
+        entry.listener.then(
+          (listener) => listener.close(),
+          () => {},
+        ),
+      );
+    }
+    await Promise.all(closing);
+  }
+
+  async function workspacePortForward(
+    owner: number,
+    request: WorkspacePortForwardRequest,
+  ): Promise<number | null> {
+    const { serverId, workspaceId } = request;
+    if (request.action === "prune") {
+      const live = new Set(
+        request.endpoints.map(({ terminalId, port }) => JSON.stringify([terminalId, port])),
+      );
+      await closeForwards(
+        (forward) =>
+          forward.owner === owner &&
+          forward.serverId === serverId &&
+          forward.workspaceId === workspaceId &&
+          !live.has(JSON.stringify([forward.terminalId, forward.port])),
+      );
+      return null;
+    }
+    const { terminalId, port } = request;
+    const key = JSON.stringify([owner, serverId, workspaceId, terminalId, port]);
+    const existing = forwards.get(key);
+    if (request.action === "get") return existing ? (await existing.listener).port : null;
+    if (request.action === "stop") {
+      if (existing) await closeForwards((forward) => forward === existing);
+      return null;
+    }
+    if (request.action !== "start") return null;
+    if (existing) return (await existing.listener).port;
+    if (forwards.size >= 32) throw new Error("Too many local forwards. Stop one to continue.");
+    const host = getOrCreateEntry(serverId, request.target);
+    // Starting the forward is an explicit opt-in, independent of any tab's routing preference.
+    const listener = ensureTunnelConnected(host).then((mux) =>
+      startLocalForward({
+        remotePort: port,
+        verifyOwner: verifySocketOwner,
+        connect: async (socket) => {
+          if (mux.isClosed() || socket.destroyed) {
+            socket.destroy();
+            return;
+          }
+          const result = await mux.openStream({
+            host: "localhost",
+            port,
+            socket,
+            onOpened: () => socket.resume(),
+          });
+          if (!result.ok) socket.destroy();
+        },
+      }),
+    );
+    const entry = { owner, serverId, workspaceId, terminalId, port, listener };
+    forwards.set(key, entry);
+    try {
+      const bound = await listener;
+      if (forwards.get(key) !== entry) throw new Error("The local forward was closed.");
+      return bound.port;
+    } catch (error) {
+      if (forwards.get(key) === entry) forwards.delete(key);
+      throw error;
+    }
+  }
 
   function snapshotOf(entry: HostProxyEntry): BrowserProxyStatusSnapshot {
     return {
@@ -314,6 +415,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
       entry.mux = mux;
       mux.onClose(() => {
         if (entry.mux === mux) {
+          void closeForwards((forward) => forward.serverId === entry.serverId);
           entry.mux = null;
           if (!entry.disposed && hasBoundSession(entry)) {
             setEntryStatus(entry, "reconnecting", null);
@@ -557,6 +659,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     }
     entry.boundPartitions.clear();
     entry.bindPromises.clear();
+    const closingForwards = closeForwards((forward) => forward.serverId === entry.serverId);
 
     entry.mux?.close();
     entry.mux = null;
@@ -573,6 +676,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
         server.close(() => resolve());
       });
     }
+    await closingForwards;
   }
 
   async function releaseHostProxy(serverId: string): Promise<void> {
@@ -597,5 +701,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     releaseProfile,
     releaseHostProxy,
     disposeAll,
+    workspacePortForward,
+    closeWorkspaceForwardsForOwner: (owner) => closeForwards((forward) => forward.owner === owner),
   };
 }
