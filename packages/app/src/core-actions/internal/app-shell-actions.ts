@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { navigateAppVisitHistory } from "@/navigation/app-visit-history-navigation";
 import { usePathname, useRouter } from "expo-router";
 import { useActionHandler, useActionRegistry } from "@/actions";
 import { getDisplayPlatform, useKeybindings } from "@/keyboard";
@@ -59,6 +60,8 @@ export function useAppShellActions({
       navigateToWorkspace(target);
     },
     navigateToLastWorkspace,
+    visitHistory: (direction) =>
+      navigateAppVisitHistory(direction, pathname, activeWorkspaceSelection),
     cycleWorkspaceSwitcher: (delta) => {
       const currentWorkspace = activeWorkspaceSelection
         ? (getLastWorkspaceSelection() ?? activeWorkspaceSelection)

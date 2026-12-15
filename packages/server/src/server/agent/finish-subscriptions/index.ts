@@ -368,6 +368,26 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     if (permissionId) return `${record.id}:permission:${permissionId}`;
     return notice.pendingWork ? undefined : `${record.id}:final`;
   }
+  function formatNoticeBody(
+    record: FinishSubscription,
+    notice: Notice,
+    title: string,
+    request: Parameters<typeof formatFinishNotificationBody>[0]["permissionRequest"],
+  ): string {
+    const { reason, result } = notice;
+    return formatFinishNotificationBody({
+      childAgentId: record.childAgentId,
+      serverId: record.serverId ?? deps.serverId,
+      title,
+      reason,
+      error: result?.error ?? null,
+      undeliveredMessageId: record.undeliveredReason ? record.messageId : undefined,
+      lastAssistantMessage: result?.lastMessage ?? null,
+      permissionRequest: request,
+      pendingWork: notice.pendingWork,
+      followLimit: notice.followLimit,
+    });
+  }
   async function deliver(
     record: FinishSubscription,
     notice: Notice,
@@ -376,6 +396,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   ): Promise<void> {
     const { reason, result } = notice;
     const requests = result?.final?.pendingPermissions ?? [];
+    const sourceServerId = record.serverId ?? deps.serverId;
     for (const id of permissions)
       if (!requests.some((request) => request.id === id)) permissions.delete(id);
     const acknowledgments: Promise<unknown>[] = [];
@@ -388,21 +409,11 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         // A restart can observe the same outcome again while its notice is still queued.
         // Naming the notice after the outcome makes that the same message.
         messageId: noticeId(record, notice, request?.id),
-        text: formatFinishNotificationBody({
-          childAgentId: record.childAgentId,
-          serverId: record.serverId ?? deps.serverId,
-          title,
-          reason,
-          lastAssistantMessage: result?.lastMessage ?? null,
-          permissionRequest: request,
-          pendingWork: notice.pendingWork,
-          followLimit: notice.followLimit,
-          undeliveredMessageId: record.undeliveredReason ? record.messageId : undefined,
-        }),
+        text: formatNoticeBody(record, notice, title, request),
         source: {
           kind: "agent-notification",
           agentId: record.childAgentId,
-          serverId: record.serverId ?? deps.serverId,
+          serverId: sourceServerId,
           title,
           event: finishNotificationEvents[reason],
         },
