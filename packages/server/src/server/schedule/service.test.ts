@@ -700,11 +700,16 @@ describe("ScheduleService", () => {
     expect(first).toMatchObject({ target, nextRunAt: "2026-01-01T00:11:00.000Z" });
     expect(second.id).toBe(first.id);
     expect(await service.list()).toHaveLength(1);
-    await expect(service.runOnce(first.id)).rejects.toThrow("wait for the provider");
+    await service.start();
+    try {
+      await expect(service.runOnce(first.id)).rejects.toThrow("wait for the provider");
 
-    now = new Date("2026-01-01T00:10:59.999Z");
-    await service.tick();
-    expect(runner).not.toHaveBeenCalled();
+      now = new Date("2026-01-01T00:10:59.999Z");
+      await service.tick();
+      expect(runner).not.toHaveBeenCalled();
+    } finally {
+      await service.stop();
+    }
 
     now = new Date("2026-01-01T00:12:00.000Z");
     const restarted = createScheduleService(options);
