@@ -215,7 +215,7 @@ test.describe("Assistant fork menu", () => {
   test("requires an explicit starting ref when forking a detached source", async ({
     page,
     seedForkWorkspace,
-  }) => {
+  }, testInfo) => {
     const session = await seedForkWorkspace({
       repoPrefix: "assistant-fork-detached-",
       repo: { withRemote: true },
@@ -230,8 +230,9 @@ test.describe("Assistant fork menu", () => {
     await session.client.waitForFinish(session.agentId, 45_000);
 
     const before = await session.client.fetchWorkspaces();
-    const localHead = commitLocalOnly(session.cwd, "fork-source-only");
     execFileSync("git", ["checkout", "--detach", "refs/remotes/origin/main"], { cwd: session.cwd });
+    const localHead = commitLocalOnly(session.cwd, "fork-source-only");
+    execFileSync("git", ["branch", "fork-source-only", localHead], { cwd: session.cwd });
     await session.client.checkoutRefresh(session.cwd);
     await forkMostRecentAssistantTurnToNewWorkspace(page);
     await expectChatHistoryAttachment(page);
@@ -242,8 +243,11 @@ test.describe("Assistant fork menu", () => {
     expect(
       (await session.client.fetchWorkspaces()).entries.map((entry) => entry.id).sort(),
     ).toEqual(before.entries.map((entry) => entry.id).sort());
+    await page.screenshot({ path: testInfo.outputPath("detached-fork-requires-ref.png") });
     await openStartingRefPicker(page);
-    await startingRefRow(page, "main, origin branch").click();
+    await startingRefRow(page, "fork-source-only, local branch").click();
+    await expectPickerSelected(page, "fork-source-only");
+    await page.screenshot({ path: testInfo.outputPath("detached-fork-selected-ref.png") });
 
     await submitNewWorkspaceEmpty(page);
 
@@ -255,7 +259,7 @@ test.describe("Assistant fork menu", () => {
     expect(created).toBeDefined();
     if (!created) throw new Error("Fork workspace was not created");
     const branchInfo = await readWorktreeBranchInfo({ worktreePath: created.workspaceDirectory });
-    expect(branchInfo.hasAncestor(localHead)).toBe(false);
+    expect(branchInfo.hasAncestor(localHead)).toBe(true);
     await session.client.archiveWorkspace(created.id);
   });
 
