@@ -20,7 +20,8 @@ const { projectsState, push } = vi.hoisted(() => ({
   push: vi.fn(),
 }));
 
-vi.mock("react-native", () => {
+vi.mock("react-native", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-native")>();
   const passthrough = ({
     children,
     testID,
@@ -67,6 +68,7 @@ vi.mock("react-native", () => {
   };
 
   return {
+    ...actual,
     View: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
       React.createElement("div", { "data-testid": testID }, children),
     Text: ({ children }: { children?: React.ReactNode }) =>
@@ -96,22 +98,18 @@ vi.mock("@/navigation/settings-navigation", async () => {
   };
 });
 
-vi.mock("react-native-reanimated", () => ({
-  default: { View: "div" },
-  useAnimatedStyle: (factory: () => unknown) => factory(),
-}));
+vi.mock("react-native-reanimated", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-native-reanimated")>();
+  return {
+    ...actual,
+    default: { ...actual.default, View: "div" },
+    useAnimatedStyle: (factory: () => unknown) => factory(),
+  };
+});
 
 vi.mock("react-native-gesture-handler", () => ({
   Gesture: { Pan: () => undefined },
   GestureDetector: ({ children }: { children?: React.ReactNode }) => children,
-}));
-
-vi.mock("@react-native-async-storage/async-storage", () => ({
-  default: {
-    getItem: async () => null,
-    setItem: async () => undefined,
-    removeItem: async () => undefined,
-  },
 }));
 
 vi.mock("react-native-unistyles", async () => import("../../test-stubs/react-native-unistyles"));
@@ -127,16 +125,28 @@ vi.mock("@/contexts/toast-context", () => ({
 }));
 
 vi.mock("@/components/settings/detail-row", () => ({
-  SettingsDetailRow: ({ label, onPress }: { label: string; onPress: () => void }) =>
-    React.createElement("button", { type: "button", "aria-label": label, onClick: onPress }, label),
-}));
-
-vi.mock("@/components/ui/loading-spinner", () => ({
-  LoadingSpinner: ({ size }: { size?: string | number }) =>
-    React.createElement("span", {
-      "data-testid": "projects-loading-spinner",
-      "data-size": size,
-    }),
+  SettingsDetailRow: ({
+    label,
+    onPress,
+    accessibilityLabel,
+    testID,
+  }: {
+    label: string;
+    onPress: () => void;
+    accessibilityLabel?: string;
+    testID?: string;
+  }) => (
+    <div data-testid={testID}>
+      <button
+        type="button"
+        role="button"
+        aria-label={accessibilityLabel ?? label}
+        onClick={onPress}
+      >
+        {label}
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
@@ -347,12 +357,21 @@ describe("ProjectsScreen", () => {
     ).toBeNull();
   });
 
-  it("renders a centered loading spinner before the first response", () => {
+  it("keeps project links available while loading and renders projects when they arrive", () => {
     setProjectsState({ isLoading: true, projects: [] });
 
     render();
 
-    expect(container?.querySelector('[data-testid="projects-loading-spinner"]')).not.toBeNull();
+    expect(container?.querySelector('[aria-label="Link projects across hosts"]')).not.toBeNull();
+    expect(container?.querySelectorAll('[data-testid^="project-row-"]')).toHaveLength(0);
+
+    setProjectsState({
+      projects: [project({ hosts: [hostEntry({ projectName: "acme/app" })] })],
+    });
+    render();
+
+    expect(container?.querySelector('[aria-label="Link projects across hosts"]')).not.toBeNull();
+    expect(findRow(container!, "remote:github.com/acme/app").textContent).toBe("acme/app");
   });
 
   it("keeps project links available when the host has no projects", () => {
@@ -360,7 +379,8 @@ describe("ProjectsScreen", () => {
 
     render();
 
-    expect(container?.textContent).toContain("No projects yet");
+    expect(container?.querySelectorAll('[data-testid^="project-row-"]')).toHaveLength(0);
+    expect(container?.textContent).toContain("Link projects across hosts");
     expect(container?.querySelector('[aria-label="Link projects across hosts"]')).not.toBeNull();
     expect(container?.textContent).not.toContain("Non-GitHub remote projects aren't supported yet");
   });
