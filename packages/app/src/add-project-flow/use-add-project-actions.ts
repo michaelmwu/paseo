@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { router } from "expo-router";
 import type { WorkspaceProjectDescriptorPayload } from "@getpaseo/protocol/messages";
+import { confirmDialog } from "@/utils/confirm-dialog";
 import { pickDirectory } from "@/desktop/pick-directory";
 import { getOpenProjectFailureReason, registerProjectDescriptor } from "@/hooks/open-project";
 import { useCloneGithubProject, useOpenProject } from "@/hooks/use-open-project";
@@ -42,8 +43,9 @@ export function useAddProjectActions(input: {
   hostId: string | null;
   setState: Dispatch<SetStateAction<AddProjectFlowState>>;
   onClose: () => void;
+  onAdded?: (hostId: string, projectId: string) => void;
 }): AddProjectActions {
-  const { hostId, setState, onClose } = input;
+  const { hostId, setState, onClose, onAdded } = input;
   const client = useHostRuntimeClient(hostId ?? "");
   const openProject = useOpenProject(hostId);
   const cloneGithubProject = useCloneGithubProject(hostId);
@@ -62,7 +64,11 @@ export function useAddProjectActions(input: {
 
   /** Runs one submission at a time and opens a new workspace for the project it adds. */
   const run = useCallback(
-    async (serverId: string, work: () => Promise<SubmissionOutcome>, fallbackError: string) => {
+    async (
+      serverId: string,
+      work: (isCurrent: () => boolean) => Promise<SubmissionOutcome>,
+      fallbackError: string,
+    ) => {
       if (submissionRef.current) return;
       const submission = Symbol("add-project-submission");
       submissionRef.current = submission;
@@ -70,7 +76,7 @@ export function useAddProjectActions(input: {
       setState(startAddProjectSubmission);
       let outcome: SubmissionOutcome;
       try {
-        outcome = await work();
+        outcome = await work(isCurrent);
       } catch (error) {
         const message = error instanceof Error && error.message ? error.message : fallbackError;
         outcome = { ok: false, error: message };
@@ -82,6 +88,10 @@ export function useAddProjectActions(input: {
         return;
       }
       onClose();
+      if (onAdded) {
+        onAdded(serverId, outcome.project.projectId);
+        return;
+      }
       usePanelStore.getState().showMobileAgent();
       router.navigate(
         buildNewWorkspaceRoute({
@@ -92,7 +102,7 @@ export function useAddProjectActions(input: {
         }),
       );
     },
-    [onClose, setState],
+    [onAdded, onClose, setState],
   );
 
   const openFolder = useCallback(
@@ -132,13 +142,24 @@ export function useAddProjectActions(input: {
       if (!hostId) return;
       void run(
         hostId,
-        async () => {
-          const result = await cloneGithubProject({
+        async (isCurrent) => {
+          let result = await cloneGithubProject({
             repo: repository.cloneUrl,
             targetDirectory: location,
             cloneProtocol: repository.cloneProtocol,
             folderName,
           });
+          if (!result.ok && result.existingCheckout && isCurrent()) {
+            const useExisting = await confirmDialog({
+              title: "Folder already exists",
+              message: `${result.existingCheckout} already contains ${repository.nameWithOwner}. Use this checkout with its current branch and local changes?`,
+              confirmLabel: "Use existing folder",
+              cancelLabel: "Choose another location",
+            });
+            if (!isCurrent() || !useExisting)
+              return { ok: false, error: "Choose another location to clone this repository." };
+            result = await openProject(result.existingCheckout);
+          }
           if (!result.ok) return { ok: false, error: result.error ?? "Unable to clone project" };
           rememberLocation(hostId, location);
           return { ok: true, project: result.project };
@@ -146,7 +167,7 @@ export function useAddProjectActions(input: {
         "Unable to clone project",
       );
     },
-    [cloneGithubProject, hostId, rememberLocation, run],
+    [cloneGithubProject, hostId, openProject, rememberLocation, run],
   );
 
   const createFolder = useCallback(

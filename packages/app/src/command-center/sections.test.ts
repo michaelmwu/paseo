@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlacedRow } from "@/search";
+import type { ProjectHostEntry, ProjectSummary } from "@/utils/projects";
+import { projectSearchContributions } from "./project-results";
 import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
 import type {
   CommandCenterArchivedAgentResult,
@@ -150,6 +152,7 @@ function listed(
   options: {
     showBackground?: boolean;
     sublist?: CommandCenterSublist | null;
+    projects?: readonly CommandCenterContribution[];
     extraContributions?: readonly CommandCenterContribution[];
     extraWorkspaces?: readonly CommandCenterWorkspaceResult[];
     /** What the archive search placed. By default, Billing cleanup once something is typed. */
@@ -162,6 +165,7 @@ function listed(
 ) {
   const sections = buildCommandCenterSections({
     tab,
+    projects: options.projects,
     sublist: options.sublist ?? null,
     query,
     rankWorkspaces: createWorkspaceRanker(),
@@ -186,6 +190,75 @@ function listed(
 }
 
 describe("command center tabs", () => {
+  it("finds empty and linked project views by name or placement path", () => {
+    const host = (serverId: string, repoRoot: string): ProjectHostEntry => ({
+      serverId,
+      serverName: serverId,
+      projectId: "id",
+      projectName: "Payments",
+      projectCustomName: null,
+      isOnline: true,
+      repoRoot,
+      workspaceCount: 0,
+      workspaces: [],
+    });
+    const summary = (viewKey: string, hosts: ProjectHostEntry[]): ProjectSummary => ({
+      viewKey,
+      projectName: "Payments",
+      hosts,
+      hostCount: hosts.length,
+      onlineHostCount: hosts.length,
+      totalWorkspaceCount: 0,
+    });
+    const linked = summary("linked", [
+      host("desktop", "/src/billing"),
+      host("laptop", "/dev/checkout"),
+    ]);
+    const other = summary("other", [host("desktop", "/src/ledger")]);
+    const revealed: ProjectSummary[] = [];
+    const reveal = (project: ProjectSummary) => revealed.push(project);
+    const projects = projectSearchContributions([linked, other], "Projects", reveal);
+    const desktop = 'project:["linked","desktop"]';
+    const laptop = 'project:["linked","laptop"]';
+    expect(listed("projects", "", { projects })).toEqual([desktop, laptop, "project:other"]);
+    expect(listed("all", "Payments", { projects })).toContain(laptop);
+    expect(listed("projects", "/dev/checkout", { projects })).toEqual([laptop]);
+    expect(listed("all", "", { projects })).not.toContain("# Projects");
+
+    const scoped = projectSearchContributions([linked, other], "Projects", reveal, "laptop");
+    expect(listed("projects", "", { projects: scoped })).toEqual([laptop]);
+    expect(listed("projects", "/src/billing", { projects: scoped })).toEqual([]);
+    scoped[0].run?.();
+    expect(revealed[0].hosts.map((placement) => placement.serverId)).toEqual(["laptop"]);
+    expect(listed("projects", "Paymetns", { projects })).toEqual([
+      desktop,
+      laptop,
+      "project:other",
+    ]);
+    expect(listed("projects", "Paymetns", { projects: scoped })).toEqual([laptop]);
+    expect(listed("projects", "/dev/chekcout", { projects })).toEqual([]);
+    expect(listed("projects", "chekcout", { projects })).toEqual([]);
+  });
+
+  it("puts local typo matches after strong results", () => {
+    const exact = workspace("paymetns-exact", { title: "Paymetns" });
+    const prefix = workspace("paymetns-prefix", { title: "Paymetns pipeline" });
+    const substring = workspace("paymetns-substring", { title: "Old multipaymetns" });
+    const typo = workspace("typo-payments", { title: "Payments" });
+    const rows = listed("workspaces", "paymetns", {
+      extraWorkspaces: [typo, substring, prefix, exact],
+    });
+    const strong = listed("workspaces", "paymetns", {
+      extraWorkspaces: [substring, prefix, exact],
+    });
+    expect(
+      rows.filter((row) => [exact.id, prefix.id, substring.id, typo.id].includes(row)),
+    ).toEqual([
+      ...strong.filter((row) => [exact.id, prefix.id, substring.id].includes(row)),
+      typo.id,
+    ]);
+  });
+
   it("All leads with the three most recent workspaces, then actions, before a query", () => {
     expect(listed("all", "")).toEqual([
       "# Recent workspaces",

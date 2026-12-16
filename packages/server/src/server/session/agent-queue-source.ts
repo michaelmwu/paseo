@@ -15,6 +15,8 @@ export type AgentQueueBackend = MemoryCollectionBackend<
 function toQueuedMessageSender(source: PersistedQueuedMessage["source"]): QueuedMessageSender {
   if (!source) return { kind: "user" };
   switch (source.kind) {
+    case "host-instruction":
+      return { kind: "host_instruction", serverId: source.serverId };
     case "agent-message":
       return {
         kind: "agent_message",
@@ -29,13 +31,6 @@ function toQueuedMessageSender(source: PersistedQueuedMessage["source"]): Queued
         ...(source.serverId ? { serverId: source.serverId } : {}),
         ...(source.title ? { title: source.title } : {}),
         event: source.event,
-      };
-    case "host-instruction":
-      return {
-        kind: "agent_message",
-        agentId: source.serverId,
-        serverId: source.serverId,
-        title: "Host instruction",
       };
     case "change-request-update":
       return {

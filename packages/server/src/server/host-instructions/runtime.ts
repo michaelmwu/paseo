@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import path from "node:path";
 import { createHostTransportFactory, parseHostTarget } from "@getpaseo/client/node";
 import type {
@@ -17,6 +17,7 @@ import {
 import type { AgentStorage } from "../agent/agent-storage.js";
 import { createConnectionOfferV2, encodeOfferToFragmentUrl } from "../connection-offer.js";
 import { loadOrCreateDaemonKeyPair } from "../daemon-keypair.js";
+import { isStoredAgentProviderAvailable } from "../persistence-hooks.js";
 import {
   createRelayRuntime,
   type RelayRuntime,
@@ -24,6 +25,14 @@ import {
 } from "../relay-runtime.js";
 import type { WorkspaceRegistry } from "../workspace-registry.js";
 import { admitSecuredRelaySocket } from "../websocket/secure-relay-ingress.js";
+import {
+  projectActivityRow,
+  ActivitySummaryGrants,
+  paginateSummary,
+  SummaryPage,
+  SummaryRequest,
+  summaryWindow,
+} from "./activity-summary.js";
 import { HostInstructionInbox, HostInstructionSchema, type InboxRequest } from "./inbox.js";
 import { HostInstructionOutbox, HostInstructionReceiptSchema } from "./outbox.js";
 import {
@@ -37,6 +46,7 @@ const Registration = z.object({
   offer: z.string(),
   token: z.string(),
   agentId: z.string().optional(),
+  activitySummary: z.literal(true).optional(),
   workspaceId: z.string().optional(),
 });
 type Registration = z.infer<typeof Registration>;
@@ -52,8 +62,19 @@ const ConversationTarget = z.object({
   title: z.string().optional(),
 });
 type ConversationTarget = z.infer<typeof ConversationTarget>;
+const ListRequest = z.object({
+  action: z.literal("list"),
+  afterAgentId: z.string().min(1).max(256).optional(),
+  agentId: z.string().min(1).max(256).optional(),
+});
+type ListRequest = z.infer<typeof ListRequest>;
+interface TargetPage {
+  targets: ConversationTarget[];
+  nextCursor?: string;
+}
 const Request = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("list") }),
+  ListRequest,
+  SummaryRequest,
   z.object({ action: z.literal("submit"), instruction: HostInstructionSchema }),
   z.object({ action: z.literal("cancel"), instruction: HostInstructionSchema }),
   z.object({ action: z.literal("status"), id: z.uuid(), expiresAt: z.number().int().positive() }),
@@ -66,6 +87,8 @@ const Reply = z.discriminatedUnion("ok", [
     ok: z.literal(true),
     receipt: HostInstructionReceiptSchema.nullable(),
     targets: z.array(ConversationTarget).optional(),
+    activity: SummaryPage.optional(),
+    nextCursor: z.string().min(1).max(256).optional(),
   }),
   z.object({ ok: z.literal(false), state: z.enum(["failed", "revoked"]) }),
 ]);
@@ -76,6 +99,26 @@ function instructionRelayIdentityFile(paseoHome: string): string {
 
 function registrationKey(registration: Registration): string {
   return registration.token.slice(0, 36);
+}
+
+// The outbox persists this key before delivery. Relay addresses and credentials
+// can change while the receiving daemon's protected identity stays the same.
+function deliveryKey(registration: Registration): string {
+  const target = parseHostTarget(registration.offer);
+  if (target.kind !== "socket" || target.offer?.minimumSecurityMode !== "protected") {
+    throw new Error("Host instructions require a protected relay offer");
+  }
+  const identity = createHash("sha256")
+    .update(
+      JSON.stringify([
+        registration.destinationId,
+        target.offer.serverId,
+        target.offer.daemonPublicKeyB64,
+        registration.agentId,
+      ]),
+    )
+    .digest("base64url");
+  return `${registrationKey(registration)}:${identity}`;
 }
 
 interface RuntimeOptions {
@@ -104,7 +147,7 @@ export class HostInstructionsRuntime {
   private unsubscribeStop: (() => void) | undefined;
   private unsubscribeTurns: (() => void) | undefined;
   private readonly active = new Map<string, ActiveInstruction>();
-  private readonly discoveredTargets = new Map<string, ConversationTarget[]>();
+  private readonly discoveredTargets = new Map<string, TargetPage>();
   private busy = false;
   private stopped = false;
   private closing: Promise<void> | undefined;
@@ -112,6 +155,7 @@ export class HostInstructionsRuntime {
   private constructor(
     private readonly options: RuntimeOptions,
     private readonly inbox: HostInstructionInbox,
+    private readonly summaryGrants: ActivitySummaryGrants,
     private readonly registrations: Map<string, Registration>,
     private readonly registrationWriter: InstructionFileWriter,
     readonly outbox: HostInstructionOutbox,
@@ -152,9 +196,22 @@ export class HostInstructionsRuntime {
     const saved = await readInstructionFile(file, z.array(Registration).parse, []);
     const registrations = new Map(saved.map((entry) => [registrationKey(entry), entry]));
     const inbox = await HostInstructionInbox.open(options.paseoHome);
+    const summaryGrants = await ActivitySummaryGrants.open(options.paseoHome);
     const writer = new InstructionFileWriter(file);
-    const deliver = async (key: string, request: Exclude<Request, { action: "list" }>) => {
-      const registration = await writer.readSettled(() => registrations.get(key));
+    const deliver = async (
+      key: string,
+      request: Exclude<Request, ListRequest | SummaryRequest>,
+    ) => {
+      const separator = key.lastIndexOf(":");
+      const registration = await writer.readSettled(() =>
+        separator < 0 ? undefined : registrations.get(key.slice(0, separator)),
+      );
+      // Old outbox rows only recorded the grant ID, so their original receiver
+      // cannot be established after a registration replacement.
+      if (separator < 0 || (registration && deliveryKey(registration) !== key)) {
+        const id = request.action === "status" ? request.id : request.instruction.id;
+        return { id, state: "outcome_unknown" as const };
+      }
       const receipt = await exchange(registration, request);
       if (receipt?.state === "revoked" && registration) {
         await retireRegistration(registrations, writer, registration);
@@ -171,7 +228,15 @@ export class HostInstructionsRuntime {
       z.string().nullable().parse,
       null,
     );
-    return new HostInstructionsRuntime(options, inbox, registrations, writer, outbox, relayId);
+    return new HostInstructionsRuntime(
+      options,
+      inbox,
+      summaryGrants,
+      registrations,
+      writer,
+      outbox,
+      relayId,
+    );
   }
 
   async manage(command: HostInstructionsCommand): Promise<ManagementResult> {
@@ -183,8 +248,25 @@ export class HostInstructionsRuntime {
     switch (command.action) {
       case "list": {
         const grants = await this.inbox.listGrants();
-        const requests = await this.inbox.list();
+        const pending = (await this.inbox.list("awaiting_approval")).flatMap(
+          ({ sourceId, instruction }) => {
+            if (instruction.target.kind !== "conversation") return [];
+            const { agentId, workspaceId } = instruction.target;
+            return [
+              { id: instruction.id, sourceId, agentId, workspaceId, prompt: instruction.prompt },
+            ];
+          },
+        );
+        const titles = new Map(
+          await Promise.all(
+            [...new Set(pending.map(({ agentId }) => agentId))].map(async (agentId) => {
+              const agent = await this.options.agentStorage.get(agentId);
+              return [agentId, agent?.title ?? undefined] as const;
+            }),
+          ),
+        );
         return {
+          summaryGrants: await this.summaryGrants.list(),
           hostPolicies: grants.flatMap(({ id, sourceId, policy, workspaceOverrides }) =>
             workspaceOverrides ? [{ id, sourceId, policy, workspaceOverrides }] : [],
           ),
@@ -196,37 +278,45 @@ export class HostInstructionsRuntime {
               policy: grant.policy,
             })),
           ),
-          requests: requests.flatMap(({ sourceId, state, instruction }) =>
-            state === "awaiting_approval" && instruction.target.kind === "conversation"
-              ? [
-                  {
-                    id: instruction.id,
-                    sourceId,
-                    agentId: instruction.target.agentId,
-                    workspaceId: instruction.target.workspaceId,
-                    prompt: instruction.prompt,
-                  },
-                ]
-              : [],
-          ),
+          requests: pending.map(({ id, sourceId, agentId, workspaceId, prompt }) => ({
+            id,
+            sourceId,
+            agentId,
+            workspaceId,
+            prompt,
+            agentTitle: titles.get(agentId),
+          })),
         };
       }
+      case "grant_summary": {
+        if (command.sourceId === this.options.serverId) throw new Error("Choose another host");
+        if (!(await this.isSummaryWorkspace(command.workspaceId))) {
+          throw new Error("Choose an active workspace");
+        }
+        const offer = await this.getRelayOffer();
+        await this.getCredentialKey();
+        const grant = await this.summaryGrants.issue(command.sourceId, command.workspaceId);
+        return { registration: { ...grant, offer, workspaceId: command.workspaceId } };
+      }
+      case "revoke_summary":
+        await this.summaryGrants.revoke(command.id);
+        return {};
       case "set_policy": {
         if (command.sourceId === this.options.serverId) throw new Error("Choose another host");
         const ids = new Set(command.workspaceOverrides.map((rule) => rule.workspaceId));
         if (ids.size !== command.workspaceOverrides.length)
           throw new Error("Duplicate workspace override");
-        const grant = await this.inbox.setHostPolicy(
-          command.sourceId,
-          command.policy,
-          command.workspaceOverrides,
-          async () => {
+        const grant = await this.inbox.setHostPolicy({
+          sourceId: command.sourceId,
+          policy: command.policy,
+          workspaceOverrides: command.workspaceOverrides,
+          prepare: async () => {
             await this.getRelayOffer();
             const key = await this.getCredentialKey();
             return (id) => `${id}.${createHmac("sha256", key).update(id).digest("base64url")}`;
           },
-          command.recoverRegistration,
-        );
+          recoverRegistration: command.recoverRegistration,
+        });
         if (!grant) return {};
         return {
           registration: { id: grant.id, offer: await this.getRelayOffer(), token: grant.token },
@@ -259,28 +349,20 @@ export class HostInstructionsRuntime {
           const registration = this.registrations.get(command.id);
           return {
             hasRegistration:
-              registration?.destinationId === command.destinationId && !registration.agentId,
+              registration?.destinationId === command.destinationId &&
+              !registration.agentId &&
+              !registration.activitySummary,
           };
         });
       }
-      case "register": {
-        if (command.destinationId === this.options.serverId) throw new Error("Choose another host");
-        const target = parseHostTarget(command.offer);
-        if (target.kind !== "socket" || target.offer?.minimumSecurityMode !== "protected") {
-          throw new Error("Host instructions require a protected relay offer");
-        }
-        if (Boolean(command.agentId) !== Boolean(command.workspaceId)) {
-          throw new Error(
-            "A conversation registration requires both the conversation and workspace IDs",
-          );
-        }
-        const registration = Registration.parse(command);
-        this.registrations.set(registrationKey(registration), registration);
-        await this.registrationWriter.persist([...this.registrations.values()]);
-        return {};
-      }
+      case "register":
+        return this.registerDestination(command);
       case "decide":
-        await this.inbox.decide(command.sourceId, command.id, command.approve);
+        await this.inbox.decide({
+          sourceId: command.sourceId,
+          instructionId: command.id,
+          approve: command.approve,
+        });
         this.options.logger.info(
           { requestId: command.id, sourceId: command.sourceId, approved: command.approve },
           "host_instruction_decided",
@@ -292,64 +374,215 @@ export class HostInstructionsRuntime {
     }
   }
 
-  async listDestinations() {
-    const registrations = await this.registrationWriter.readSettled(() => [
-      ...this.registrations.values(),
-    ]);
-    const hostTargets = await Promise.all(
+  private async registerDestination(
+    command: Extract<HostInstructionsCommand, { action: "register" }>,
+  ): Promise<ManagementResult> {
+    if (command.destinationId === this.options.serverId) throw new Error("Choose another host");
+    if (command.activitySummary && (!command.workspaceId || command.agentId)) {
+      throw new Error("An activity summary registration requires a workspace ID");
+    }
+    if (!command.activitySummary && Boolean(command.agentId) !== Boolean(command.workspaceId)) {
+      throw new Error(
+        "A conversation registration requires both the conversation and workspace IDs",
+      );
+    }
+    const registration = Registration.parse(command);
+    const receiverKey = deliveryKey(registration);
+    const key = registrationKey(registration);
+    const existing = this.registrations.get(key);
+    if (
+      (registration.activitySummary || existing?.activitySummary) &&
+      existing &&
+      (existing.activitySummary !== registration.activitySummary ||
+        existing.workspaceId !== registration.workspaceId ||
+        deliveryKey(existing) !== receiverKey)
+    ) {
+      throw new Error("Activity summary receiver identity changed");
+    }
+    if (registration.activitySummary) {
+      for (const [previousKey, previous] of this.registrations) {
+        if (
+          previous.activitySummary &&
+          previous.destinationId === registration.destinationId &&
+          previous.workspaceId === registration.workspaceId
+        ) {
+          this.registrations.delete(previousKey);
+        }
+      }
+    }
+    this.registrations.set(key, registration);
+    await this.registrationWriter.persist([...this.registrations.values()]);
+    return {};
+  }
+
+  async listDestinations({ serverId, afterAgentId }: { serverId?: string; afterAgentId?: string }) {
+    if (afterAgentId && !serverId) throw new Error("Specify the host for this target cursor");
+    const registrations = await this.registrationWriter.readSettled(() =>
+      [...this.registrations.values()].filter(
+        (entry) => !entry.activitySummary && (!serverId || entry.destinationId === serverId),
+      ),
+    );
+    const pages = await Promise.all(
       registrations
         .filter((entry) => !entry.agentId)
-        .map(async (entry) =>
-          (await this.discover(entry)).map((target) =>
-            Object.assign({ destinationId: entry.destinationId }, target),
-          ),
-        ),
+        .map(async (entry) => {
+          const { targets, nextCursor } = await this.discover(entry, { afterAgentId });
+          return { destinationId: entry.destinationId, targets, nextCursor };
+        }),
     );
     const hostPolicies = await this.registrationWriter.readSettled(
       () =>
         new Set(
           [...this.registrations.values()]
-            .filter((entry) => !entry.agentId)
+            .filter((entry) => !entry.agentId && !entry.activitySummary)
             .map((entry) => entry.destinationId),
         ),
     );
     const legacyTargets = registrations.flatMap(({ destinationId, agentId, workspaceId }) =>
-      agentId && workspaceId && !hostPolicies.has(destinationId)
+      agentId && workspaceId && !afterAgentId && !hostPolicies.has(destinationId)
         ? [{ destinationId, agentId, workspaceId }]
         : [],
     );
+    const hostTargets = pages.flatMap(({ destinationId, targets }) =>
+      targets.map((target) => ({ destinationId, ...target })),
+    );
     const unique = new Map(
-      [...legacyTargets, ...hostTargets.flat()].map((entry) => [
+      [...legacyTargets, ...hostTargets].map((entry) => [
         JSON.stringify([entry.destinationId, entry.agentId]),
         entry,
       ]),
     );
-    return [...unique.values()];
-  }
-
-  private async discover(entry: Registration) {
-    const key = registrationKey(entry);
-    const result = await exchangeFrame(entry, { action: "list" });
-    if (result && !result.ok && result.state === "revoked") {
-      this.discoveredTargets.delete(key);
-      await retireRegistration(this.registrations, this.registrationWriter, entry);
-    } else if (result) {
-      this.discoveredTargets.set(key, result.ok ? (result.targets ?? []) : []);
+    const nextPages = new Map<string, string>();
+    for (const { destinationId, nextCursor } of pages) {
+      if (!nextCursor) continue;
+      const previous = nextPages.get(destinationId);
+      if (!previous || nextCursor < previous) nextPages.set(destinationId, nextCursor);
     }
-    return this.discoveredTargets.get(key) ?? [];
+    return {
+      targets: [...unique.values()],
+      ...(nextPages.size > 0
+        ? {
+            nextPages: [...nextPages].map(([destinationId, cursor]) => ({
+              serverId: destinationId,
+              afterAgentId: cursor,
+            })),
+          }
+        : {}),
+    };
   }
 
-  async submit(destinationId: string, agentId: string, prompt: string, workspaceId?: string) {
+  private async discover(
+    entry: Registration,
+    filters: Omit<ListRequest, "action"> = {},
+  ): Promise<TargetPage> {
+    const key = registrationKey(entry);
+    const firstPage = !filters.afterAgentId && !filters.agentId;
+    const result = await exchangeFrame(entry, { action: "list", ...filters });
+    if (!result) {
+      const previous = this.discoveredTargets.get(key);
+      if (firstPage && previous) return previous;
+      return {
+        targets: previous?.targets.filter((target) => target.agentId === filters.agentId) ?? [],
+      };
+    }
+    if (!result.ok) {
+      this.discoveredTargets.delete(key);
+      if (result.state === "revoked") {
+        await retireRegistration(this.registrations, this.registrationWriter, entry);
+      }
+      return { targets: [] };
+    }
+    const targets = result.targets ?? [];
+    // COMPAT(hostInstructionTargetPages): added in v0.19.0, remove after 2027-06-01.
+    // Older receivers ignore the filters, so discard rows outside the requested range.
+    const page = {
+      targets: targets.filter(
+        (target) =>
+          (!filters.afterAgentId || target.agentId > filters.afterAgentId) &&
+          (!filters.agentId || target.agentId === filters.agentId),
+      ),
+      nextCursor: result.nextCursor,
+    };
+    if (firstPage) this.discoveredTargets.set(key, page);
+    return page;
+  }
+
+  async listActivitySummaries({
+    serverId,
+    workspaceId,
+    since,
+    cursor,
+  }: {
+    serverId?: string;
+    workspaceId?: string;
+    since?: number;
+    cursor?: string;
+  }) {
+    if (cursor && since !== undefined) throw new Error("Continue with the cursor alone");
+    if ((!serverId || !workspaceId) && (workspaceId || since !== undefined || cursor)) {
+      throw new Error("Specify the receiver and workspace for an activity page");
+    }
+    const registrations = await this.registrationWriter.readSettled(() =>
+      [...this.registrations.values()].filter(
+        (entry) => entry.activitySummary && (!serverId || entry.destinationId === serverId),
+      ),
+    );
+    if (!serverId || !workspaceId) {
+      return {
+        registrations: registrations.slice(0, 100).map((entry) => ({
+          serverId: entry.destinationId,
+          workspaceId: entry.workspaceId,
+        })),
+        truncated: registrations.length > 100,
+      };
+    }
+    const target = { serverId, workspaceId };
+    const registration = registrations.findLast((entry) => entry.workspaceId === workspaceId);
+    if (!registration) return { ...target, coverage: "denied" as const };
+    const result = await exchangeFrame(registration, {
+      action: "activity_summary",
+      receiverId: serverId,
+      workspaceId,
+      since,
+      cursor,
+    });
+    const current = await this.registrationWriter.readSettled(
+      () => this.registrations.get(registrationKey(registration)) === registration,
+    );
+    if (!current) return { ...target, coverage: "unknown" as const };
+    if (result?.ok === false && result.state === "revoked") {
+      await retireRegistration(this.registrations, this.registrationWriter, registration);
+      return { ...target, coverage: "denied" as const };
+    }
+    if (!result?.ok || !result.activity) return { ...target, coverage: "unknown" as const };
+    return { ...target, coverage: "available" as const, ...result.activity };
+  }
+
+  async submit({
+    destinationId,
+    agentId,
+    prompt,
+    workspaceId,
+  }: {
+    destinationId: string;
+    agentId: string;
+    prompt: string;
+    workspaceId?: string;
+  }) {
     const entries = await this.registrationWriter.readSettled(() =>
       [...this.registrations.values()].filter(
-        (registration) => registration.destinationId === destinationId,
+        (registration) =>
+          !registration.activitySummary && registration.destinationId === destinationId,
       ),
     );
     const host = entries.findLast((registration) => !registration.agentId);
     const conversation = entries.findLast((registration) => registration.agentId === agentId);
     // Check for revocation before choosing when both credentials could route this instruction.
     // A missing response leaves the host credential eligible for offline queueing.
-    const targets = host && (conversation || !workspaceId) ? await this.discover(host) : [];
+    const targets =
+      host && (conversation || !workspaceId)
+        ? (await this.discover(host, { agentId })).targets
+        : [];
     const entry = await this.registrationWriter.readSettled(() =>
       [host, conversation].find(
         (candidate) =>
@@ -357,23 +590,32 @@ export class HostInstructionsRuntime {
       ),
     );
     if (!entry) throw new Error("This conversation has no instruction grant");
+    // Reimporting can move a conversation without changing its ID. The receiver
+    // validates the supplied placement; the registration is an offline fallback.
     const targetWorkspace =
-      entry.workspaceId ??
       workspaceId ??
+      entry.workspaceId ??
       targets.find((target) => target.agentId === agentId)?.workspaceId ??
       conversation?.workspaceId;
     if (!targetWorkspace)
       throw new Error(
         "Conversation unavailable. List instruction targets first or pass its workspace ID",
       );
-    return this.outbox.submit(registrationKey(entry), {
+    return this.outbox.submit(deliveryKey(entry), {
       target: { kind: "conversation", workspaceId: targetWorkspace, agentId },
       prompt,
     });
   }
 
   async reply(agentId: string, sourceId: string, id: string, text: string) {
-    await this.inbox.reply(sourceId, id, agentId, text);
+    const active = this.active.get(agentId);
+    await this.inbox.reply({
+      sourceId,
+      instructionId: id,
+      agentId,
+      text,
+      admitted: active?.sourceId === sourceId && active.id === id && active.admitted,
+    });
     return { id };
   }
 
@@ -395,6 +637,7 @@ export class HostInstructionsRuntime {
     const results = await Promise.allSettled([
       this.relay?.stop(),
       this.inbox.flush(),
+      this.summaryGrants.flush(),
       ...unadmitted.map(async ({ claim, sourceId, id }) => {
         if ((await claim)?.state === "dispatching") await this.inbox.markBusy(sourceId, id);
         return undefined;
@@ -498,11 +741,12 @@ export class HostInstructionsRuntime {
       throw new Error("Instruction channel is unavailable");
     }
     const { token, request } = Frame.parse(JSON.parse(value));
+    if (request.action === "activity_summary") return this.receiveSummary(token, request);
     const principal = await this.inbox.authenticate(token);
     if (!principal) return { ok: false, state: "revoked" };
     try {
       if (request.action === "list") {
-        return { ok: true, receipt: null, targets: await this.getSharedTargets(principal) };
+        return { ok: true, receipt: null, ...(await this.getSharedTargets(principal, request)) };
       }
       if (request.action === "status") {
         const receipt = await this.inbox.status(principal, request.id);
@@ -514,56 +758,115 @@ export class HostInstructionsRuntime {
       if (request.action === "cancel") {
         return {
           ok: true,
-          receipt: await this.inbox.cancelDelivery(principal, request.instruction, (claimed) => {
-            const active = claimed.agentId ? this.active.get(claimed.agentId) : undefined;
-            return (
-              active?.sourceId === claimed.sourceId &&
-              active.id === claimed.instruction.id &&
-              !active.admitted
-            );
+          receipt: await this.inbox.cancelDelivery({
+            principal,
+            input: request.instruction,
+            canWithdrawClaim: (claimed) => {
+              const active = claimed.agentId ? this.active.get(claimed.agentId) : undefined;
+              return (
+                active?.sourceId === claimed.sourceId &&
+                active.id === claimed.instruction.id &&
+                !active.admitted
+              );
+            },
           }),
         };
       }
-      await this.inbox.submit(principal, request.instruction, async (target) => {
-        if (target.kind !== "conversation") return false;
-        // A sender may supply a workspace ID, but the receiver owns conversation placement.
-        return (await this.resolveConversation(target.agentId))?.workspaceId === target.workspaceId;
+      await this.inbox.submit({
+        principal,
+        input: request.instruction,
+        validateTarget: async (target) => {
+          if (target.kind !== "conversation") return false;
+          // A sender may supply a workspace ID, but the receiver owns conversation placement.
+          return (
+            (await this.resolveConversation(target.agentId))?.workspaceId === target.workspaceId
+          );
+        },
       });
       return { ok: true, receipt: await this.inbox.status(principal, request.instruction.id) };
     } catch (error) {
       // The previous state can still be on disk. Close without issuing a terminal receipt.
       if (error instanceof InstructionPersistenceError) throw error;
+      if (request.action !== "list") return { ok: true, receipt: null };
       return { ok: false, state: "failed" };
     }
   }
 
+  private async isSummaryWorkspace(workspaceId: string) {
+    const workspace = await this.options.workspaceRegistry.get(workspaceId);
+    return Boolean(workspace && !workspace.archivedAt && !workspace.background);
+  }
+
+  private async receiveSummary(
+    token: string,
+    request: SummaryRequest,
+  ): Promise<z.infer<typeof Reply>> {
+    const { workspaceId, receiverId } = request;
+    if (
+      receiverId !== this.options.serverId ||
+      !(await this.summaryGrants.authorized(token, workspaceId))
+    ) {
+      return { ok: false, state: "revoked" };
+    }
+    const window = summaryWindow(request, await this.getCredentialKey(), token);
+    if (!window || !(await this.isSummaryWorkspace(workspaceId)))
+      return { ok: false, state: "failed" };
+    const { agentStorage, workspaceRegistry, agentManager } = this.options;
+    const agents = await agentStorage.listByWorkspaces([workspaceId]);
+    if (!(await this.summaryGrants.authorized(token, workspaceId))) {
+      return { ok: false, state: "revoked" };
+    }
+    const workspace = workspaceRegistry.peekSync?.(workspaceId);
+    if (workspace === null || workspace?.archivedAt || workspace?.background) {
+      return { ok: false, state: "failed" };
+    }
+    const rows = agents.flatMap(({ id }) => {
+      // Placement can change while the final grant check waits for disk.
+      const agent = agentStorage.peekSync(id);
+      if (!agent) return [];
+      const row = projectActivityRow(workspaceId, agent, agentManager.getAgent(id));
+      return row ? [row] : [];
+    });
+    return { ok: true, receipt: null, activity: paginateSummary(rows, window) };
+  }
+
   private async getSharedTargets(
     principal: NonNullable<Awaited<ReturnType<HostInstructionInbox["authenticate"]>>>,
-  ) {
-    const grant = (await this.inbox.listGrants()).find((entry) => entry.id === principal.id);
-    if (!grant?.workspaceOverrides) return [];
+    { afterAgentId, agentId }: ListRequest,
+  ): Promise<TargetPage> {
     const workspaces = new Map(
       (await this.options.workspaceRegistry.listActive()).map((workspace) => [
         workspace.workspaceId,
         workspace,
       ]),
     );
-    const targets: ConversationTarget[] = [];
-    for (const agent of await this.options.agentStorage.listAll()) {
+    const candidates: ConversationTarget[] = [];
+    const agents = agentId
+      ? [await this.options.agentStorage.get(agentId)]
+      : (await this.options.agentStorage.listAll()).toSorted((left, right) => {
+          if (left.id === right.id) return 0;
+          return left.id < right.id ? -1 : 1;
+        });
+    const providers = this.options.agentManager.getRegisteredProviderIds();
+    for (const agent of agents) {
+      if (!agent || (afterAgentId && agent.id <= afterAgentId)) continue;
       if (!agent.workspaceId || agent.internal || agent.archivedAt || agent.background) continue;
+      if (
+        !this.options.agentManager.getAgent(agent.id) &&
+        !isStoredAgentProviderAvailable(agent, providers)
+      )
+        continue;
       const workspace = workspaces.get(agent.workspaceId);
       if (!workspace || workspace.background) continue;
-      const target = { agentId: agent.id, workspaceId: workspace.workspaceId };
-      if (await this.inbox.canDiscover(principal, { kind: "conversation", ...target })) {
-        targets.push({
-          ...target,
-          workspaceName: workspace.title ?? workspace.displayName,
-          title: agent.title ?? undefined,
-        });
-        if (targets.length >= 200) break;
-      }
+      candidates.push({
+        agentId: agent.id,
+        workspaceId: workspace.workspaceId,
+        workspaceName: (workspace.title ?? workspace.displayName).slice(0, 1024),
+        title: agent.title?.slice(0, 1024),
+      });
     }
-    return targets;
+    const eligible = await this.inbox.discover(principal, candidates);
+    return paginateTargets(eligible);
   }
 
   private async tick(agentMessages: Pick<AgentMessageDelivery, "sendDirect">) {
@@ -578,11 +881,10 @@ export class HostInstructionsRuntime {
       if (relayEnabled && this.relayId) await this.getRelayOffer();
       if (this.stopped) return;
       this.relay?.setEnabled(relayEnabled);
-      const requests = await this.inbox.list();
+      const requests = await this.inbox.list("queued");
       if (this.stopped) return;
-      for (const { state, sourceId, instruction, heldAfterStop } of requests) {
-        if (state !== "queued" || heldAfterStop || instruction.target.kind !== "conversation")
-          continue;
+      for (const { sourceId, instruction, heldAfterStop } of requests) {
+        if (heldAfterStop || instruction.target.kind !== "conversation") continue;
         const agentId = instruction.target.agentId;
         if (this.active.has(agentId)) continue;
         const dispatch = { sourceId, id: instruction.id, admitted: false };
@@ -626,6 +928,7 @@ export class HostInstructionsRuntime {
     const claim = await active.claim;
     if (this.stopped || claim?.state !== "dispatching") return;
     let blockedByPermission = false;
+    let placementChanged = false;
     try {
       const result = await agentMessages.sendDirect(
         {
@@ -648,6 +951,7 @@ export class HostInstructionsRuntime {
               agentStorage,
               agentId: target.agentId,
               prompt: joined.prompt,
+              uploadedImages: joined.uploadedImages,
               sessionMode: joined.sessionMode,
               runOptions: { clientMessageId: claim.messageId },
               idleOnly: true,
@@ -657,7 +961,13 @@ export class HostInstructionsRuntime {
               allowOutOfBand: false,
               admit: () => {
                 if (this.stopped || !this.inbox.canDispatch(sourceId, id)) return false;
-                if (agentManager.getAgent(target.agentId)?.pendingPermissions.size) {
+                // Loading or queueing can race a reimport that keeps the conversation ID.
+                const recipient = agentManager.getAgent(target.agentId);
+                if (recipient?.workspaceId !== target.workspaceId) {
+                  placementChanged = true;
+                  return false;
+                }
+                if (recipient.pendingPermissions.size) {
                   blockedByPermission = true;
                   return false;
                 }
@@ -675,7 +985,10 @@ export class HostInstructionsRuntime {
           ]);
         },
       );
-      if (result.disposition !== "turn_started") throw new Error("Expected an instruction turn");
+      if (result.disposition !== "turn_started") {
+        // Only the restricted inbox can authorize and cancel a host instruction before admission.
+        throw new Error("Host instruction did not start its own turn");
+      }
       await this.inbox.markRunning(sourceId, id, target.agentId);
       await this.inbox.finish(sourceId, id, await result.finished);
       logger.info(
@@ -695,10 +1008,24 @@ export class HostInstructionsRuntime {
       ) {
         await this.inbox.markBusy(sourceId, id);
       } else {
-        await this.inbox.finish(sourceId, id, "outcome_unknown");
+        await this.inbox.finish(sourceId, id, placementChanged ? "failed" : "outcome_unknown");
       }
     }
   }
+}
+
+function paginateTargets(eligible: ConversationTarget[]): TargetPage {
+  const targets: ConversationTarget[] = [];
+  // Leave room for framing metadata below the reply reader's 200,000-character limit.
+  let remainingCharacters = 180_000;
+  for (const target of eligible) {
+    remainingCharacters -= JSON.stringify(target).length + 1;
+    if (targets.length >= 200 || (targets.length > 0 && remainingCharacters < 0)) {
+      return { targets, nextCursor: targets.at(-1)?.agentId };
+    }
+    targets.push(target);
+  }
+  return { targets };
 }
 
 async function retireRegistration(
@@ -714,7 +1041,7 @@ async function retireRegistration(
 
 async function exchange(
   registration: Registration | undefined,
-  request: Exclude<Request, { action: "list" }>,
+  request: Exclude<Request, ListRequest | SummaryRequest>,
 ) {
   const id = request.action === "status" ? request.id : request.instruction.id;
   if (!registration) return { id, state: "revoked" as const };

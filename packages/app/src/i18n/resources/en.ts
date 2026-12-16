@@ -29,6 +29,7 @@ export const en = {
     total: "{{total}} matches",
   },
   common: {
+    openRepository: "Open repository",
     bottomSheetBackdrop: "Bottom sheet backdrop",
     back: "Back",
     loading: "Loading...",
@@ -37,6 +38,7 @@ export const en = {
       back: "Back",
       cancel: "Cancel",
       close: "Close",
+      openFiles: "Open Files",
       copy: "Copy",
       copyLine: "Copy line",
       dismiss: "Dismiss",
@@ -93,6 +95,9 @@ export const en = {
       modelPlaceholder: "Search models...",
       profilePlaceholder: "Search profiles...",
       themePlaceholder: "Search themes...",
+      projectPlaceholder: "Search projects...",
+      hostScope: "Host",
+      allHosts: "All hosts",
       workspacePlaceholder: "Search workspaces...",
       actionPlaceholder: "Search actions...",
       messagePlaceholder: "Search messages...",
@@ -124,6 +129,7 @@ export const en = {
       tabs: {
         all: "All",
         workspaces: "Workspaces",
+        projects: "Projects",
         archived: "Archived",
         messages: "Messages",
         actions: "Actions",
@@ -262,6 +268,7 @@ export const en = {
       removeReview: "Remove review attachment",
     },
     errors: {
+      draftLoadFailed: "Could not load the saved draft.",
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       messageLookupFailed:
         "Could not refresh the conversation. Delivery is still unconfirmed. Reconnect and try finding the message again.",
@@ -3722,6 +3729,15 @@ export const en = {
         save: "Save instruction policy",
         allWorkspaces: "All workspaces",
         legacyConversation: "Conversation grant",
+        summaryTitle: "Share activity summaries",
+        summaryHelp:
+          "Give another host read-only access to agent status, turn outcomes, and attention in one workspace. This is separate from instruction permissions.",
+        summaryReader: "Reader host",
+        summaryChooseReader: "Choose a host",
+        summaryWorkspace: "Workspace",
+        summaryReaderUnavailable: "{{host}} must be online and support activity summaries.",
+        summaryShare: "Share activity summary",
+        summaryRefresh: "Refresh activity summary grant",
         ask: "Ask each time",
         unattended: "Allow unattended",
         allow: "Allow instructions",
@@ -3730,7 +3746,13 @@ export const en = {
         revoke: "Revoke",
         noSources: "Connect another host in Settings first.",
         pending: "Awaiting your approval",
-        updateSource: "Connect and update the sending host before granting access.",
+        sourceOffline: "{{host}} is offline. Reconnect it in Settings → Hosts to save this grant.",
+        sourceChecking: "Checking whether {{host}} supports host instructions…",
+        sourceUnsupported:
+          "The daemon on {{host}} does not support host instructions. Install a build that includes this feature on {{host}}, then reconnect it.",
+        loadFailed: "Could not load instruction policies. Check your connection to this host.",
+        workspacesFailed: "Could not load workspaces. Check your connection to this host.",
+        changeFailed: "Could not update incoming instructions. Try again.",
       },
       pairDevices: {
         rowTitle: "Pair a device",

@@ -1,5 +1,8 @@
 import { takeSidebarJump, useSidebarJump } from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
+import { buildMenuRepositoryUrl } from "@/git/forge-url";
+import { openForgeUrl } from "@/git/open-forge-url";
+import { useWorkspace } from "@/stores/session-store-hooks";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import {
   SIDEBAR_CONTENT_END_INSET,
@@ -438,6 +441,7 @@ const prBadgeStyles = StyleSheet.create((theme) => ({
 }));
 
 function ProjectRowTrailingActions({
+  project,
   projectViewKey,
   displayName,
   worktreeTarget,
@@ -452,6 +456,7 @@ function ProjectRowTrailingActions({
   onBeginWorkspaceSetup,
 }: {
   projectViewKey: string;
+  project: SidebarProjectEntry;
   displayName: string;
   worktreeTarget: SidebarProjectHostTarget | null;
   projectHosts: readonly ProjectLinkPlacementRef[];
@@ -487,6 +492,7 @@ function ProjectRowTrailingActions({
       {/* A pointer reaches the project menu by right-click; touch has no right-click. */}
       {onRemoveProject && revealsWithoutHover ? (
         <ProjectKebabMenu
+          project={project}
           projectViewKey={projectViewKey}
           projectHosts={projectHosts}
           onOpenProjectLinks={onOpenProjectLinks}
@@ -518,6 +524,7 @@ function renderKebabTriggerIcon({ hovered }: { hovered?: boolean }) {
 }
 
 function ProjectKebabMenu({
+  project,
   projectViewKey,
   projectHosts,
   onOpenProjectLinks,
@@ -526,6 +533,7 @@ function ProjectKebabMenu({
   removeProjectStatus,
 }: {
   projectViewKey: string;
+  project: SidebarProjectEntry;
   projectHosts: readonly ProjectLinkPlacementRef[];
   onOpenProjectLinks: () => void;
   projectPath: string;
@@ -546,6 +554,7 @@ function ProjectKebabMenu({
       <DropdownMenuContent align="end" width={220} sheetTitle={t("sidebar.project.actions.menu")}>
         <ProjectMenuItems
           surface="dropdown"
+          project={project}
           projectViewKey={projectViewKey}
           projectHosts={projectHosts}
           onOpenProjectLinks={onOpenProjectLinks}
@@ -573,8 +582,27 @@ function ProjectMenuItem({
   return <DropdownMenuItem {...props}>{children}</DropdownMenuItem>;
 }
 
+function useProjectRepositoryUrl(project: SidebarProjectEntry) {
+  const placement = project.workspaces[0];
+  const workspace = useWorkspace(placement?.serverId ?? null, placement?.workspaceId ?? null);
+  const projectKey = project.projectKey;
+  const repositoryUrl =
+    project.projectKind === "git"
+      ? (buildMenuRepositoryUrl({
+          forge: workspace?.forge,
+          forgeWeb: workspace?.forgeWeb,
+          remoteUrl: workspace?.gitRuntime?.remoteUrl,
+        }) ??
+        (projectKey && /^remote:[a-z0-9.-]+\//iu.test(projectKey)
+          ? buildMenuRepositoryUrl({ remoteUrl: `https://${projectKey.slice("remote:".length)}` })
+          : null))
+      : null;
+  return repositoryUrl;
+}
+
 function ProjectMenuItems({
   surface = "context",
+  project,
   projectViewKey,
   projectHosts,
   onOpenProjectLinks,
@@ -583,6 +611,7 @@ function ProjectMenuItems({
   removeProjectStatus,
 }: {
   surface?: ProjectMenuSurface;
+  project: SidebarProjectEntry;
   projectViewKey: string;
   projectHosts: readonly ProjectLinkPlacementRef[];
   onOpenProjectLinks: () => void;
@@ -592,6 +621,10 @@ function ProjectMenuItems({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const repositoryUrl = useProjectRepositoryUrl(project);
+  const handleOpenRepository = useCallback(() => {
+    void openForgeUrl(repositoryUrl);
+  }, [repositoryUrl]);
   const localDaemonServerId = useLocalDaemonServerId();
   const settingsTarget = projectHosts[0];
   const { suggestions, links } = useSidebarProjectLinks(projectHosts);
@@ -636,6 +669,16 @@ function ProjectMenuItems({
               ? "settings.projectLinks.entry.linkAction"
               : "settings.projectLinks.entry.manageAction",
           )}
+        </ProjectMenuItem>
+      ) : null}
+      {repositoryUrl ? (
+        <ProjectMenuItem
+          surface={surface}
+          testID={`sidebar-project-menu-open-repository-${projectViewKey}`}
+          leading={openInNewWindowLeadingIcon}
+          onSelect={handleOpenRepository}
+        >
+          {t("common.openRepository")}
         </ProjectMenuItem>
       ) : null}
       {canOpenInNewWindow ? (
@@ -1025,6 +1068,7 @@ function ProjectHeaderRow({
         </View>
       </View>
       <ProjectRowTrailingActions
+        project={project}
         projectViewKey={project.viewKey}
         displayName={displayName}
         worktreeTarget={worktreeTarget}
@@ -1104,6 +1148,7 @@ function ProjectHeaderRow({
         testID={`sidebar-project-context-menu-${project.viewKey}`}
       >
         <ProjectMenuItems
+          project={project}
           projectViewKey={project.viewKey}
           projectHosts={project.hosts}
           onOpenProjectLinks={handleOpenProjectLinks}
@@ -1247,7 +1292,7 @@ function WorkspaceRowInner({
               archiveShortcutKeys={archiveShortcutKeys}
               isPinned={isPinned}
               onTogglePin={onTogglePin}
-              openInFileManagerPath={workspace.workspaceDirectory}
+              openInFileManagerPath={workspace.workspaceDirectory ?? workspace.projectRootPath}
               disabled={isArchiving}
               enabled={!isEditingTitle && !isSelectionMode}
               aria-selected={isSelectionMode ? undefined : selected}

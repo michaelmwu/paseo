@@ -23,6 +23,7 @@ interface ScheduleListItem {
       cwd?: string;
       archiveOnFinish?: boolean;
       isolation?: "local" | "worktree";
+      sessionPolicy?: "fresh" | "shared-workspace" | "shared-agent";
     };
   };
 }
@@ -407,6 +408,61 @@ test.describe("Schedules project target", () => {
     await page.getByLabel("Schedule name").fill(`Cross host model ${Date.now()}`);
     await page.getByLabel("Prompt").fill("Run on the secondary host project.");
     await expect(page.getByRole("button", { name: "Create schedule" })).toBeDisabled();
+  });
+
+  test("creates and edits a shared schedule session", async ({ page }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "schedule-session-" });
+    cleanupTasks.push(() => workspace.cleanup());
+    const scheduleName = "Weekly project review";
+    cleanupTasks.push(() => deleteScheduleByName(workspace, scheduleName));
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await page.goto(buildSchedulesRoute());
+    await page.getByTestId("schedules-empty-new").click();
+    await page.getByRole("button", { name: /select project/i }).click();
+    await page
+      .getByTestId(`schedule-project-option-${projectEquivalenceViewKey(workspace.projectKey)}`)
+      .click();
+    await selectModelByLabel(page, "Ten second stream");
+    const policy = page.getByTestId("schedule-session-policy-trigger");
+    await expect(policy).toContainText("New workspace and agent");
+    await policy.click();
+    await page.getByTestId("schedule-session-shared-workspace").click();
+    await expect(page.getByTestId("schedule-archive-on-finish-switch")).toHaveCount(0);
+    await page.getByLabel("Schedule name").fill(scheduleName);
+    await page.getByLabel("Prompt").fill("Review open tasks and summarize blockers.");
+    await page.getByRole("button", { name: "Create schedule" }).click();
+    await expect(page.getByTestId("schedule-form-sheet")).toHaveCount(0);
+
+    const scheduleId = await findScheduleIdByName(workspace, scheduleName);
+    await page.getByTestId(`schedule-row-${scheduleId}`).click();
+    await expect(policy).toContainText("Same workspace, new agent");
+    await policy.click();
+    if (process.env.PASEO_SCHEDULE_UI_CAPTURE) {
+      const option = page.getByTestId("schedule-session-shared-agent");
+      await option.waitFor();
+      const triggerBox = await policy.boundingBox();
+      const lastOptionBox = await option.boundingBox();
+      if (!triggerBox || !lastOptionBox) throw new Error("Missing schedule policy picker bounds");
+      await page.screenshot({
+        path: process.env.PASEO_SCHEDULE_UI_CAPTURE,
+        animations: "disabled",
+        clip: {
+          x: triggerBox.x - 8,
+          y: triggerBox.y - 25,
+          width: triggerBox.width + 16,
+          height: lastOptionBox.y + lastOptionBox.height - triggerBox.y + 33,
+        },
+      });
+    }
+    await page.getByTestId("schedule-session-shared-agent").click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByTestId("schedule-form-sheet")).toHaveCount(0);
+    const list = await (workspace.client as unknown as ScheduleSeedClient).scheduleList();
+    expect(list.schedules.find(({ id }) => id === scheduleId)?.target.config?.sessionPolicy).toBe(
+      "shared-agent",
+    );
   });
 
   test("creates and edits schedule isolation and archive cleanup knobs", async ({ page }) => {

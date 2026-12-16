@@ -1,3 +1,4 @@
+import type { ScheduleSessionPolicy } from "@getpaseo/protocol/schedule/types";
 import {
   DiffStreamRouter,
   DiffSubscriptionError,
@@ -30,7 +31,7 @@ import {
   DEFAULT_CLIENT_CAPABILITIES,
   type TimelineSubscription,
 } from "./connection/index.js";
-import { CreationClient } from "./creation/index.js";
+import { CreationClient, CreationNotSentError } from "./creation/index.js";
 import type { CreationSnapshot, QueuedAgentMessagePayload } from "@getpaseo/protocol/messages";
 import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
 import {
@@ -1254,6 +1255,7 @@ export interface CreateScheduleOptions {
           model?: string;
           thinkingOptionId?: string;
           archiveOnFinish?: boolean;
+          sessionPolicy?: ScheduleSessionPolicy;
           isolation?: "local" | "worktree";
           title?: string | null;
           providerOptions?: AgentSessionConfig["providerOptions"];
@@ -1277,6 +1279,7 @@ export interface UpdateScheduleNewAgentConfig {
   modeId?: string | null;
   thinkingOptionId?: string | null;
   archiveOnFinish?: boolean;
+  sessionPolicy?: ScheduleSessionPolicy;
   isolation?: "local" | "worktree";
   cwd?: string;
 }
@@ -1426,13 +1429,7 @@ export class AgentMessageSendError extends Error {
 }
 class DaemonClientClosedError extends Error {}
 
-/** Creation failed locally before handing any creation to the transport. */
-export class CreationNotSentError extends Error {
-  constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
-    this.name = "CreationNotSentError";
-  }
-}
+export { CreationNotSentError } from "./creation/index.js";
 
 export class DaemonRpcError extends Error {
   readonly requestId: string;
@@ -2098,7 +2095,8 @@ export class DaemonClientCore {
         get frameBytes() {
           return transport.maxFrameBytes ?? 32 * 1024 * 1024;
         },
-        send: (frame) => transport.send(frame),
+        ownsWriteStart: transport.ownsWriteStart,
+        send: (frame, _waitForDrain, onWriteStart) => transport.send(frame, onWriteStart),
         onFailure: () => transport.close(4003, "Transport send failed"),
         onProtocolError: () => transport.close(4003, "Invalid frame transport"),
         deliver: (frame) => this.handleTransportMessage(frame),
@@ -2362,6 +2360,7 @@ export class DaemonClientCore {
       responseType: "host.instructions.manage.response",
     });
   }
+
   async listHosts(): Promise<HostDirectory> {
     this.requireConnectedHosts();
     return (
@@ -2486,17 +2485,24 @@ export class DaemonClientCore {
   acknowledgeHostLink(routeId: string, sequence: number): Promise<void> {
     return this.sendSessionMessageStrict({ type: "hosts.link.ack.request", routeId, sequence });
   }
-  sendHostFrame(routeId: string, data: string | Uint8Array): Promise<void> {
+  sendHostFrame(
+    routeId: string,
+    data: string | Uint8Array,
+    onWriteStart?: () => void,
+  ): Promise<void> {
     if (typeof data === "string") {
-      return this.sendSessionMessageStrict({
-        type: "hosts.route.frame.request",
-        routeId,
-        data,
-        binary: false,
-      });
+      return this.sendSessionMessageStrict(
+        {
+          type: "hosts.route.frame.request",
+          routeId,
+          data,
+          binary: false,
+        },
+        onWriteStart,
+      );
     } else {
       if (!this.isConnected || !this.transport) throw this.unavailableError();
-      return this.sendTransportFrame(encodeHostRouteFrame(routeId, data));
+      return this.sendTransportFrame(encodeHostRouteFrame(routeId, data), onWriteStart);
     }
   }
   private readonly hostFrameListeners = new Set<(frame: HostRouteFrame) => void>();
@@ -2679,16 +2685,22 @@ export class DaemonClientCore {
         messageType,
         ...describeRequestIdentity(message),
       });
+    let writeStarted = false;
     const rejectSend = (error: unknown): never => {
       if (
         isCreationRequest(messageType) &&
-        (error instanceof MessageTooLargeError || error instanceof FrameTransportCapacityError)
+        (!writeStarted ||
+          error instanceof MessageTooLargeError ||
+          error instanceof FrameTransportCapacityError)
       )
         throw new CreationNotSentError(error);
       throw error;
     };
     try {
-      return this.sendTransportFrame(JSON.stringify(message), submitted).catch(rejectSend);
+      return this.sendTransportFrame(JSON.stringify(message), () => {
+        writeStarted = true;
+        submitted?.();
+      }).catch(rejectSend);
     } catch (error) {
       return rejectSend(error);
     } finally {
@@ -2696,9 +2708,13 @@ export class DaemonClientCore {
     }
   }
 
-  private sendSessionPayload(payload: SessionInboundMessage): Promise<void> {
+  private sendSessionPayload(
+    payload: SessionInboundMessage,
+    onDispatch?: () => void,
+  ): Promise<void> {
     const wire = this.legacyProviderOptions()?.prepare(payload) ?? payload;
     return this.sendJsonMessage("session", payload.type, { type: "session", message: wire }, () => {
+      onDispatch?.();
       if (!("requestId" in payload) || typeof payload.requestId !== "string") return;
       for (const waiter of this.waiters) {
         if (waiter.requestId === payload.requestId) waiter.submitted = true;
@@ -2721,9 +2737,8 @@ export class DaemonClientCore {
       sizeUnit: typeof frame === "string" ? "utf16-code-units" : "bytes",
     });
     try {
-      submitted?.();
       const payload = typeof frame === "string" ? frame : asUint8Array(frame)!;
-      return this.frameTransport!.send(payload);
+      return this.frameTransport!.send(payload, { onWriteStart: submitted });
     } finally {
       this.endTraceSection(isOpen);
     }
@@ -2784,9 +2799,8 @@ export class DaemonClientCore {
     onDispatch?: () => void,
   ): Promise<void> {
     return this.sendWhenConnected(() => {
-      onDispatch?.();
-      const payload = this.codec.parseInbound(message);
-      return this.sendSessionPayload(payload);
+      const payload = this.parseSessionRequest(message.type, message);
+      return this.sendSessionPayload(payload, onDispatch);
     }, message);
   }
 
@@ -2916,19 +2930,22 @@ export class DaemonClientCore {
       { ...params.options, requestId: params.requestId, requestType: params.message.type },
     );
 
+    // Custom transmitters own handoff; only session sends can prove they stayed queued.
+    let dispatched = params.transmit !== undefined;
+    let dispatchRejection: Error | undefined;
     const onAbort = () => {
       if (params.signal) cancel(this.toRequestAbortError(params.signal));
     };
     params.signal?.addEventListener("abort", onAbort, { once: true });
 
     // Custom transmitters own handoff; only session sends can prove they stayed queued.
-    let dispatched = params.transmit !== undefined;
     // The response deadline still applies while the transport waits for drain.
     void promise.catch(() => undefined);
     try {
       const sent = params.transmit
         ? params.transmit()
         : this.sendSessionMessageOrThrow(wire.message, () => {
+            if (dispatchRejection) throw dispatchRejection;
             dispatched = true;
           });
       const result = await Promise.race([promise, sent.then(() => promise)]);
@@ -2936,14 +2953,27 @@ export class DaemonClientCore {
       return result.value;
     } catch (error) {
       let err = error instanceof Error ? error : new Error(String(error));
+      // The permission dispatcher rejected this transmission before creation dispatch.
+      // CreationClient still preserves uncertainty from any earlier transmission.
+      if (
+        isCreationRequest(wire.message.type) &&
+        err instanceof DaemonRpcError &&
+        err.code === "access_denied"
+      ) {
+        err = new CreationNotSentError(err);
+      }
       // Close clears both waiters and the queue. Keep callback ownership proof locally
       // so either rejection can release admission without reclassifying a dispatched frame.
       if (
         !dispatched &&
         isCreationRequest(wire.message.type) &&
-        (err instanceof DaemonConnectionError || err instanceof DaemonClientClosedError)
+        (err instanceof DaemonConnectionError ||
+          err instanceof DaemonClientClosedError ||
+          err instanceof CreationNotSentError)
       ) {
-        err = new CreationNotSentError(err);
+        if (!(err instanceof CreationNotSentError)) err = new CreationNotSentError(err);
+        // Expiry can leave a frame in the logical transport queue. Prevent a later write.
+        dispatchRejection = err;
         const index = this.pendingSendQueue.findIndex(
           (pending) => pending.message === wire.message,
         );
@@ -2998,6 +3028,15 @@ export class DaemonClientCore {
     });
   }
 
+  private parseSessionRequest(requestType: string, value: unknown): SessionInboundMessage {
+    try {
+      return this.codec.parseInbound(value);
+    } catch (error) {
+      if (isCreationRequest(requestType)) throw new CreationNotSentError(error);
+      throw error;
+    }
+  }
+
   private sendCorrelatedSessionRequest<
     TResponseType extends CorrelatedResponseType,
     TResult = CorrelatedResponsePayload<TResponseType>,
@@ -3010,7 +3049,7 @@ export class DaemonClientCore {
     selectPayload?: (payload: CorrelatedResponsePayload<TResponseType>) => TResult | null;
   }): Promise<TResult> {
     const resolvedRequestId = this.createRequestId(params.requestId);
-    const message = this.codec.parseInbound({
+    const message = this.parseSessionRequest(params.message.type, {
       ...params.message,
       requestId: resolvedRequestId,
     });
@@ -3052,13 +3091,16 @@ export class DaemonClientCore {
     });
   }
 
-  private sendSessionMessageStrict(message: SessionInboundMessage): Promise<void> {
+  private sendSessionMessageStrict(
+    message: SessionInboundMessage,
+    onDispatch?: () => void,
+  ): Promise<void> {
     if (!this.transport || this.connectionState.status !== "connected") {
       throw this.unavailableError();
     }
     const payload = this.codec.parseInbound(message);
     try {
-      return this.sendSessionPayload(payload);
+      return this.sendSessionPayload(payload, onDispatch);
     } catch (error) {
       throw error instanceof Error ? error : new Error(String(error));
     }
@@ -4322,7 +4364,7 @@ export class DaemonClientCore {
     const requestId = this.createRequestId(options.requestId);
     const config = resolveAgentConfig(options);
 
-    const message = this.codec.parseInbound({
+    const message = this.parseSessionRequest("create_agent_request", {
       type: "create_agent_request",
       requestId,
       config,

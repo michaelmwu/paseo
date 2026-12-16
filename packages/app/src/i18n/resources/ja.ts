@@ -32,6 +32,7 @@ export const ja: TranslationResources = {
     total: "{{total}} 件の一致",
   },
   common: {
+    openRepository: "リポジトリを開く",
     bottomSheetBackdrop: "ボトムシートの背景",
     back: "戻る",
     loading: "読み込み中...",
@@ -40,6 +41,7 @@ export const ja: TranslationResources = {
       back: "戻る",
       cancel: "キャンセル",
       close: "閉じる",
+      openFiles: "ファイルを開く",
       copy: "コピー",
       copyLine: "行をコピー",
       dismiss: "閉じる",
@@ -96,6 +98,9 @@ export const ja: TranslationResources = {
       modelPlaceholder: "モデルを検索...",
       profilePlaceholder: "プロファイルを検索...",
       themePlaceholder: "テーマを検索...",
+      projectPlaceholder: "プロジェクトを検索...",
+      hostScope: "ホスト",
+      allHosts: "すべてのホスト",
       workspacePlaceholder: "ワークスペースを検索...",
       actionPlaceholder: "アクションを検索...",
       messagePlaceholder: "メッセージを検索...",
@@ -128,6 +133,7 @@ export const ja: TranslationResources = {
       tabs: {
         all: "すべて",
         workspaces: "ワークスペース",
+        projects: "プロジェクト",
         archived: "アーカイブ済み",
         messages: "メッセージ",
         actions: "アクション",
@@ -266,6 +272,7 @@ export const ja: TranslationResources = {
       removeReview: "レビュー添付ファイルを削除",
     },
     errors: {
+      draftLoadFailed: "保存された下書きを読み込めませんでした。",
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       messageLookupFailed:
         "会話を更新できませんでした。配信はまだ確認できていません。再接続してメッセージをもう一度探してください。",

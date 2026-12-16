@@ -24,6 +24,7 @@ describe("resolveNewWorkspaceBaseContext", () => {
   });
 
   it.each([
+    { forkSetup: { sourceDirectory: "/worktrees/agent", fresh: true } },
     { forkSetup: null },
     { selectedServerId: "host-b" },
     { selectedProject: { viewKey: "project-b" } },

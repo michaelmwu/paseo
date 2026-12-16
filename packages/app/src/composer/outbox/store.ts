@@ -149,16 +149,27 @@ export async function getOutboxImageIds(): Promise<ReadonlySet<string>> {
   );
 }
 
-export function createPendingOutboxItem(input: {
+export function createPendingOutboxItem({
+  sendNow,
+  ...input
+}: {
   id: string;
   serverId: string;
   agentId: string;
   text: string;
+  sendNow?: true;
   sendBehavior?: "queue" | "interrupt" | "steer";
   activeTurnBehavior?: "interrupt" | "steer";
   activeTurnId?: string;
   images: AttachmentMetadata[];
   attachments: OutboxItem["attachments"];
 }): OutboxItem {
-  return { ...input, status: "pending", createdAt: Date.now() };
+  return {
+    ...input,
+    ...(sendNow && input.sendBehavior === "queue"
+      ? { sendBehavior: "interrupt", activeTurnBehavior: "interrupt" }
+      : {}),
+    status: "pending",
+    createdAt: Date.now(),
+  };
 }

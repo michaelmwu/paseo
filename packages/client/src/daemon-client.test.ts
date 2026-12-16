@@ -5,11 +5,11 @@ import {
   DaemonAuthenticationError,
   DaemonClient,
   DaemonConnectionError,
+  CreationNotSentError,
   DaemonHelloRejectedError,
   getDaemonAuthFailureReason,
   getDaemonHelloRejection,
   normalizeHelloRejection,
-  CreationNotSentError,
   supportsUsageReports,
   type DaemonClientTrace,
   type CreateAgentRequestOptions,
@@ -5320,9 +5320,12 @@ test.each([
   await connectPromise;
 
   const update = "Update the host to use this tool policy.";
+  const config = { provider: "codex", cwd: "/tmp/project", toolPolicy };
+  const rejection = { name: "CreationNotSentError", message: update };
+  await expect(client.createAgent({ config })).rejects.toMatchObject(rejection);
   await expect(
-    client.createAgent({ config: { provider: "codex", cwd: "/tmp/project", toolPolicy } }),
-  ).rejects.toThrow(update);
+    client.createWorkspace({ source: { kind: "directory", path: config.cwd }, agent: { config } }),
+  ).rejects.toMatchObject(rejection);
   await expect(
     client.resumeAgent({ provider: "codex", sessionId: "session-1" }, { toolPolicy }),
   ).rejects.toThrow(update);
@@ -10967,6 +10970,234 @@ test.each([false, true])(
   },
 );
 
+test.each(["agent", "workspace", "legacy agent", "legacy workspace"] as const)(
+  "preserves unsent proof for a transport-queued %s creation",
+  async (kind) => {
+    for (const failure of [
+      "disconnect",
+      "write failure",
+      "write failure without close event",
+    ] as const) {
+      const mock = createMockTransport();
+      const client = new DaemonClient({
+        url: "ws://test",
+        clientId: "transport-queued-creation",
+        transportFactory: () => mock.transport,
+        reconnect: { enabled: false },
+      });
+      clients.push(client);
+      const connected = client.connect();
+      mock.triggerOpen({ features: { creationLifecycle: !kind.startsWith("legacy") } });
+      await connected;
+      mock.transport.close = () => {
+        if (failure !== "write failure without close event")
+          mock.triggerClose({ code: 4003, reason: "Write failed" });
+      };
+      let rejectWrite!: (error: Error) => void;
+      const draining = new Promise<void>((_, reject) => {
+        rejectWrite = reject;
+      });
+      const send = mock.transport.send;
+      mock.transport.send = (frame) => {
+        send(frame);
+        return draining;
+      };
+      const active = client
+        .createAgent({ provider: "codex", cwd: "/project", initialPrompt: "active" })
+        .catch((error: unknown) => error);
+      const queued = (
+        kind.endsWith("workspace")
+          ? client.createWorkspace({
+              source: { kind: "directory", path: "/project" },
+              agent: { config: { provider: "codex", cwd: "/project" }, initialPrompt: "queued" },
+            })
+          : client.createAgent({ provider: "codex", cwd: "/project", initialPrompt: "queued" })
+      ).catch((error: unknown) => error);
+      expect(mock.sent).toHaveLength(1);
+      if (failure === "disconnect") mock.triggerClose({ code: 1006, reason: "Disconnected" });
+      rejectWrite(new Error("Write failed"));
+      expect(await queued).toBeInstanceOf(CreationNotSentError);
+      expect(mock.sent).toHaveLength(1);
+      await client.close();
+      expect(await active).toBeInstanceOf(Error);
+      expect(await active).not.toBeInstanceOf(CreationNotSentError);
+    }
+  },
+);
+
+test.each(
+  ["disconnect", "write failure", "deadline"].flatMap((failure) =>
+    [
+      { kind: "agent", queued: true, failure },
+      { kind: "workspace", queued: true, failure },
+      { kind: "agent", queued: false, failure },
+      { kind: "workspace", queued: false, failure },
+    ].filter((scenario) => scenario.queued || scenario.failure !== "deadline"),
+  ),
+)(
+  "tracks origin-queue write ownership for routed legacy $kind creation (queued=$queued, $failure)",
+  async ({ kind, queued, failure }) => {
+    const mock = createMockTransport();
+    const origin = new DaemonClient({
+      url: "ws://origin",
+      clientId: "origin-queue",
+      transportFactory: () => mock.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(origin);
+    const connected = origin.connect();
+    mock.triggerOpen();
+    await connected;
+    const child = new DaemonClient({
+      url: "ws://child",
+      clientId: "routed-creation",
+      transportFactory: createHostChannelTransport(origin, "child", "scope", "route"),
+      reconnect: { enabled: false },
+    });
+    clients.push(child);
+    const childConnected = child.connect();
+    await vi.waitFor(() => expect(mock.sent).toHaveLength(1));
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "hosts.route.frame",
+        payload: {
+          subscriptionId: "route",
+          binary: false,
+          data: wrapSessionMessage({
+            type: "status",
+            payload: {
+              status: "server_info",
+              serverId: "child",
+              hostname: null,
+              version: null,
+              features: { creationLifecycle: false },
+            },
+          }),
+        },
+      }),
+    );
+    await childConnected;
+    mock.sent.length = 0;
+    if (failure === "deadline") useHeartbeatClock();
+    let releaseWrite!: () => void;
+    let rejectWrite!: (error: Error) => void;
+    const draining = new Promise<void>((resolve, reject) => {
+      releaseWrite = resolve;
+      rejectWrite = reject;
+    });
+    const send = mock.transport.send;
+    mock.transport.send = (frame) => {
+      send(frame);
+      return draining;
+    };
+    const active = queued
+      ? origin.sendHostFrame("other-route", new Uint8Array([1])).catch((error: unknown) => error)
+      : Promise.resolve(null);
+    const creation = (
+      kind === "workspace"
+        ? child.createWorkspace({
+            source: { kind: "directory", path: "/project" },
+            agent: { config: { provider: "codex", cwd: "/project" }, initialPrompt: "queued" },
+          })
+        : child.createAgent({ provider: "codex", cwd: "/project", initialPrompt: "queued" })
+    ).catch((error: unknown) => error);
+    expect(mock.sent).toHaveLength(1);
+    if (failure === "deadline") {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await creation).toBeInstanceOf(CreationNotSentError);
+      releaseWrite();
+      await active;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.sent).toHaveLength(1);
+      expect(origin.isConnected).toBe(true);
+      expect(child.isConnected).toBe(true);
+      await child.sendHostFrame("next-route", new Uint8Array([2]));
+      expect(mock.sent).toHaveLength(2);
+      return;
+    }
+    if (failure === "disconnect") mock.triggerClose({ code: 1006, reason: "Disconnected" });
+    rejectWrite(new Error("Origin write failed"));
+    const outcome = await creation;
+    if (queued) expect(outcome).toBeInstanceOf(CreationNotSentError);
+    else {
+      expect(outcome).toBeInstanceOf(Error);
+      expect(outcome).not.toBeInstanceOf(CreationNotSentError);
+    }
+    expect(mock.sent).toHaveLength(1);
+    if (queued) expect(await active).toBeInstanceOf(Error);
+  },
+);
+
+test("does not transmit a transport-queued creation after its deadline releases admission", async () => {
+  useHeartbeatClock();
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "expired-transport-creation",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connected = client.connect();
+  mock.triggerOpen();
+  await connected;
+  let release!: () => void;
+  const draining = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const send = mock.transport.send;
+  mock.transport.send = (frame) => {
+    send(frame);
+    return draining;
+  };
+  const active = client
+    .createAgent({ provider: "codex", cwd: "/project", initialPrompt: "active" })
+    .catch((error: unknown) => error);
+  const queued = client
+    .createAgent({ provider: "codex", cwd: "/project", initialPrompt: "queued" })
+    .catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(await queued).toBeInstanceOf(CreationNotSentError);
+  expect(await active).toBeInstanceOf(Error);
+  expect(await active).not.toBeInstanceOf(CreationNotSentError);
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mock.sent).toHaveLength(1);
+  await client.close();
+});
+
+test.each(["agent", "workspace", "legacy agent", "legacy workspace"] as const)(
+  "classifies strict wire validation of a %s creation as not sent",
+  async (kind) => {
+    const mock = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "invalid-creation-wire",
+      transportFactory: () => mock.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(client);
+    const connected = client.connect();
+    mock.triggerOpen({ features: { creationLifecycle: !kind.startsWith("legacy") } });
+    await connected;
+    const invalid = kind.endsWith("workspace")
+      ? client.createWorkspace({ source: { kind: "worktree", cwd: "/project", refName: "" } })
+      : client.createAgent({ config: { provider: "codex", cwd: "/project", title: "" } });
+    await expect(invalid).rejects.toThrow(CreationNotSentError);
+    expect(mock.sent).toHaveLength(0);
+    const corrected = (
+      kind.endsWith("workspace")
+        ? client.createWorkspace({ source: { kind: "worktree", cwd: "/project", refName: "main" } })
+        : client.createAgent({
+            config: { provider: "codex", cwd: "/project", title: "Valid title" },
+          })
+    ).catch((error: unknown) => error);
+    expect(mock.sent).toHaveLength(1);
+    await client.close();
+    expect(await corrected).not.toBeInstanceOf(CreationNotSentError);
+  },
+);
+
 test("sends worktree target and autoArchive in create_agent_request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
@@ -12590,6 +12821,119 @@ test("disposing a route before its deferred close does not reopen it on origin r
   expect(closed).toHaveBeenCalledTimes(1);
 });
 
+test("waitForCreation observes a saved workspace receipt without submitting creation", async () => {
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://example.test",
+    clientId: "saved-receipt",
+    transportFactory: () => transport.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connected = client.connect();
+  transport.triggerOpen({ features: { creationLifecycle: true, ownedSubscriptions: true } });
+  await connected;
+  const phases: string[] = [];
+  const result = client.waitForCreation("workspace", "saved-operation", (snapshot) =>
+    phases.push(snapshot.phase),
+  );
+  await expect.poll(() => transport.sent.length).toBe(1);
+  const request = parseSentFrame(transport.sent[0]);
+  expect(request).toMatchObject({
+    type: "creation.subscribe.request",
+    kind: "workspace",
+    idempotencyKey: "saved-operation",
+  });
+  const pending = {
+    kind: "workspace",
+    idempotencyKey: "saved-operation",
+    revision: 1,
+    phase: "workspace_ready",
+    workspaceId: "wks_0123456789abcdef",
+    agentId: null,
+    error: null,
+  };
+  transport.triggerMessage(
+    wrapSessionMessage({
+      type: "creation.subscribe.response",
+      payload: {
+        requestId: request.requestId,
+        subscriptionId: "saved-observer",
+        snapshot: pending,
+        error: null,
+      },
+    }),
+  );
+  const failed = {
+    ...pending,
+    revision: 2,
+    phase: "failed",
+    error: "Startup rejected",
+    outcomeUnknown: false,
+  };
+  transport.triggerMessage(
+    wrapSessionMessage({
+      type: "workspace.create.update",
+      payload: { ...failed, subscriptionId: "saved-observer" },
+    }),
+  );
+  expect(await result).toMatchObject(failed);
+  expect(phases).toEqual(["workspace_ready", "failed"]);
+  expect(transport.sent.map((frame) => parseSentFrame(frame).type)).not.toContain(
+    "workspace.create.request",
+  );
+});
+
+test.each(["workspace", "agent"] as const)(
+  "closing a client rejects a saved %s receipt wait after a nonterminal snapshot",
+  async (kind) => {
+    const mock = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "disposed-receipt-wait",
+      transportFactory: () => mock.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(client);
+    const connected = client.connect();
+    mock.triggerOpen({ features: { creationLifecycle: true, ownedSubscriptions: true } });
+    await connected;
+    const phases: string[] = [];
+    const result = client.waitForCreation(kind, "saved-receipt", (snapshot) =>
+      phases.push(snapshot.phase),
+    );
+    const outcome = result.catch((error: unknown) => error);
+    await expect.poll(() => mock.sent.length).toBe(1);
+    const request = parseSentFrame(mock.sent[0]);
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "creation.subscribe.response",
+        payload: {
+          requestId: request.requestId,
+          subscriptionId: "receipt-observer",
+          snapshot: {
+            kind,
+            idempotencyKey: "saved-receipt",
+            revision: 1,
+            phase: "accepted",
+            workspaceId: null,
+            agentId: null,
+            error: null,
+          },
+          error: null,
+        },
+      }),
+    );
+    expect(phases).toEqual(["accepted"]);
+    await client.close();
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(await outcome).toMatchObject({ message: "Daemon client closed" });
+    await expect(client.waitForCreation(kind, "saved-receipt", () => {})).rejects.toThrow(
+      "Daemon client closed",
+    );
+  },
+);
+
 describe("findWorkspace", () => {
   function makeWorkspaceEntry(id: string, overrides?: Partial<Record<string, unknown>>) {
     return {
@@ -13007,303 +13351,33 @@ describe("agent queue RPCs and observation", () => {
   });
 });
 
-test("message delivery checks require host support and never submit a message", async () => {
-  const transport = createMockTransport();
-  const client = new DaemonClient({
-    url: "ws://test",
-    clientId: "delivery-status",
-    transportFactory: () => transport.transport,
-    reconnect: { enabled: false },
-  });
-  clients.push(client);
-  const connecting = client.connect();
-  transport.triggerOpen({ features: { messageDeliveryStatus: true } });
-  await connecting;
-  const checking = client.getAgentMessageDeliveryStatus({
-    agentId: "agent",
-    messageId: "stable",
-    text: "hello",
-  });
-  const request = parseSentFrame(transport.sent[0]);
-  expect(request).toMatchObject({
-    type: "agent.message.get_delivery_status.request",
-    messageId: "stable",
-    text: "hello",
-  });
-  transport.triggerMessage(
-    wrapSessionMessage({
-      type: "agent.message.get_delivery_status.response",
-      payload: {
-        requestId: request.requestId,
-        agentId: "agent",
-        messageId: "stable",
-        status: "unknown",
-        error: null,
-      },
-    }),
-  );
-  await expect(checking).resolves.toEqual({ status: "unknown", failure: undefined });
-  expect(transport.sent).toHaveLength(1);
-});
-
-test("an old host rejects a delivery status check before any wire request", async () => {
-  const transport = createMockTransport();
-  const client = new DaemonClient({
-    url: "ws://test",
-    clientId: "legacy-delivery-status",
-    transportFactory: () => transport.transport,
-    reconnect: { enabled: false },
-  });
-  clients.push(client);
-  const connecting = client.connect();
-  transport.triggerOpen({ features: {} });
-  await connecting;
-  await expect(
-    client.getAgentMessageDeliveryStatus({ agentId: "agent", messageId: "stable", text: "hello" }),
-  ).rejects.toThrow("Update the Paseo host");
-  expect(transport.sent).toHaveLength(0);
-});
-
-test("message rejections retain the daemon's machine-readable outcome", async () => {
-  const transport = createMockTransport();
-  const client = new DaemonClient({
-    url: "ws://test",
-    clientId: "delivery-outcome",
-    transportFactory: () => transport.transport,
-    reconnect: { enabled: false },
-  });
-  clients.push(client);
-  const connecting = client.connect();
-  transport.triggerOpen();
-  await connecting;
-  const send = client.sendAgentMessage("agent", "hello", { messageId: "stable" });
-  const rejected = expect(send).rejects.toMatchObject({
-    deliveryOutcome: "not_submitted",
-    message: "Could not load agent",
-  });
-  const request = parseSentFrame(transport.sent[0]);
-  transport.triggerMessage(
-    wrapSessionMessage({
-      type: "send_agent_message_response",
-      payload: {
-        requestId: request.requestId,
-        agentId: "agent",
-        accepted: false,
-        error: "Could not load agent",
-        deliveryOutcome: "not_submitted",
-      },
-    }),
-  );
-  await rejected;
-});
-
-test("slow host message acknowledgement keeps the original request pending beyond the RPC deadline", async () => {
-  vi.useFakeTimers();
-  const transport = createMockTransport();
-  const client = new DaemonClient({
-    url: "ws://test",
-    clientId: "slow-send",
-    transportFactory: () => transport.transport,
-    reconnect: { enabled: false },
-  });
-  clients.push(client);
-  try {
-    const connecting = client.connect();
-    transport.triggerOpen();
-    await connecting;
-    const send = client.sendAgentMessage("recipient", "hello", { messageId: "stable-id" });
-    let settled = false;
-    void send.then(
-      () => {
-        settled = true;
-        return undefined;
-      },
-      () => {
-        settled = true;
-        return undefined;
-      },
-    );
-    await vi.advanceTimersByTimeAsync(91_000);
-    expect(settled).toBe(false);
-    const requests = transport.sent
-      .filter(
-        (frame) =>
-          typeof frame === "string" &&
-          JSON.parse(frame).message?.type === "send_agent_message_request",
-      )
-      .map(parseSentFrame);
-    expect(requests).toHaveLength(1);
-    const request = requests[0];
-    transport.triggerMessage(
-      wrapSessionMessage({
-        type: "send_agent_message_response",
-        payload: {
-          requestId: request.requestId,
-          agentId: "recipient",
-          accepted: true,
-          error: null,
-        },
-      }),
-    );
-    await expect(send).resolves.toEqual({});
-    expect(request.messageId).toBe("stable-id");
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("a slow message acknowledgement still has a bounded deadline", async () => {
-  vi.useFakeTimers();
-  const transport = createMockTransport();
-  const client = new DaemonClient({
-    url: "ws://test",
-    clientId: "unresponsive-send",
-    transportFactory: () => transport.transport,
-    reconnect: { enabled: false },
-  });
-  clients.push(client);
-  try {
-    const connecting = client.connect();
-    transport.triggerOpen();
-    await connecting;
-    const send = client.sendAgentMessage("recipient", "hello", { messageId: "stable-id" });
-    const rejected = expect(send).rejects.toMatchObject({ code: "DAEMON_REQUEST_TIMEOUT" });
-    await vi.advanceTimersByTimeAsync(180_000);
-    await rejected;
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("a disconnected message acknowledgement fails immediately with an unknown outcome", async () => {
-  const transport = createMockTransport();
-  const client = new DaemonClient({
-    url: "ws://test",
-    clientId: "disconnected-send",
-    transportFactory: () => transport.transport,
-    reconnect: { enabled: false },
-  });
-  clients.push(client);
-  const connecting = client.connect();
-  transport.triggerOpen();
-  await connecting;
-  const send = client.sendAgentMessage("recipient", "hello", { messageId: "stable-id" });
-  const rejected = expect(send).rejects.toMatchObject({
-    code: "DAEMON_CONNECTION_LOST",
-    outcome: "unknown",
-  });
-  transport.triggerClose();
-  await rejected;
-});
-test("waitForCreation observes a saved workspace receipt without submitting creation", async () => {
-  const transport = createMockTransport();
-  const client = new DaemonClient({
-    url: "ws://example.test",
-    clientId: "saved-receipt",
-    transportFactory: () => transport.transport,
-    reconnect: { enabled: false },
-  });
-  clients.push(client);
-  const connected = client.connect();
-  transport.triggerOpen({ features: { creationLifecycle: true, ownedSubscriptions: true } });
-  await connected;
-  const phases: string[] = [];
-  const result = client.waitForCreation("workspace", "saved-operation", (snapshot) =>
-    phases.push(snapshot.phase),
-  );
-  await expect.poll(() => transport.sent.length).toBe(1);
-  const request = parseSentFrame(transport.sent[0]);
-  expect(request).toMatchObject({
-    type: "creation.subscribe.request",
-    kind: "workspace",
-    idempotencyKey: "saved-operation",
-  });
-  const pending = {
-    kind: "workspace",
-    idempotencyKey: "saved-operation",
-    revision: 1,
-    phase: "workspace_ready",
-    workspaceId: "wks_0123456789abcdef",
-    agentId: null,
-    error: null,
-  };
-  transport.triggerMessage(
-    wrapSessionMessage({
-      type: "creation.subscribe.response",
-      payload: {
-        requestId: request.requestId,
-        subscriptionId: "saved-observer",
-        snapshot: pending,
-        error: null,
-      },
-    }),
-  );
-  const failed = {
-    ...pending,
-    revision: 2,
-    phase: "failed",
-    error: "Startup rejected",
-    outcomeUnknown: false,
-  };
-  transport.triggerMessage(
-    wrapSessionMessage({
-      type: "workspace.create.update",
-      payload: { ...failed, subscriptionId: "saved-observer" },
-    }),
-  );
-  expect(await result).toMatchObject(failed);
-  expect(phases).toEqual(["workspace_ready", "failed"]);
-  expect(transport.sent.map((frame) => parseSentFrame(frame).type)).not.toContain(
-    "workspace.create.request",
-  );
-});
-
-test.each(["workspace", "agent"] as const)(
-  "closing a client rejects a saved %s receipt wait after a nonterminal snapshot",
+test.each(["agent", "workspace", "legacy agent", "legacy workspace"] as const)(
+  "authorization rejection settles the first %s transmission before creation dispatch",
   async (kind) => {
     const mock = createMockTransport();
     const client = new DaemonClient({
       url: "ws://test",
-      clientId: "disposed-receipt-wait",
+      clientId: "creation-authorization",
       transportFactory: () => mock.transport,
       reconnect: { enabled: false },
     });
     clients.push(client);
     const connected = client.connect();
-    mock.triggerOpen({ features: { creationLifecycle: true, ownedSubscriptions: true } });
+    mock.triggerOpen({ features: { creationLifecycle: !kind.startsWith("legacy") } });
     await connected;
-    const phases: string[] = [];
-    const result = client.waitForCreation(kind, "saved-receipt", (snapshot) =>
-      phases.push(snapshot.phase),
-    );
-    const outcome = result.catch((error: unknown) => error);
-    await expect.poll(() => mock.sent.length).toBe(1);
+    const creation = kind.endsWith("workspace")
+      ? client.createWorkspace({ source: { kind: "directory", path: "/project" } })
+      : client.createAgent({ provider: "codex", cwd: "/project", initialPrompt: "Original" });
+    const outcome = creation.catch((error: unknown) => error);
+    await vi.waitFor(() => expect(mock.sent).toHaveLength(1));
     const request = parseSentFrame(mock.sent[0]);
     mock.triggerMessage(
       wrapSessionMessage({
-        type: "creation.subscribe.response",
-        payload: {
-          requestId: request.requestId,
-          subscriptionId: "receipt-observer",
-          snapshot: {
-            kind,
-            idempotencyKey: "saved-receipt",
-            revision: 1,
-            phase: "accepted",
-            workspaceId: null,
-            agentId: null,
-            error: null,
-          },
-          error: null,
-        },
+        type: "rpc_error",
+        payload: { requestId: request.requestId, error: "Denied", code: "access_denied" },
       }),
     );
-    expect(phases).toEqual(["accepted"]);
-    await client.close();
-    expect(await outcome).toBeInstanceOf(Error);
-    expect(await outcome).toMatchObject({ message: "Daemon client closed" });
-    await expect(client.waitForCreation(kind, "saved-receipt", () => {})).rejects.toThrow(
-      "Daemon client closed",
-    );
+    expect(await outcome).toBeInstanceOf(CreationNotSentError);
+    expect(await outcome).toMatchObject({ cause: { code: "access_denied" } });
   },
 );

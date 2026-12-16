@@ -1,3 +1,4 @@
+import { withLocalCreationAdmissionLock } from "./creation-admission-lock.local";
 import type {
   CreateAgentRequestOptions,
   CreateWorkspaceRequestOptions,
@@ -6,6 +7,8 @@ import { z } from "zod";
 import {
   WorkspaceDescriptorPayloadSchema,
   CreationSnapshotSchema,
+  UploadedFileAttachmentSchema,
+  type UploadedFileAttachment,
   type CreationSnapshot,
   type AgentSnapshotPayload,
   type WorkspaceDescriptorPayload,
@@ -24,13 +27,16 @@ const AttemptSchema = z.object({
   revision: z.number().int().nonnegative(),
   error: z.string().nullable(),
   agentRequested: z.boolean().optional(),
+  rejectedRevision: z.number().int().nonnegative().optional(),
 });
 type Attempt = z.infer<typeof AttemptSchema>;
 const RecordSchema = z.object({
+  admissionRevision: z.number().int().nonnegative().optional(),
   attempt: AttemptSchema.nullable(),
   worktreeSlug: z.string().optional(),
   workspace: WorkspaceDescriptorPayloadSchema.optional(),
   workspacePlacementKey: z.string().optional(),
+  replacedWorkspaceId: z.string().optional(),
   agentIntentKey: z.string().optional(),
 });
 type Record = z.infer<typeof RecordSchema>;
@@ -54,6 +60,7 @@ interface Scope {
 }
 
 interface Dependencies {
+  withLock?: typeof withLocalCreationAdmissionLock;
   storage: Storage;
   outcomeUnknownMessage: () => string;
   isNotSent: (error: unknown) => boolean;
@@ -68,11 +75,16 @@ interface Identity {
 type ObserveCreation = (
   kind: CreationSnapshot["kind"],
   key: string,
-  onEvent: (snapshot: CreationSnapshot) => void,
+  onEvent: (snapshot: CreationSnapshot) => boolean,
 ) => Promise<CreationSnapshot | null>;
 
 interface WorkspaceRetryInput extends Identity {
   request: object;
+  validateNewWorkspace?: () => void;
+  host?: {
+    fetchWorkspace(id: string): Promise<WorkspaceDescriptorPayload | null>;
+    listProjects(): Promise<{ projects: { projectId: string; projectRootPath: string }[] }>;
+  };
   observe?: ObserveCreation;
 }
 
@@ -91,7 +103,7 @@ interface Submission<Result> extends Identity {
   request: object;
   onEvent?: (snapshot: CreationSnapshot) => void;
   send: (options: CreationOptions) => Promise<Result>;
-  onAdmitted?: () => Promise<void>;
+  onAdmitted?: (retryAfterFailure: boolean) => Promise<void>;
 }
 
 interface SubmissionProgress {
@@ -118,14 +130,60 @@ function isStandaloneReplay(attempt: Attempt, draftId: string, request: object):
   return attempt.kind === "agent" && attempt.key === draftCreationKey(draftId, request);
 }
 
+function workspaceKey(record: Record, input: Identity & { request: object }): string {
+  return draftCreationKey(
+    input.draftId,
+    record.replacedWorkspaceId
+      ? { request: input.request, replaces: record.replacedWorkspaceId }
+      : input.request,
+  );
+}
+
+// Re-registration can change the project ID, but never relax branch, host or isolation.
+function matchesRetainedSource(record: Record, input: WorkspaceRetryInput): boolean {
+  const source = workspaceRequest(input.request).source;
+  const ready = record.workspace;
+  if (!source || !("projectId" in source) || !ready?.projectId || !ready.projectRootPath)
+    return false;
+  const root = source.kind === "directory" ? source.path : source.cwd;
+  return (
+    root === ready.projectRootPath &&
+    !!source.projectId &&
+    record.workspacePlacementKey ===
+      workspacePlacementKey({ source: { ...source, projectId: ready.projectId } })
+  );
+}
+
+function validateLiveWorkspace(
+  ready: WorkspaceDescriptorPayload,
+  live: WorkspaceDescriptorPayload,
+  projectId: string | undefined,
+) {
+  if (
+    live.id !== ready.id ||
+    live.archivingAt ||
+    live.projectId !== projectId ||
+    live.projectRootPath !== ready.projectRootPath ||
+    live.workspaceDirectory !== ready.workspaceDirectory ||
+    live.workspaceKind !== ready.workspaceKind ||
+    (ready.branch && live.branch !== ready.branch)
+  ) {
+    throw new Error("Workspace placement has changed. Check the selected project and branch.");
+  }
+}
+
 function receiptForWorkspaceRetry(record: Record, input: WorkspaceRetryInput): Attempt | undefined {
   const prior = record.attempt;
-  if (
-    !prior ||
-    prior.outcome === "failed" ||
-    prior.key === draftCreationKey(input.draftId, input.request)
-  )
+  if (!prior || prior.outcome === "failed" || prior.key === workspaceKey(record, input))
     return undefined;
+  if (
+    record.workspace &&
+    input.host &&
+    matchesRetainedSource(record, input) &&
+    record.workspacePlacementKey !== workspacePlacementKey(input.request) &&
+    (prior.outcome === "pending" || prior.outcome === "unknown")
+  )
+    return prior;
   // Chat retries reconcile separately; cached readiness cannot settle a workspace-only retry.
   if (
     record.workspace &&
@@ -149,6 +207,14 @@ function canStartFirstAgent(
     previous.workspace !== undefined &&
     "workspaceId" in input.request &&
     input.request.workspaceId === previous.workspace.id
+  );
+}
+
+function matchesWorkspaceAgentIntent(record: Record, request: object): boolean {
+  return (
+    record.workspace !== undefined &&
+    record.agentIntentKey !== undefined &&
+    record.agentIntentKey === agentIntent(request, record.workspace.workspaceDirectory)
   );
 }
 
@@ -187,8 +253,35 @@ export class DraftCreationOutcomeUnknownError extends Error {
 
 /** Admission blocks on storage; progress persistence never replaces the host's result. */
 export function createDraftCreations(deps: Dependencies) {
+  const withLock = deps.withLock ?? withLocalCreationAdmissionLock;
   const scopes = new Map<string, Promise<Scope>>();
+  const pendingImageUploads = new Map<string, Promise<UploadedFileAttachment | undefined>>();
   const inFlight = new Map<string, { result: Promise<unknown>; progress: SubmissionProgress }>();
+
+  /** Upload handles are request identity: persist them before admitting a creation. */
+  async function imageUpload(
+    input: Identity & {
+      image: object;
+      upload: () => Promise<UploadedFileAttachment | undefined>;
+    },
+  ): Promise<UploadedFileAttachment | undefined> {
+    const key = `draft-creation-image:${JSON.stringify([input.serverId, input.draftId, draftCreationKey("image", input.image)])}`;
+    const existing = pendingImageUploads.get(key);
+    if (existing) return existing;
+    const pending = withLock(key, async () => {
+      const stored = await deps.storage.getItem(key);
+      if (stored !== null) return UploadedFileAttachmentSchema.parse(JSON.parse(stored));
+      const uploaded = await input.upload();
+      if (uploaded) await deps.storage.setItem(key, JSON.stringify(uploaded));
+      return uploaded;
+    });
+    pendingImageUploads.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      pendingImageUploads.delete(key);
+    }
+  }
 
   function scopeFor(identity: Identity): Promise<Scope> {
     const key = `draft-creation:${JSON.stringify([identity.serverId, identity.draftId])}`;
@@ -208,12 +301,24 @@ export function createDraftCreations(deps: Dependencies) {
     return loaded;
   }
 
+  async function refresh(scope: Scope): Promise<void> {
+    const stored = await deps.storage.getItem(scope.key);
+    scope.record = stored === null ? { attempt: null } : RecordSchema.parse(JSON.parse(stored));
+  }
+
   function serialize<Result>(
     scope: Scope,
     run: () => Promise<Result>,
     lock: "operation" | "admission" = "operation",
   ): Promise<Result> {
-    const result = scope[lock].then(run);
+    const result = scope[lock].then(async () => {
+      if (lock !== "admission") return run();
+      await scope.writes;
+      return withLock(scope.key, async () => {
+        await refresh(scope);
+        return run();
+      });
+    });
     scope[lock] = result.then(
       () => undefined,
       () => undefined,
@@ -223,15 +328,55 @@ export function createDraftCreations(deps: Dependencies) {
 
   function checkpoint(scope: Scope, record: Record): void {
     scope.record = record;
-    const serialized = JSON.stringify(record);
     scope.writes = scope.writes
-      .then(() => deps.storage.setItem(scope.key, serialized))
+      .then(() =>
+        withLock(scope.key, async () => {
+          const stored = await deps.storage.getItem(scope.key);
+          const latest: Record =
+            stored === null ? { attempt: null } : RecordSchema.parse(JSON.parse(stored));
+          const sameKey = latest.attempt?.key === record.attempt?.key;
+          // Completion settles the daemon key even if a peer retried that same key.
+          const completion = sameKey && record.attempt?.outcome === "completed";
+          if (
+            (!completion && latest.admissionRevision !== record.admissionRevision) ||
+            !sameKey ||
+            (latest.attempt?.revision ?? 0) > (record.attempt?.revision ?? 0)
+          ) {
+            if (scope.record.admissionRevision === record.admissionRevision) scope.record = latest;
+            return;
+          }
+          const updatedRecord = {
+            ...latest,
+            ...record,
+            admissionRevision: latest.admissionRevision,
+            workspace: record.workspace ?? latest.workspace,
+            worktreeSlug: record.worktreeSlug ?? latest.worktreeSlug,
+          };
+          await deps.storage.setItem(scope.key, JSON.stringify(updatedRecord));
+          if (scope.record.admissionRevision === record.admissionRevision)
+            scope.record = updatedRecord;
+        }),
+      )
       .catch(deps.onPersistenceError);
   }
 
-  async function restore(scope: Scope, record: Record): Promise<void> {
-    checkpoint(scope, record);
+  async function restore(scope: Scope, record: Record, admissionRevision: number): Promise<void> {
     await scope.writes;
+    await withLock(scope.key, async () => {
+      await refresh(scope);
+      if (
+        scope.record.admissionRevision !== admissionRevision ||
+        scope.record.attempt?.outcome === "completed"
+      )
+        return;
+      const restored = {
+        ...record,
+        admissionRevision,
+        workspace: scope.record.workspace ?? record.workspace,
+      };
+      await deps.storage.setItem(scope.key, JSON.stringify(restored));
+      scope.record = restored;
+    });
   }
 
   function acceptSnapshot(
@@ -273,22 +418,102 @@ export function createDraftCreations(deps: Dependencies) {
     return true;
   }
 
+  function acceptObservedSnapshot(scope: Scope, snapshot: CreationSnapshot): boolean {
+    const prior = scope.record.attempt;
+    if (
+      prior?.outcome === "pending" &&
+      prior.rejectedRevision !== undefined &&
+      snapshot.phase === "failed" &&
+      snapshot.revision <= prior.rejectedRevision
+    )
+      return false;
+    return acceptSnapshot(scope, snapshot, true);
+  }
+
   async function worktreeSlug(input: Identity & { proposed: string }): Promise<string> {
     const scope = await scopeFor(input);
-    // A durable slug remains readable while its creation is in flight.
-    if (scope.record.worktreeSlug) return scope.record.worktreeSlug;
-    return serialize(scope, async () => {
-      if (scope.record.worktreeSlug) return scope.record.worktreeSlug;
-      const record = { ...scope.record, worktreeSlug: input.proposed };
-      await deps.storage.setItem(scope.key, JSON.stringify(record));
-      scope.record = record;
-      return input.proposed;
-    });
+    return serialize(
+      scope,
+      async () => {
+        if (scope.record.worktreeSlug) return scope.record.worktreeSlug;
+        const record = { ...scope.record, worktreeSlug: input.proposed };
+        await deps.storage.setItem(scope.key, JSON.stringify(record));
+        scope.record = record;
+        return input.proposed;
+      },
+      "admission",
+    );
+  }
+
+  async function recoverPlacement(
+    scope: Scope,
+    retained: Record,
+    input: WorkspaceRetryInput,
+  ): Promise<WorkspaceRetry | null> {
+    const prior = retained.attempt;
+    const ready = retained.workspace;
+    if (
+      input.host &&
+      ready &&
+      prior?.outcome === "failed" &&
+      matchesRetainedSource(retained, input)
+    ) {
+      const source = workspaceRequest(input.request).source;
+      if (!("projectId" in source)) throw new Error("Expected a project checkout");
+      const live = await input.host.fetchWorkspace(ready.id);
+      if (live) {
+        validateLiveWorkspace(ready, live, source.projectId);
+        if (live.projectId !== ready.projectId) return { kind: "reuse", workspace: live };
+      } else {
+        const { projects } = await input.host.listProjects();
+        const matches = projects.filter(
+          (project) => project.projectRootPath === ready.projectRootPath,
+        );
+        if (
+          matches.length !== 1 ||
+          matches[0]?.projectId !== source.projectId ||
+          (ready.projectId !== source.projectId &&
+            projects.some((project) => project.projectId === ready.projectId))
+        ) {
+          throw new Error(
+            "Workspace placement has changed. Check the selected project and branch.",
+          );
+        }
+        input.validateNewWorkspace?.();
+        // Keep the draft and its attachments. Retire only the dead workspace receipt.
+        await serialize(
+          scope,
+          async () => {
+            const current = scope.record;
+            if (
+              current.admissionRevision !== retained.admissionRevision ||
+              current.workspace?.id !== ready.id ||
+              current.attempt?.key !== prior.key ||
+              current.attempt.outcome !== "failed" ||
+              current.attempt.revision !== prior.revision
+            )
+              throw new DraftCreationOutcomeUnknownError(prior, deps.outcomeUnknownMessage());
+            const next: Record = {
+              admissionRevision: (current.admissionRevision ?? 0) + 1,
+              attempt: null,
+              replacedWorkspaceId: ready.id,
+              worktreeSlug: current.worktreeSlug,
+            };
+            await deps.storage.setItem(scope.key, JSON.stringify(next));
+            scope.record = next;
+          },
+          "admission",
+        );
+        return { kind: "create" };
+      }
+    }
+    return null;
   }
 
   async function workspaceRetry(input: WorkspaceRetryInput): Promise<WorkspaceRetry> {
     const scope = await scopeFor(input);
     await scope.writes;
+    await refresh(scope);
     const observe = input.observe;
     // Identical retries must reach the in-flight coalescer without waiting on observation.
     if (observe && receiptForWorkspaceRetry(scope.record, input)) {
@@ -297,7 +522,7 @@ export function createDraftCreations(deps: Dependencies) {
         const prior = receiptForWorkspaceRetry(scope.record, input);
         if (!prior) return;
         const snapshot = await observe(prior.kind, prior.key, (update) =>
-          acceptSnapshot(scope, update, true),
+          acceptObservedSnapshot(scope, update),
         );
         await scope.writes;
         if (snapshot?.kind !== prior.kind || snapshot.idempotencyKey !== prior.key)
@@ -307,10 +532,17 @@ export function createDraftCreations(deps: Dependencies) {
           throw new DraftCreationOutcomeUnknownError(prior, deps.outcomeUnknownMessage());
       });
     }
-    if (!scope.record.workspace) return { kind: "create" };
-    const prior = scope.record.attempt;
-    const sameRequest =
-      prior?.kind === "workspace" && prior.key === draftCreationKey(input.draftId, input.request);
+    if (!scope.record.workspace) {
+      // A retained receipt can own the branch even when its local readiness checkpoint was lost.
+      const prior = scope.record.attempt;
+      if (!prior || prior.outcome === "failed") input.validateNewWorkspace?.();
+      return { kind: "create" };
+    }
+    const retained = scope.record;
+    const prior = retained.attempt;
+    const recovery = await recoverPlacement(scope, retained, input);
+    if (recovery) return recovery;
+    const sameRequest = prior?.kind === "workspace" && prior.key === workspaceKey(retained, input);
     if (sameRequest) return { kind: "replay" };
     // A terminal/empty launch would retire the draft ID on success. It must not
     // detach saved chat content from an agent whose outcome is still unresolved.
@@ -335,21 +567,22 @@ export function createDraftCreations(deps: Dependencies) {
       workspaceId: string;
       request: object;
       observe: ObserveCreation;
+      onConclusiveFailure?: () => void;
     },
   ): Promise<AgentSnapshotPayload | undefined> {
     const scope = await scopeFor(input);
     return serialize(scope, async () => {
       await scope.writes;
+      await refresh(scope);
       const prior = scope.record.attempt;
-      if (
-        !prior ||
-        prior.agentRequested === false ||
-        prior.outcome === "failed" ||
-        isStandaloneReplay(prior, input.draftId, input.request)
-      )
+      if (!prior || prior.agentRequested === false) return undefined;
+      if (prior.outcome === "failed") {
+        input.onConclusiveFailure?.();
         return undefined;
+      }
+      if (isStandaloneReplay(prior, input.draftId, input.request)) return undefined;
       const snapshot = await input.observe(prior.kind, prior.key, (update) =>
-        acceptSnapshot(scope, update, true),
+        acceptObservedSnapshot(scope, update),
       );
       await scope.writes;
       if (snapshot?.kind !== prior.kind || snapshot.idempotencyKey !== prior.key)
@@ -362,9 +595,7 @@ export function createDraftCreations(deps: Dependencies) {
         snapshot.phase === "completed" &&
         snapshot.agent &&
         prior.kind === "workspace" &&
-        ready !== undefined &&
-        scope.record.agentIntentKey !== undefined &&
-        scope.record.agentIntentKey === agentIntent(input.request, ready.workspaceDirectory)
+        matchesWorkspaceAgentIntent(scope.record, input.request)
       )
         return snapshot.agent;
       throw new DraftCreationOutcomeUnknownError(
@@ -375,21 +606,22 @@ export function createDraftCreations(deps: Dependencies) {
   }
 
   async function retireWorkspace(
-    input: Identity & { workspaceId: string; retire: () => void },
+    input: Identity & { workspaceId: string; retire: () => void | Promise<void> },
   ): Promise<boolean> {
     const scope = await scopeFor(input);
     return serialize(
       scope,
       async () => {
-        await scope.writes;
         const prior = scope.record.attempt;
+        // COMPAT(creationLifecycle): added in v0.18.2, remove after 2027-06-01.
         // A retained workspace with no attempt is the legacy agent-not-sent rollback.
-        const noAgentStart = prior
+        const canRetire = prior
           ? (prior.kind === "workspace" && prior.agentRequested === false) ||
-            prior.outcome === "failed"
+            prior.outcome === "failed" ||
+            prior.outcome === "completed"
           : scope.record.workspace !== undefined;
-        if (!noAgentStart || scope.record.workspace?.id !== input.workspaceId) return false;
-        input.retire();
+        if (!canRetire || scope.record.workspace?.id !== input.workspaceId) return false;
+        await input.retire();
         return true;
       },
       "admission",
@@ -398,7 +630,10 @@ export function createDraftCreations(deps: Dependencies) {
 
   async function submit<Result>(input: Submission<Result>): Promise<Result> {
     const scope = await scopeFor(input);
-    const key = draftCreationKey(input.draftId, input.request);
+    const key =
+      input.kind === "workspace"
+        ? workspaceKey(scope.record, input)
+        : draftCreationKey(input.draftId, input.request);
     const identity = JSON.stringify([scope.key, input.kind, key]);
     const pending = inFlight.get(identity);
     if (pending) {
@@ -433,26 +668,31 @@ export function createDraftCreations(deps: Dependencies) {
       const admitted = await serialize(
         scope,
         async () => {
-          await scope.writes;
           const previous = scope.record;
           const prior = previous.attempt;
+          if (input.kind === "workspace" && workspaceKey(previous, input) !== key)
+            throw new Error("The draft changed during recovery. Retry from the current draft.");
           const sameRequest = prior?.key === key && prior.kind === input.kind;
           const firstAgentInReadyWorkspace = canStartFirstAgent(previous, input);
           if (prior && prior.outcome !== "failed" && !sameRequest && !firstAgentInReadyWorkspace) {
             throw new DraftCreationOutcomeUnknownError(prior, deps.outcomeUnknownMessage());
           }
-          await input.onAdmitted?.();
+          await input.onAdmitted?.(prior?.outcome === "failed");
           const revision = sameRequest ? prior.revision : 0;
+          let rejectedRevision = sameRequest ? prior.rejectedRevision : undefined;
+          if (sameRequest && prior.outcome === "failed") rejectedRevision = prior.revision;
           const attempt: Attempt = {
             kind: input.kind,
             key,
             outcome: "pending",
             revision,
+            rejectedRevision,
             error: null,
             agentRequested: requestsAgent(input),
           };
           const pending = {
             ...previous,
+            admissionRevision: (previous.admissionRevision ?? 0) + 1,
             attempt,
             ...(input.kind === "workspace"
               ? {
@@ -465,35 +705,46 @@ export function createDraftCreations(deps: Dependencies) {
             await deps.storage.setItem(scope.key, JSON.stringify(pending));
           } catch (error) {
             // A rejected storage write may have committed. Undo it before allowing an edited retry.
-            await restore(scope, previous);
+            const restored = { ...previous, admissionRevision: pending.admissionRevision };
+            await deps.storage.setItem(scope.key, JSON.stringify(restored));
+            scope.record = restored;
             throw error;
           }
           scope.record = pending;
 
-          return { previous, key };
+          return { previous, key, admissionRevision: pending.admissionRevision };
         },
         "admission",
       );
 
       const onEvent = (snapshot: CreationSnapshot) => {
-        if (acceptSnapshot(scope, snapshot)) notify(snapshot);
+        if (
+          scope.record.admissionRevision === admitted.admissionRevision &&
+          acceptSnapshot(scope, snapshot)
+        )
+          notify(snapshot);
       };
 
       try {
         const result = await input.send({ idempotencyKey: admitted.key, onEvent });
         if (result && typeof result === "object" && "creation" in result) {
           const snapshot = CreationSnapshotSchema.safeParse(result.creation);
-          if (snapshot.success) acceptSnapshot(scope, snapshot.data, true);
+          if (snapshot.success && scope.record.admissionRevision === admitted.admissionRevision)
+            acceptSnapshot(scope, snapshot.data, true);
         }
         return result;
       } catch (error) {
         if (deps.isNotSent(error)) {
+          // COMPAT(creationLifecycle): added in v0.18.2, remove after 2027-06-01.
           // Legacy workspace creation sends the agent separately. Its local rejection cannot
-          // undo a confirmed workspace, and the next retry must skip provisioning entirely.
+          // undo a confirmed workspace or prove an earlier admission was never sent.
           const stagedWorkspace = scope.record.workspace && !admitted.previous.workspace;
           await restore(
             scope,
-            stagedWorkspace ? { ...scope.record, attempt: null } : admitted.previous,
+            stagedWorkspace
+              ? { ...scope.record, attempt: admitted.previous.attempt }
+              : admitted.previous,
+            admitted.admissionRevision,
           );
         }
         throw error;
@@ -503,5 +754,5 @@ export function createDraftCreations(deps: Dependencies) {
     });
   }
 
-  return { submit, worktreeSlug, workspaceRetry, reconcileWorkspace, retireWorkspace };
+  return { submit, worktreeSlug, workspaceRetry, reconcileWorkspace, retireWorkspace, imageUpload };
 }

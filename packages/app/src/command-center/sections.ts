@@ -1,3 +1,4 @@
+import { createNameTypoMatcher, MAX_TYPO_RESULTS } from "./name-typo";
 import { ARCHIVED_AGENTS_PREVIEW_LIMIT } from "@/archived-agents/limits";
 import type { PlacedRow } from "@/search";
 import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
@@ -235,6 +236,36 @@ function messagesSection(input: CommandCenterSectionsInput): CommandCenterResult
 export function buildCommandCenterSections(
   input: CommandCenterSectionsInput,
 ): CommandCenterResultSection[] {
+  const sections = buildStrongSections(input);
+  const { tab, sublist, query, workspaces, rankWorkspaces, projects = [] } = input;
+  if (sublist || (tab !== "all" && tab !== "workspaces" && tab !== "projects")) return sections;
+  const matchesName = createNameTypoMatcher(query);
+  if (!matchesName) return sections;
+
+  const strongIds = new Set(sections.flatMap((section) => section.results.map((row) => row.id)));
+  const projectMatches: CommandCenterContribution[] = [];
+  if (tab !== "workspaces") {
+    for (const project of projects) {
+      const { presentation } = project;
+      if (strongIds.has(project.id) || presentation.kind !== "action") continue;
+      if (matchesName(presentation.title)) projectMatches.push(project);
+      if (projectMatches.length === MAX_TYPO_RESULTS) break;
+    }
+  }
+  const projectRows = buildContributionSections(projectMatches, "", {
+    includeQueryOnly: true,
+    hideSectionTitle: true,
+  }).flatMap((section) => section.results);
+  const workspaceRows =
+    tab === "projects" ? [] : rankWorkspaces.typos(workspaces, strongIds, matchesName);
+  const results = [...projectRows, ...workspaceRows];
+  if (results.length === 0) return sections;
+
+  // Existing sections, including archived matches, retain their ranking and keyboard order.
+  return [...sections, { id: "name-typos", band: REMOTE_SECTION_BAND + 1, rank: 0, results }];
+}
+
+function buildStrongSections(input: CommandCenterSectionsInput): CommandCenterResultSection[] {
   if (input.sublist) {
     if (input.sublist.kind === "workspace-files") {
       return [filesSection(input, { hideTitle: true })];
@@ -277,6 +308,11 @@ export function buildCommandCenterSections(
       });
       return [workspacesSection(input), ...present(archivedPreview)];
     }
+    case "projects":
+      return buildContributionSections(input.projects ?? [], input.query, {
+        includeQueryOnly: true,
+        hideSectionTitle: true,
+      });
     case "archived":
       return archivedSections(input);
     case "messages":

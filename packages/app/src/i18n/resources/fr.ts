@@ -32,6 +32,7 @@ export const fr: TranslationResources = {
     total: "{{total}} résultats",
   },
   common: {
+    openRepository: "Ouvrir le dépôt",
     bottomSheetBackdrop: "Arrière-plan du panneau inférieur",
     back: "Retour",
     loading: "Chargement…",
@@ -40,6 +41,7 @@ export const fr: TranslationResources = {
       back: "Retour",
       cancel: "Annuler",
       close: "Fermer",
+      openFiles: "Ouvrir les fichiers",
       copy: "Copier",
       copyLine: "Copier la ligne",
       dismiss: "Ignorer",
@@ -96,6 +98,9 @@ export const fr: TranslationResources = {
       modelPlaceholder: "Rechercher des modèles…",
       profilePlaceholder: "Rechercher des profils…",
       themePlaceholder: "Rechercher des thèmes…",
+      projectPlaceholder: "Rechercher des projets…",
+      hostScope: "Hôte",
+      allHosts: "Tous les hôtes",
       workspacePlaceholder: "Rechercher des espaces de travail…",
       actionPlaceholder: "Rechercher des actions…",
       messagePlaceholder: "Rechercher dans les messages...",
@@ -128,6 +133,7 @@ export const fr: TranslationResources = {
       tabs: {
         all: "Tout",
         workspaces: "Espaces de travail",
+        projects: "Projets",
         archived: "Archivés",
         messages: "Messages",
         actions: "Actions",
@@ -267,6 +273,7 @@ export const fr: TranslationResources = {
       removeReview: "Retirer la revue jointe",
     },
     errors: {
+      draftLoadFailed: "Impossible de charger le brouillon enregistré.",
       removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
       messageLookupFailed:
         "Impossible d’actualiser la conversation. La livraison reste incertaine. Reconnectez-vous et recherchez le message à nouveau.",

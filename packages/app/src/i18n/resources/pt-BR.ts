@@ -32,6 +32,7 @@ export const ptBR: TranslationResources = {
     total: "{{total}} correspondências",
   },
   common: {
+    openRepository: "Abrir repositório",
     bottomSheetBackdrop: "Fundo do painel inferior",
     back: "Voltar",
     loading: "Carregando...",
@@ -40,6 +41,7 @@ export const ptBR: TranslationResources = {
       back: "Voltar",
       cancel: "Cancelar",
       close: "Fechar",
+      openFiles: "Abrir arquivos",
       copy: "Copiar",
       copyLine: "Copiar linha",
       dismiss: "Dispensar",
@@ -96,6 +98,9 @@ export const ptBR: TranslationResources = {
       modelPlaceholder: "Pesquisar modelos...",
       profilePlaceholder: "Pesquisar perfis...",
       themePlaceholder: "Pesquisar temas...",
+      projectPlaceholder: "Buscar projetos...",
+      hostScope: "Host",
+      allHosts: "Todos os hosts",
       workspacePlaceholder: "Pesquisar espaços de trabalho...",
       actionPlaceholder: "Pesquisar ações...",
       messagePlaceholder: "Pesquisar mensagens...",
@@ -128,6 +133,7 @@ export const ptBR: TranslationResources = {
       tabs: {
         all: "Tudo",
         workspaces: "Espaços de trabalho",
+        projects: "Projetos",
         archived: "Arquivados",
         messages: "Mensagens",
         actions: "Ações",
@@ -266,6 +272,7 @@ export const ptBR: TranslationResources = {
       removeReview: "Remover anexo de revisão",
     },
     errors: {
+      draftLoadFailed: "Não foi possível carregar o rascunho salvo.",
       removePluginCommandAttachments: "Remova os anexos para executar /{{command}}.",
       messageLookupFailed:
         "Não foi possível atualizar a conversa. A entrega ainda não foi confirmada. Reconecte e tente buscar a mensagem novamente.",
