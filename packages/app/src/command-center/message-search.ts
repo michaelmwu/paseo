@@ -185,11 +185,16 @@ interface MessageSearchHosts {
 }
 
 /** Every host, sorted by what a message search can do with it right now. */
-function useMessageSearchHosts(enabled: boolean): MessageSearchHosts {
+function useMessageSearchHosts(enabled: boolean, scope?: string): MessageSearchHosts {
   const hostProfiles = useHosts();
   const serverIds = useMemo(
-    () => (enabled ? hostProfiles.map((host) => host.serverId) : NO_HOSTS),
-    [hostProfiles, enabled],
+    () =>
+      enabled
+        ? hostProfiles
+            .filter((host) => !scope || host.serverId === scope)
+            .map((host) => host.serverId)
+        : NO_HOSTS,
+    [hostProfiles, enabled, scope],
   );
   const connectionStatuses = useHostRuntimeConnectionStatuses(serverIds);
   const supports = useSessionStore(
@@ -232,11 +237,13 @@ function useMessageSearchHosts(enabled: boolean): MessageSearchHosts {
 export function useAgentMessageSearch(input: {
   enabled: boolean;
   query: string;
+  serverId?: string;
 }): AgentMessageSearch {
   const trimmed = input.query.trim();
   const debounced = useDebouncedValue(trimmed, MESSAGE_SEARCH_DEBOUNCE_MS);
   const { hosts, pendingHosts, unsupportedHosts, unreachableHosts } = useMessageSearchHosts(
     input.enabled,
+    input.serverId,
   );
   const hostKey = hosts.map((host) => host.serverId).join("\u0000");
   const enabled = input.enabled && debounced.length > 0 && hosts.length > 0;
@@ -247,11 +254,15 @@ export function useAgentMessageSearch(input: {
     dataShape: "list",
     // A message sent a moment ago must be found by the next search, never a cached miss.
     staleTimeMs: 0,
-    queryFn: () => searchMessagesOnHosts({ hosts, query: debounced }),
-    refetchInterval: (current) => (current.state.data?.indexing ? INDEXING_REFRESH_MS : false),
+    queryFn: async () => ({
+      hostKey,
+      batch: await searchMessagesOnHosts({ hosts, query: debounced }),
+    }),
+    refetchInterval: (current) =>
+      current.state.data?.batch.indexing ? INDEXING_REFRESH_MS : false,
   });
   const active = input.enabled && trimmed.length > 0;
-  const data = active ? query.data : undefined;
+  const data = active ? batchForHosts(query.data, hostKey) : undefined;
   const hits = useMemo(() => (data ? hitsForQuery(data.hits, trimmed) : NO_HITS), [data, trimmed]);
   // A refresh while hosts index older sessions is not a new search; it shows as progress.
   const searching =
@@ -267,6 +278,13 @@ export function useAgentMessageSearch(input: {
     unsupportedHosts: input.enabled ? unsupportedHosts : NO_HOSTS,
     ...batchStatus(data, active ? unreachableHosts : NO_HOSTS),
   };
+}
+
+function batchForHosts(
+  data: { hostKey: string; batch: MessageSearchBatch } | undefined,
+  hostKey: string,
+): MessageSearchBatch | undefined {
+  return data?.hostKey === hostKey ? data.batch : undefined;
 }
 
 function batchStatus(data: MessageSearchBatch | undefined, unreachableHosts: readonly string[]) {

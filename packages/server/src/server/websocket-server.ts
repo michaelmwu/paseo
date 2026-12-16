@@ -2789,6 +2789,8 @@ export class VoiceAssistantWebSocketServer {
         agentMessageSearch: true,
         // COMPAT(checkoutRefresh): added in v0.1.86, remove gate after 2026-11-29.
         checkoutRefresh: true,
+        // COMPAT(scheduleSessionReuse): added after v0.21.5, remove when the host floor supports it.
+        scheduleSessionReuse: true,
         // COMPAT(workspaceMultiplicity): added in v0.1.97, drop the gate when floor >= v0.1.97
         workspaceMultiplicity: true,
         // COMPAT(projectRemove): added in v0.1.97, drop the gate when floor >= v0.1.97.

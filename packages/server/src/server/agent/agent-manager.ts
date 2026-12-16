@@ -5091,11 +5091,12 @@ export class AgentManager {
     agentId: string,
     prompt: AgentPromptInput,
     options?: AgentPromptSubmissionOptions,
+    promptStart?: ForegroundPromptStart,
   ): Promise<AgentRunResult> {
     try {
-      return await this.runAgentOnce(agentId, prompt, options);
+      return await this.runAgentOnce(agentId, prompt, options, promptStart);
     } catch (error) {
-      if (!isStaleProviderSessionError(error)) {
+      if (promptStart || !isStaleProviderSessionError(error)) {
         throw error;
       }
       this.logger.info(
@@ -5103,7 +5104,7 @@ export class AgentManager {
         "Provider session went stale during runAgent; reopening from persistence",
       );
       await this.reloadAgentSession(agentId);
-      return await this.runAgentOnce(agentId, prompt, options);
+      return await this.runAgentOnce(agentId, prompt, options, promptStart);
     }
   }
 
@@ -5111,8 +5112,9 @@ export class AgentManager {
     agentId: string,
     prompt: AgentPromptInput,
     options?: AgentPromptSubmissionOptions,
+    promptStart?: ForegroundPromptStart,
   ): Promise<AgentRunResult> {
-    const events = this.streamAgent(agentId, prompt, options);
+    const events = this.streamAgent(agentId, prompt, options, promptStart);
     const timeline: AgentTimelineItem[] = [];
     let finalText = "";
     let usage: AgentUsage | undefined;
@@ -5336,6 +5338,10 @@ export class AgentManager {
     return prependHandoffAttachment(prompt, handoff.attachment);
   }
 
+  private validateForegroundPromptStart(promptStart?: ForegroundPromptStart): void {
+    promptStart?.validateBeforeStart?.();
+  }
+
   private trackPendingSubmittedPrompt(
     options: AgentRunOptions | undefined,
     effectivePrompt: AgentPromptInput,
@@ -5368,6 +5374,7 @@ export class AgentManager {
     }
     let effectivePrompt = prompt;
     try {
+      this.validateForegroundPromptStart(promptStart);
       // A rewind still open from an earlier failure must settle before the conversation moves on.
       await this.settleOpenRewind(agent, { judge: false });
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
@@ -5603,6 +5610,9 @@ export class AgentManager {
     options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
+    if (promptStart?.validateBeforeStart) {
+      throw new Error(`Agent ${agentId} became unavailable before the guarded run started`);
+    }
     await this.waitForAgentClose(agentId);
     await ensureAgentLoaded(agentId, {
       agentManager: this,
