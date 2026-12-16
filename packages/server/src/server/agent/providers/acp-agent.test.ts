@@ -1520,6 +1520,8 @@ describe("ACPAgentSession Zed parity", () => {
 
     expect(events.map((event) => event.type)).toEqual(["model_changed"]);
     expect(await session.getCurrentMode()).toBe("plan");
+    expect(session.matchesObservedMode("plan")).toBe(true);
+    expect(session.matchesObservedMode("default")).toBe(false);
     await expect(session.getRuntimeInfo()).resolves.toMatchObject({
       model: "sonnet",
       modeId: "plan",

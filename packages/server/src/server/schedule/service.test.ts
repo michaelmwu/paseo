@@ -1413,11 +1413,69 @@ describe("ScheduleService", () => {
         expect(switchedDuringPrepare.error).toMatch(/settings changed/);
         expect(startTurn).not.toHaveBeenCalled();
         expect(original.config.model).toBe("test-model");
+        activeModel = original.config.model;
+        let observedMode = mode;
+        session.matchesObservedMode = (modeId) => modeId === observedMode;
+        const emit = (event: AgentStreamEvent) =>
+          (session as unknown as { emitEvent(event: AgentStreamEvent): Promise<void> }).emitEvent(
+            event,
+          );
+        const modeEvent = (currentModeId: string): AgentStreamEvent => ({
+          type: "mode_changed",
+          provider: original.provider,
+          currentModeId,
+          availableModes: [],
+        });
+        prepare.mockImplementationOnce(async () => {
+          observedMode = "plan";
+          await emit(modeEvent(observedMode));
+          expect(manager.getAgent(agentId)?.currentModeId).toBe(mode);
+        });
+        const providerModeChanged = (await service.runOnce(created.id)).runs.at(-1)!;
+        expect(providerModeChanged).toMatchObject({ agentId, status: "failed" });
+        expect(providerModeChanged.error).toMatch(/settings changed/);
+        expect(startTurn).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(manager.getAgent(agentId)?.currentModeId).toBe("plan"));
+        observedMode = mode;
+        await emit(modeEvent(mode));
+        await vi.waitFor(() => expect(manager.getAgent(agentId)?.currentModeId).toBe(mode));
+
+        const request: AgentPermissionRequest = {
+          id: "synthetic-prepare-permission",
+          provider: original.provider,
+          name: "Synthetic approval",
+          kind: "other",
+        };
+        let pending: AgentPermissionRequest[] = [];
+        const permissions = vi
+          .spyOn(session, "getPendingPermissions")
+          .mockImplementation(() => pending);
+        prepare.mockImplementationOnce(async () => {
+          pending = [request];
+          await emit({ type: "permission_requested", provider: original.provider, request });
+          expect(manager.hasPendingPermissions(agentId)).toBe(false);
+        });
+        const providerPermission = (await service.runOnce(created.id)).runs.at(-1)!;
+        expect(providerPermission).toMatchObject({ agentId, status: "failed" });
+        expect(providerPermission.error).toMatch(/waiting for permission/);
+        expect(startTurn).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(manager.hasPendingPermissions(agentId)).toBe(true));
+
+        pending = [];
+        await emit({
+          type: "permission_resolved",
+          provider: original.provider,
+          requestId: request.id,
+          resolution: { behavior: "deny" },
+        });
+        await vi.waitFor(() => expect(manager.hasPendingPermissions(agentId)).toBe(false));
+        permissions.mockRestore();
         prepare.mockRestore();
 
-        activeModel = original.config.model;
         const restoredMode = (await service.runOnce(created.id)).runs.at(-1)!;
         expectSuccess(restoredMode);
+        expect(restoredMode.agentId).toBe(agentId);
+        expect(restoredMode.workspaceId).toBe(resumed.workspaceId);
         expect(startTurn).toHaveBeenCalledTimes(1);
         startTurn.mockRestore();
 
