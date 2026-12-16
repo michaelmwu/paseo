@@ -32,6 +32,7 @@ export const ptBR: TranslationResources = {
     total: "{{total}} correspondências",
   },
   common: {
+    openRepository: "Abrir repositório",
     bottomSheetBackdrop: "Fundo do painel inferior",
     back: "Voltar",
     loading: "Carregando...",
@@ -40,6 +41,7 @@ export const ptBR: TranslationResources = {
       back: "Voltar",
       cancel: "Cancelar",
       close: "Fechar",
+      openFiles: "Abrir arquivos",
       copy: "Copiar",
       copyLine: "Copiar linha",
       dismiss: "Dispensar",
@@ -270,6 +272,7 @@ export const ptBR: TranslationResources = {
       removeReview: "Remover anexo de revisão",
     },
     errors: {
+      draftLoadFailed: "Não foi possível carregar o rascunho salvo.",
       removePluginCommandAttachments: "Remova os anexos para executar /{{command}}.",
       messageLookupFailed:
         "Não foi possível atualizar a conversa. A entrega ainda não foi confirmada. Reconecte e tente buscar a mensagem novamente.",

@@ -31,6 +31,7 @@ export const zhCN: TranslationResources = {
     total: "{{total}} 个匹配项",
   },
   common: {
+    openRepository: "打开仓库",
     bottomSheetBackdrop: "底部面板背景",
     back: "返回",
     loading: "加载中...",
@@ -39,6 +40,7 @@ export const zhCN: TranslationResources = {
       back: "返回",
       cancel: "取消",
       close: "关闭",
+      openFiles: "打开文件",
       copy: "复制",
       copyLine: "复制行",
       dismiss: "关闭",
@@ -267,6 +269,7 @@ export const zhCN: TranslationResources = {
       removeReview: "移除 review 附件",
     },
     errors: {
+      draftLoadFailed: "无法加载已保存的草稿。",
       removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       messageLookupFailed: "无法刷新对话。仍无法确认是否已送达。请重新连接后再次查找消息。",
       messageNotFound: "在可用历史记录中未找到此消息。仍无法确认是否已送达。",

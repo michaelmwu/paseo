@@ -3,7 +3,7 @@ import type { HostProjectListItem } from "@/projects/host-projects";
 import type { PendingWorkspaceDraftSetup } from "@/stores/workspace-draft-submission-store";
 
 interface NewWorkspaceBaseContextInput {
-  forkSetup: Pick<PendingWorkspaceDraftSetup, "sourceDirectory"> | null;
+  forkSetup: Pick<PendingWorkspaceDraftSetup, "sourceDirectory" | "fresh"> | null;
   selectedServerId: string;
   sourceServerId: string;
   selectedProject: Pick<HostProjectListItem, "viewKey"> | null;
@@ -15,6 +15,7 @@ export function resolveNewWorkspaceBaseContext(input: NewWorkspaceBaseContextInp
   const forkSetup = input.forkSetup;
   const matchesSource =
     forkSetup !== null &&
+    !forkSetup.fresh &&
     input.selectedProject !== null &&
     input.selectedServerId === input.sourceServerId &&
     input.selectedProject.viewKey === input.sourceProject?.viewKey;

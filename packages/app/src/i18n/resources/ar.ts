@@ -31,6 +31,7 @@ export const ar: TranslationResources = {
     total: "{{total}} تطابقات",
   },
   common: {
+    openRepository: "فتح المستودع",
     bottomSheetBackdrop: "خلفية اللوحة السفلية",
     back: "خلف",
     loading: "تحميل...",
@@ -39,6 +40,7 @@ export const ar: TranslationResources = {
       back: "خلف",
       cancel: "يلغي",
       close: "يغلق",
+      openFiles: "فتح الملفات",
       copy: "ينسخ",
       copyLine: "نسخ السطر",
       dismiss: "رفض",
@@ -268,6 +270,7 @@ export const ar: TranslationResources = {
       removeReview: "إزالة مرفق المراجعة",
     },
     errors: {
+      draftLoadFailed: "تعذر تحميل المسودة المحفوظة.",
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       messageLookupFailed:
         "تعذر تحديث المحادثة. لا يزال التسليم غير مؤكد. أعد الاتصال وحاول البحث عن الرسالة مرة أخرى.",
