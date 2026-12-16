@@ -2011,7 +2011,7 @@ function ComposerContentImpl({
     async (
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
-      forceSend?: boolean,
+      { forceSend, sendNow }: Pick<MessagePayload, "forceSend" | "sendNow"> = {},
     ) => {
       const result = await submitAgentInput({
         message: outgoingMessage,
@@ -2050,6 +2050,7 @@ function ComposerContentImpl({
             text: submitText,
             images: payload.images,
             attachments: payload.attachments,
+            sendNow,
             sendBehavior: appSettings.sendBehavior,
             activeTurnBehavior: appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
             activeTurnId:
@@ -2125,7 +2126,7 @@ function ComposerContentImpl({
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
       }
-      void sendMessageWithContent(payload.text, outgoingAttachments, payload.forceSend);
+      void sendMessageWithContent(payload.text, outgoingAttachments, payload);
     },
     [
       attachments,
@@ -2716,10 +2717,15 @@ function ComposerContentImpl({
   );
 
   const outboxList = useMemo(() => {
-    if (outboxItems.length === 0) return null;
+    // Direct sends already show their activity in the transcript. A second row here
+    // changes the transcript viewport when the host acknowledges the send.
+    const visibleItems = outboxItems.filter(
+      (item) => !(isConnected && item.status === "sending" && item.queuedOnHost === false),
+    );
+    if (visibleItems.length === 0) return null;
     return (
       <View style={styles.queueTrack}>
-        {outboxItems.map((item) => (
+        {visibleItems.map((item) => (
           <OutboxRow
             key={item.id}
             item={item}

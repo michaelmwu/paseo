@@ -71,10 +71,15 @@ export class SessionAuthorization {
           this.allows(promptAuthority) &&
           this.allows(requiredPermissionForInbound("fetch_agents_request"))
         );
+      case "grant_summary":
+        return this.allows(requiredPermissionForInbound("fetch_agents_request"));
       case "grant":
         return this.allows(promptAuthority);
       case "decide":
         return !command.approve || this.allows(promptAuthority);
+      case "revoke":
+        // Dropping a host policy can restore unattended delivery on a surviving grant.
+        return !command.keepConversationGrants || this.allows(promptAuthority);
       default:
         return true;
     }
