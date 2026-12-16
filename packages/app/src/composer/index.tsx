@@ -2717,10 +2717,15 @@ function ComposerContentImpl({
   );
 
   const outboxList = useMemo(() => {
-    if (outboxItems.length === 0) return null;
+    // Direct sends already show their activity in the transcript. A second row here
+    // changes the transcript viewport when the host acknowledges the send.
+    const visibleItems = outboxItems.filter(
+      (item) => !(isConnected && item.status === "sending" && item.queuedOnHost === false),
+    );
+    if (visibleItems.length === 0) return null;
     return (
       <View style={styles.queueTrack}>
-        {outboxItems.map((item) => (
+        {visibleItems.map((item) => (
           <OutboxRow
             key={item.id}
             item={item}
