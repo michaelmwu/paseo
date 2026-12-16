@@ -1362,8 +1362,28 @@ describe("ScheduleService", () => {
         const driftedMode = (await service.runOnce(created.id)).runs.at(-1)!;
         expect(driftedMode.error).toMatch(/settings changed/);
         await manager.setAgentMode(agentId, mode);
+
+        const session = manager.getAgent(agentId)?.session;
+        if (!session) throw new Error("Expected an active retained agent session");
+        const startTurn = vi.spyOn(session, "startTurn");
+        const prepare = vi.spyOn(
+          manager as unknown as { settleOpenRewind: () => Promise<void> },
+          "settleOpenRewind",
+        );
+        prepare.mockImplementationOnce(async () => {
+          await manager.setAgentMode(agentId, "bypassPermissions");
+        });
+        const changedDuringPrepare = (await service.runOnce(created.id)).runs.at(-1)!;
+        expect(changedDuringPrepare.status).toBe("failed");
+        expect(changedDuringPrepare.error).toMatch(/settings changed/);
+        expect(startTurn).not.toHaveBeenCalled();
+        prepare.mockRestore();
+
+        await manager.setAgentMode(agentId, mode);
         const restoredMode = (await service.runOnce(created.id)).runs.at(-1)!;
         expectSuccess(restoredMode);
+        expect(startTurn).toHaveBeenCalledTimes(1);
+        startTurn.mockRestore();
 
         const model = original.config.model ?? null;
         await manager.setAgentModel(agentId, "manually-changed-model");
