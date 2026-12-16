@@ -1,3 +1,5 @@
+import type { DesktopPresenceSample } from "@/desktop/electron/idle";
+
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 export const ACTIVITY_HEARTBEAT_THROTTLE_MS = 5_000;
 export const DESKTOP_IDLE_POLL_INTERVAL_MS = 5_000;
@@ -7,6 +9,9 @@ export interface HeartbeatPayload {
   focusedAgentId: string | null;
   focusedTerminalId: string | null;
   lastActivityAt: string;
+  lastInputAt?: string;
+  lastDeviceInputAt?: string;
+  clientTimeZone?: string;
   appVisible: boolean;
   appVisibilityChangedAt?: string;
 }
@@ -23,24 +28,30 @@ export interface ClientActivityTrackerInput {
   initialFocusedTerminalId: string | null;
   initialAppVisible: boolean;
   now: () => number;
+  getTimeZone?: () => string | undefined;
   onAppResumed?: (awayMs: number) => void;
 }
 
 export interface ClientActivityTracker {
   recordUserActivity(): void;
+  recordAppInput(): void;
   maybeSendImmediateHeartbeat(): void;
   setFocusedAgentId(id: string | null): void;
   setFocusedTerminalId(id: string | null): void;
   notifyAppVisibility(visible: boolean): { changed: boolean };
   notifySystemIdleMs(idleMs: number | null): void;
+  observeDesktopInput(sample: DesktopPresenceSample | null): void;
   sendHeartbeat(): void;
 }
 
 export function createClientActivityTracker(
   input: ClientActivityTrackerInput,
 ): ClientActivityTracker {
-  const { client, deviceType, now, onAppResumed } = input;
+  const { client, deviceType, now, getTimeZone, onAppResumed } = input;
   let lastActivityAtMs = now();
+  let lastInput: Pick<HeartbeatPayload, "lastInputAt" | "lastDeviceInputAt" | "clientTimeZone"> =
+    {};
+  let previousDesktopSample: DesktopPresenceSample | null = null;
   let appVisible = input.initialAppVisible;
   let appVisibilityChangedAtMs = now();
   let backgroundedAtMs: number | null = appVisible ? null : now();
@@ -55,6 +66,7 @@ export function createClientActivityTracker(
       focusedAgentId,
       focusedTerminalId,
       lastActivityAt: new Date(lastActivityAtMs).toISOString(),
+      ...lastInput,
       appVisible,
       appVisibilityChangedAt: new Date(appVisibilityChangedAtMs).toISOString(),
     });
@@ -74,6 +86,16 @@ export function createClientActivityTracker(
 
   return {
     recordUserActivity,
+    recordAppInput() {
+      if (!appVisible) return;
+      recordUserActivity();
+      lastInput = {
+        ...lastInput,
+        lastInputAt: new Date(lastActivityAtMs).toISOString(),
+        clientTimeZone: getTimeZone?.(),
+      };
+      maybeSendImmediateHeartbeat();
+    },
     maybeSendImmediateHeartbeat,
     setFocusedAgentId(id) {
       if (focusedAgentId === id) return;
@@ -109,6 +131,36 @@ export function createClientActivityTracker(
       if (systemLastActivityAtMs > lastActivityAtMs) {
         lastActivityAtMs = systemLastActivityAtMs;
       }
+    },
+    observeDesktopInput(sample) {
+      const previous = previousDesktopSample;
+      previousDesktopSample =
+        sample && (sample.state === "active" || sample.state === "idle") ? sample : null;
+      if (
+        !previousDesktopSample ||
+        !previous ||
+        !sample ||
+        previous.powerEpoch !== sample.powerEpoch
+      ) {
+        return;
+      }
+      const sampleGap = sample.sampledAtMs - previous.sampledAtMs;
+      // Electron reports whole idle seconds. Use the oldest possible input in
+      // the bucket. Require a counter reset and new input between samples.
+      // Some backends leave the counter at zero even without real input.
+      const inputAt = sample.sampledAtMs - sample.idleMs - 999;
+      if (
+        sampleGap > 2 * DESKTOP_IDLE_POLL_INTERVAL_MS ||
+        sample.idleMs >= previous.idleMs ||
+        inputAt <= previous.sampledAtMs
+      ) {
+        return;
+      }
+      lastInput.lastDeviceInputAt = new Date(inputAt).toISOString();
+      if (!lastInput.lastInputAt || inputAt >= Date.parse(lastInput.lastInputAt)) {
+        lastInput.clientTimeZone = getTimeZone?.();
+      }
+      maybeSendImmediateHeartbeat();
     },
     sendHeartbeat,
   };

@@ -78,6 +78,20 @@ function getQuestionInputPlaceholder({
   );
 }
 
+function questionSubmitLabel(isChatDelivered: boolean, t: ReturnType<typeof useTranslation>["t"]) {
+  return t(isChatDelivered ? "message.question.sendToChat" : "message.question.submit");
+}
+
+function ChatDeliveryNotice({ visible }: { visible: boolean }) {
+  const { t } = useTranslation();
+  if (!visible) return null;
+  return (
+    <Text testID="question-form-chat-delivery-warning" style={styles.deliveryWarning}>
+      {t("message.question.chatDeliveryWarning")}
+    </Text>
+  );
+}
+
 interface QuestionOptionRowProps {
   qIndex: number;
   optIndex: number;
@@ -307,6 +321,7 @@ interface QuestionOtherInputProps {
   value: string;
   placeholder: string;
   isResponding: boolean;
+  isSecret: boolean;
   onChange: (qIndex: number, text: string) => void;
   onSubmit: () => void;
 }
@@ -318,6 +333,7 @@ function QuestionOtherInput({
   value,
   placeholder,
   isResponding,
+  isSecret,
   onChange,
   onSubmit,
 }: QuestionOtherInputProps) {
@@ -336,6 +352,7 @@ function QuestionOtherInput({
       onChangeText={handleChange}
       onSubmitEditing={onSubmit}
       editable={!isResponding}
+      secureTextEntry={isSecret}
       blurOnSubmit={false}
     />
   );
@@ -373,6 +390,9 @@ export function QuestionFormCard({
     () => parseQuestionFormQuestions(permission.request.input),
     [permission.request.input],
   );
+  const isChatDelivered =
+    permission.request.provider === "codex" &&
+    permission.request.name === "request_user_input_async";
 
   const [selections, setSelections] = useState<Record<number, Set<number>>>({});
   const [otherTexts, setOtherTexts] = useState<Record<number, string>>({});
@@ -512,7 +532,7 @@ export function QuestionFormCard({
   const pendingAction = isResponding ? respondingAction : null;
   const primaryDisabled = isResponding || (isLastQuestion ? !allAnswered : !activeQuestionAnswered);
   const primaryActionLabel = isLastQuestion
-    ? t("message.question.submit")
+    ? questionSubmitLabel(isChatDelivered, t)
     : t("message.question.next");
   const submitButtonStyle = useCallback(
     ({ pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
@@ -596,6 +616,8 @@ export function QuestionFormCard({
             </View>
           </View>
 
+          <ChatDeliveryNotice visible={isChatDelivered} />
+
           {activeQuestion ? (
             <View key={activeQuestion.question} style={styles.questionBlock}>
               {activeQuestion.options.length > 0 ? (
@@ -626,6 +648,7 @@ export function QuestionFormCard({
                     otherPlaceholder: t("message.question.otherPlaceholder"),
                   })}
                   isResponding={isResponding}
+                  isSecret={activeQuestion.isSecret}
                   onChange={setOtherText}
                   onSubmit={handlePrimaryAction}
                 />
@@ -705,6 +728,11 @@ const styles = StyleSheet.create((theme) => ({
   },
   questionText: {
     flex: 1,
+  },
+  deliveryWarning: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    paddingHorizontal: theme.spacing[3],
   },
   optionsWrap: {
     gap: theme.spacing[1],

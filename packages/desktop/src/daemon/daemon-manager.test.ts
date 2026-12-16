@@ -9,6 +9,7 @@ import { ExternalCliCommandError } from "./cli/external";
 import {
   createDaemonCommandHandlers,
   keepsTerminalsOnStop,
+  registerDaemonManager,
   stopCapturedDaemon,
   type DesktopDaemonStopReason,
 } from "./daemon-manager";
@@ -43,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   logError: vi.fn(),
   appLogPath: "",
   getElectronLogFile: vi.fn(),
+  onPowerEvent: vi.fn<(event: string, handler: () => void) => void>(),
 }));
 
 vi.mock("electron", () => ({
@@ -54,7 +56,11 @@ vi.mock("electron", () => ({
   autoUpdater: undefined,
   BrowserWindow: { getAllWindows: vi.fn(() => []) },
   ipcMain: { handle: vi.fn() },
-  powerMonitor: { getSystemIdleTime: vi.fn(() => 0) },
+  powerMonitor: {
+    getSystemIdleTime: vi.fn(() => 0),
+    getSystemIdleState: vi.fn(() => "active"),
+    on: mocks.onPowerEvent,
+  },
 }));
 
 vi.mock("electron-log/main", () => ({
@@ -398,4 +404,15 @@ describe("desktop stops and terminals", () => {
       rmSync(tempHome, { recursive: true, force: true });
     }
   });
+});
+
+it("exposes desktop samples and resets the sampling epoch on power events", () => {
+  registerDaemonManager();
+  const handler = createDaemonCommandHandlers().desktop_get_presence_sample;
+  const initial = handler();
+  expect(initial).toMatchObject({ idleMs: 0, state: "active", powerEpoch: 0 });
+  const resume = mocks.onPowerEvent.mock.calls.find(([event]) => event === "resume");
+  expect(resume).toBeDefined();
+  resume?.[1]();
+  expect(handler()).toMatchObject({ powerEpoch: 1 });
 });
