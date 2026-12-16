@@ -230,6 +230,33 @@ describe("command center tabs", () => {
     expect(listed("projects", "/src/billing", { projects: scoped })).toEqual([]);
     scoped[0].run?.();
     expect(revealed[0].hosts.map((placement) => placement.serverId)).toEqual(["laptop"]);
+    expect(listed("projects", "Paymetns", { projects })).toEqual([
+      desktop,
+      laptop,
+      "project:other",
+    ]);
+    expect(listed("projects", "Paymetns", { projects: scoped })).toEqual([laptop]);
+    expect(listed("projects", "/dev/chekcout", { projects })).toEqual([]);
+    expect(listed("projects", "chekcout", { projects })).toEqual([]);
+  });
+
+  it("puts local typo matches after strong results", () => {
+    const exact = workspace("paymetns-exact", { title: "Paymetns" });
+    const prefix = workspace("paymetns-prefix", { title: "Paymetns pipeline" });
+    const substring = workspace("paymetns-substring", { title: "Old multipaymetns" });
+    const typo = workspace("typo-payments", { title: "Payments" });
+    const rows = listed("workspaces", "paymetns", {
+      extraWorkspaces: [typo, substring, prefix, exact],
+    });
+    const strong = listed("workspaces", "paymetns", {
+      extraWorkspaces: [substring, prefix, exact],
+    });
+    expect(
+      rows.filter((row) => [exact.id, prefix.id, substring.id, typo.id].includes(row)),
+    ).toEqual([
+      ...strong.filter((row) => [exact.id, prefix.id, substring.id].includes(row)),
+      typo.id,
+    ]);
   });
 
   it("All leads with the three most recent workspaces, then actions, before a query", () => {
