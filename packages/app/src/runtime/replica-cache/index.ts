@@ -144,6 +144,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     ...TimelineItemBaseShape,
     kind: z.literal("assistant_message"),
     messageId: z.string().optional(),
+    quotaResetAt: z.string().optional(),
     turnMetrics: z.array(AgentMetricSchema).optional(),
     text: z.string(),
     // Reject old caches containing display fragments; refetch the complete source text.
@@ -560,6 +561,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.turnMetrics ? { turnMetrics: item.turnMetrics } : {}),
+        ...(item.quotaResetAt ? { quotaResetAt: item.quotaResetAt } : {}),
         text: item.text,
       };
     case "thought":
@@ -692,6 +694,7 @@ function deserializeBuiltinTimelineItem(
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.turnMetrics ? { turnMetrics: item.turnMetrics } : {}),
+        quotaResetAt: item.quotaResetAt,
         text: item.text,
       };
     case "thought":

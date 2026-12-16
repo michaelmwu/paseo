@@ -34,6 +34,7 @@ export const ScheduleCreateRequestSchema = z.object({
   maxRuns: z.number().int().positive().optional(),
   expiresAt: z.string().optional(),
   runOnCreate: z.boolean().optional(),
+  quotaResetMessageId: z.guid().optional(),
 });
 
 export const ScheduleListRequestSchema = z.object({
