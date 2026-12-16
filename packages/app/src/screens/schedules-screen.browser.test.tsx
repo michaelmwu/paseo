@@ -135,6 +135,11 @@ test("searches schedules in the selected host and status", async () => {
   await search.fill("  DIGEST orchard ");
   await expect.element(digest).toBeVisible();
   await expect.element(backup).not.toBeInTheDocument();
+  await search.fill("dgi");
+  await expect.element(empty).toBeVisible();
+  await search.fill("  DGIEST sumarize ");
+  await expect.element(digest).toBeVisible();
+  await expect.element(backup).not.toBeInTheDocument();
   await page.screenshot({ path: ".vitest-screenshots/schedules-desktop-matches.png" });
 
   const hostFilter = page.getByTestId("schedules-host-filter-trigger");
@@ -160,7 +165,9 @@ test("searches schedules in the selected host and status", async () => {
   await empty.getByRole("button", { name: "Clear search" }).click();
   await expect.element(search).toHaveValue("");
   await expect.element(backup).toBeVisible();
-  await search.fill("summarize");
+  await search.fill("summarizr");
+  await expect.element(digest).toBeVisible();
+  await expect.element(backup).not.toBeInTheDocument();
   await page.getByTestId("schedules-search-clear").click();
   await expect.element(backup).toBeVisible();
 });

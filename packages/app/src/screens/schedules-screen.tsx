@@ -36,6 +36,7 @@ import {
   type ScheduleBucket,
   type ScheduleTargetAgent,
 } from "@/schedules/schedule-derivation";
+import { matchesScheduleSearchTerm } from "@/schedules/schedule-search";
 import { resolveSchedulesScreenBodyState } from "./schedules-screen-state";
 import {
   buildProjectNameByCwd,
@@ -172,7 +173,7 @@ function SchedulesScreenContent(): ReactElement {
           schedule.target.type === "new-agent" ? schedule.target.config.cwd : null,
         ].map((field) => field?.toLowerCase() ?? "");
         for (const term of searchTerms) {
-          if (!fields.some((field) => field.includes(term))) return false;
+          if (!matchesScheduleSearchTerm(fields, term)) return false;
         }
         return true;
       })
