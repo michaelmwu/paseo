@@ -93,6 +93,9 @@ export const en = {
       modelPlaceholder: "Search models...",
       profilePlaceholder: "Search profiles...",
       themePlaceholder: "Search themes...",
+      projectPlaceholder: "Search projects...",
+      hostScope: "Host",
+      allHosts: "All hosts",
       workspacePlaceholder: "Search workspaces...",
       actionPlaceholder: "Search actions...",
       messagePlaceholder: "Search messages...",
@@ -124,6 +127,7 @@ export const en = {
       tabs: {
         all: "All",
         workspaces: "Workspaces",
+        projects: "Projects",
         archived: "Archived",
         messages: "Messages",
         actions: "Actions",
