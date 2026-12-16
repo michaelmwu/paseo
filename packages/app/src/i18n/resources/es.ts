@@ -32,6 +32,7 @@ export const es: TranslationResources = {
     total: "{{total}} coincidencias",
   },
   common: {
+    openRepository: "Abrir repositorio",
     bottomSheetBackdrop: "Fondo del panel inferior",
     back: "Atrás",
     loading: "Cargando...",
@@ -40,6 +41,7 @@ export const es: TranslationResources = {
       back: "Atrás",
       cancel: "Cancelar",
       close: "Cerrar",
+      openFiles: "Abrir archivos",
       copy: "Copiar",
       copyLine: "Copiar línea",
       dismiss: "Despedir",
@@ -96,6 +98,9 @@ export const es: TranslationResources = {
       modelPlaceholder: "Buscar modelos...",
       profilePlaceholder: "Buscar perfiles...",
       themePlaceholder: "Buscar temas...",
+      projectPlaceholder: "Buscar proyectos...",
+      hostScope: "Host",
+      allHosts: "Todos los hosts",
       workspacePlaceholder: "Buscar espacios de trabajo...",
       actionPlaceholder: "Buscar acciones...",
       messagePlaceholder: "Buscar mensajes...",
@@ -128,6 +133,7 @@ export const es: TranslationResources = {
       tabs: {
         all: "Todo",
         workspaces: "Espacios de trabajo",
+        projects: "Proyectos",
         archived: "Archivados",
         messages: "Mensajes",
         actions: "Acciones",
@@ -266,6 +272,7 @@ export const es: TranslationResources = {
       removeReview: "Eliminar archivo adjunto de reseña",
     },
     errors: {
+      draftLoadFailed: "No se pudo cargar el borrador guardado.",
       removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       messageLookupFailed:
         "No se pudo actualizar la conversación. La entrega sigue sin confirmarse. Vuelve a conectarte e intenta buscar el mensaje de nuevo.",
@@ -273,6 +280,8 @@ export const es: TranslationResources = {
         "No se encontró este mensaje en el historial disponible. La entrega sigue sin confirmarse.",
       failedToSend: "No se pudo enviar el mensaje",
       failedToCreateAgent: "No se pudo crear el agente",
+      creationOutcomeUnknown:
+        "El inicio anterior podría seguir en curso. Revisa tus espacios de trabajo y agentes antes de iniciar otro.",
       noHostSelected: "Ningún anfitrión seleccionado",
       initialPromptRequired: "Se requiere aviso inicial",
       alreadyLoading: "Ya cargando",

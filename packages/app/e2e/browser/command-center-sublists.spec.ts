@@ -64,11 +64,12 @@ test("Switch model and Search files sub-lists keep top-level search clean and qu
     const panel = await openCommandCenter(page);
     const searchInput = panel.getByRole("textbox");
 
-    await test.step("top-level Cmd+K lists All, Workspaces, Archived, Actions and never mixes models or files", async () => {
+    await test.step("top-level Cmd+K offers root tabs and never mixes models or files", async () => {
       await expectCommandCenterTab(panel, "All");
       await expectCommandCenterTabs(panel, [
         "All",
         "Workspaces",
+        "Projects",
         "Archived",
         "Messages",
         "Actions",

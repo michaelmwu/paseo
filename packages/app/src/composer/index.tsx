@@ -1450,6 +1450,7 @@ function ComposerContentImpl({
     completeSubmit,
     resetSuppression,
   } = composerWorkspaceAttachment.useBinding({
+    scopeKeys: attachmentScopeKeys,
     normalAttachments: attachments,
     workspaceAttachments,
     onOpenWorkspaceAttachment,
@@ -2089,10 +2090,13 @@ function ComposerContentImpl({
         },
         failedToSendMessage: t("composer.errors.failedToSend"),
       });
-      completeSubmit({
-        result,
-        outgoingAttachments,
-      });
+      // Preserve-and-lock callers own cleanup, including context kept for a newer draft.
+      if (submitBehavior !== "preserve-and-lock") {
+        completeSubmit({
+          result,
+          outgoingAttachments,
+        });
+      }
     },
     [
       setSendError,

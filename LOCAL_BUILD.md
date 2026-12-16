@@ -1,4 +1,49 @@
-# Personal Linux Paseo v0.21.5 — connected-host activity summaries
+# Personal Linux Paseo v0.21.5 — Projects, workspace menus, and schedules
+
+The base of this Linux x64 build is the previously verified personal commit
+`63947b488e76482dde1de60d904777c60466d5c4`, on release `64cadf189b75995e11d61016ea9b2ec940967a97`.
+Keep the entire previous inventory, including connected-host review head
+`f1f5b74d129ce51182441f10dd3d2d2063fd75ba` and Claude quota resume.
+
+## Additional personal patch pins
+
+Apply the following leaf diffs in order. Do not pull in the other commits on their source branches.
+
+| Fork PR                                                                                                | Exact leaf revisions, in order                                                         | Purpose                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [#67](https://github.com/michaelmwu/paseo/pull/67)                                                     | `41836e76ab3de328d1cf67a99c55cf2673d4c04f`, `62b528e872bccc33ba044f73799ce64174a6d6cf` | Projects tab, host scope, and web menu stacking. The Archived test retains the personal Messages tab.                                                              |
+| [#69](https://github.com/michaelmwu/paseo/pull/69)                                                     | `6aa2e4e6ee87c1cbe78735374f283c3dcdd1a70d`, `a76386e8bc0603c0c54580d37f24b4839aff7368` | Schedule search and Chromium coverage.                                                                                                                             |
+| [#70](https://github.com/michaelmwu/paseo/pull/70)                                                     | `4612a0ae4b2c262d8a95083927fc159379faaf55`                                             | Desktop workspace menu parity. The later PR commit only attaches source-branch screenshots; use fresh Linux evidence.                                              |
+| [#71](https://github.com/michaelmwu/paseo/pull/71)                                                     | `77a6eaa36c5aad6af6a75e6dffd1da01cfc58ee3`                                             | Each run: fresh workspace and agent, retained workspace with a fresh agent, or retained workspace and agent.                                                       |
+| Cmd+K typo tolerance                                                                                   | `a0cc76e3ae2a9d08b83db74ef3230f75bf7161d8`                                             | Follow-up to #67 at `62b528e872bccc33ba044f73799ce64174a6d6cf`; append one-edit name matches after exact results without relaxing path/ref searches or host scope. |
+| [#65](https://github.com/michaelmwu/paseo/pull/65), [#66](https://github.com/michaelmwu/paseo/pull/66) | `cb44173b242dd2e357d86e0e1f5c72c7c3d83854`, `b5ef38866d42a958baac3a582be6b1f51b2d99eb` | Compatible test-only fixtures for Projects and causal rollback; preserve the personal Projects link mock.                                                          |
+
+Explicitly exclude [#68](https://github.com/michaelmwu/paseo/pull/68), the proposed plugin footer icons. No plugin or lockfile changes. No macOS base changes. No install, daemon replacement, or live schedule edits.
+
+The Cmd+K leaf was verified from `michaelmwu/paseo:feat/v0215-command-center-typos`, with the pinned #67 head as its parent. The renderer-only change does not invalidate the daemon or CLI outputs.
+
+## Current Linux x64 artifacts
+
+Build root: `/home/michaelmwu/dev/paseo-personal-v0.21.5-projects-schedules`. The daemon and CLI use the frozen v0.21.5 lockfile (SHA-256 `f13adb39246b00b3ab71129d61c30a1684b23648d1c26d964ccfe6bffd25e40b`) with Node 22.23.1 and npm 10.9.8. Directory digests hash sorted relative-path file checksums.
+
+| Artifact relative to the build root              | SHA-256                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------ |
+| `packages/server/dist`                           | `404fb9c3396f02f24dcbe2dbfc0e3d7861a860089721d3ef8b8a239796606151` |
+| `packages/cli/dist`                              | `21b9b797d01a0e5c37ddeef0fc14274e4f3d11ed588a5163f60b581f9b11e680` |
+| `packages/app/.dev/personal-linux-web`           | `15265f6adc403e2e16a5598efcc19c887f5851b99a98036ce76998608fb32d9d` |
+| `packages/desktop/release/Paseo-x86_64.AppImage` | `3d89aaacf4c91a6f58b2a489f324abd7e14fc797f4ba1df6742e4fddc9f7c49e` |
+
+The AppImage contains a separately exported Electron renderer. Real packaged Linux x64 smoke passed under Xvfb: daemon cold start, renderer and preload, built-in startup, bundled CLI status, synthetic terminal, and isolated shutdown. No artifact was uploaded or installed. The multi-target packager was terminated after the AppImage completed; the `.deb` was not produced and the truncated tarball was moved to `packages/desktop/.dev/interrupted-Paseo-0.21.5-x64.tar.gz.partial`. Do not distribute the partial file.
+
+### Checks on the integrated stack
+
+- Frozen offline install with postinstall; server, CLI, audio, desktop main, matching web export, web size, formatting, lint and full workspace typecheck passed. Refreshed app typecheck and focused lint passed after the typo patch.
+- 106 targeted schedule and archive tests and two schedule RPC schema tests passed. Tests exercise all three run policies, quota resume, restart, collision handling and policy edits. The exact protected-relay activity-summary test still passed.
+- 59 app unit tests, Schedule search Chromium, and the causal rollback Chromium fixture passed. The typo pass reran 57 Command Center tests (some overlap). The 5,000-workspace/15,000-agent synthetic benchmark measured 543 ms versus 647 ms mean across five queries on this busy host; this is not interactive latency.
+- Four packaged-web Playwright scenarios passed: typo-tolerant Projects and workspace search scoped to a host, Archived navigation with Projects and Messages tabs, inactive-workspace import via the desktop menus, and creation/editing of schedule reuse. Evidence reruns used the same web export.
+- [Projects typo and host scope](docs/qa-evidence/linux-v0.21.5-projects-schedules/project-typo-mac-host.png), [schedule search](docs/qa-evidence/linux-v0.21.5-projects-schedules/schedules-desktop-matches.png), [desktop context menu](docs/qa-evidence/linux-v0.21.5-projects-schedules/workspace-row-right-click.png), [Each run modes](docs/qa-evidence/linux-v0.21.5-projects-schedules/schedule-each-run.png). These screenshots use synthetic fixtures. No live schedule, service, plugin config, or saved profile was edited.
+
+## Previous verified build — connected-host activity summaries
 
 This is a local-only artifact build. Its release base is `64cadf189b75995e11d61016ea9b2ec940967a97` (v0.21.5). The input personal head is `263bd789a46f57a00c170ec5c829668d9d160503` from fork #59. This manifest's inventory below lists the original feature order; source pins are not independent cherry-pick instructions.
 

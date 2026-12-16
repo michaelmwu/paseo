@@ -32,6 +32,7 @@ export const ru: TranslationResources = {
     total: "Совпадений: {{total}}",
   },
   common: {
+    openRepository: "Открыть репозиторий",
     bottomSheetBackdrop: "Фон нижней панели",
     back: "Назад",
     loading: "Загрузка...",
@@ -40,6 +41,7 @@ export const ru: TranslationResources = {
       back: "Назад",
       cancel: "Отмена",
       close: "Закрыть",
+      openFiles: "Открыть файлы",
       copy: "Копировать",
       copyLine: "Копировать строку",
       dismiss: "Отклонить",
@@ -96,6 +98,9 @@ export const ru: TranslationResources = {
       modelPlaceholder: "Поиск моделей...",
       profilePlaceholder: "Поиск профилей...",
       themePlaceholder: "Поиск тем...",
+      projectPlaceholder: "Поиск проектов...",
+      hostScope: "Хост",
+      allHosts: "Все хосты",
       workspacePlaceholder: "Поиск рабочих пространств...",
       actionPlaceholder: "Поиск действий...",
       messagePlaceholder: "Поиск по сообщениям...",
@@ -128,6 +133,7 @@ export const ru: TranslationResources = {
       tabs: {
         all: "Все",
         workspaces: "Рабочие пространства",
+        projects: "Проекты",
         archived: "Архив",
         messages: "Сообщения",
         actions: "Действия",
@@ -266,6 +272,7 @@ export const ru: TranslationResources = {
       removeReview: "Удалить вложение проверки",
     },
     errors: {
+      draftLoadFailed: "Не удалось загрузить сохранённый черновик.",
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       messageLookupFailed:
         "Не удалось обновить разговор. Доставка ещё не подтверждена. Подключитесь снова и повторите поиск сообщения.",
@@ -273,6 +280,8 @@ export const ru: TranslationResources = {
         "Не удалось найти сообщение в доступной истории. Доставка ещё не подтверждена.",
       failedToSend: "Не удалось отправить сообщение",
       failedToCreateAgent: "Не удалось создать агента.",
+      creationOutcomeUnknown:
+        "Предыдущий запуск может всё ещё выполняться. Проверьте рабочие пространства и агентов, прежде чем запускать снова.",
       noHostSelected: "Хост не выбран",
       initialPromptRequired: "Необходим инициализирующий промпт",
       alreadyLoading: "Уже загружается",

@@ -31,6 +31,7 @@ export const ar: TranslationResources = {
     total: "{{total}} تطابقات",
   },
   common: {
+    openRepository: "فتح المستودع",
     bottomSheetBackdrop: "خلفية اللوحة السفلية",
     back: "خلف",
     loading: "تحميل...",
@@ -39,6 +40,7 @@ export const ar: TranslationResources = {
       back: "خلف",
       cancel: "يلغي",
       close: "يغلق",
+      openFiles: "فتح الملفات",
       copy: "ينسخ",
       copyLine: "نسخ السطر",
       dismiss: "رفض",
@@ -95,6 +97,9 @@ export const ar: TranslationResources = {
       modelPlaceholder: "البحث في النماذج...",
       profilePlaceholder: "البحث في الملفات الشخصية...",
       themePlaceholder: "البحث في السمات...",
+      projectPlaceholder: "البحث عن المشاريع...",
+      hostScope: "المضيف",
+      allHosts: "كل المضيفين",
       workspacePlaceholder: "البحث في مساحات العمل...",
       actionPlaceholder: "البحث في الإجراءات...",
       messagePlaceholder: "ابحث في الرسائل...",
@@ -126,6 +131,7 @@ export const ar: TranslationResources = {
       tabs: {
         all: "الكل",
         workspaces: "مساحات العمل",
+        projects: "المشاريع",
         archived: "المؤرشفة",
         messages: "الرسائل",
         actions: "الإجراءات",
@@ -264,12 +270,15 @@ export const ar: TranslationResources = {
       removeReview: "إزالة مرفق المراجعة",
     },
     errors: {
+      draftLoadFailed: "تعذر تحميل المسودة المحفوظة.",
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       messageLookupFailed:
         "تعذر تحديث المحادثة. لا يزال التسليم غير مؤكد. أعد الاتصال وحاول البحث عن الرسالة مرة أخرى.",
       messageNotFound: "تعذر العثور على هذه الرسالة في السجل المتاح. لا يزال التسليم غير مؤكد.",
       failedToSend: "فشل في إرسال الرسالة",
       failedToCreateAgent: "فشل في إنشاء الوكيل",
+      creationOutcomeUnknown:
+        "قد تكون عملية البدء السابقة لا تزال جارية. تحقق من مساحات العمل والوكلاء قبل بدء عملية أخرى.",
       noHostSelected: "لم يتم تحديد مضيف",
       initialPromptRequired: "مطلوب موجه الأولي",
       alreadyLoading: "جارٍ التحميل بالفعل",
