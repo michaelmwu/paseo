@@ -29,6 +29,7 @@ export const en = {
     total: "{{total}} matches",
   },
   common: {
+    openRepository: "Open repository",
     bottomSheetBackdrop: "Bottom sheet backdrop",
     back: "Back",
     loading: "Loading...",
@@ -37,6 +38,7 @@ export const en = {
       back: "Back",
       cancel: "Cancel",
       close: "Close",
+      openFiles: "Open Files",
       copy: "Copy",
       copyLine: "Copy line",
       dismiss: "Dismiss",
@@ -266,6 +268,7 @@ export const en = {
       removeReview: "Remove review attachment",
     },
     errors: {
+      draftLoadFailed: "Could not load the saved draft.",
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       messageLookupFailed:
         "Could not refresh the conversation. Delivery is still unconfirmed. Reconnect and try finding the message again.",
@@ -273,6 +276,8 @@ export const en = {
         "Could not find this message in the available history. Delivery is still unconfirmed.",
       failedToSend: "Failed to send message",
       failedToCreateAgent: "Failed to create agent",
+      creationOutcomeUnknown:
+        "The previous start may still be running. Check your workspaces and agents before starting another.",
       noHostSelected: "No host selected",
       initialPromptRequired: "Initial prompt is required",
       alreadyLoading: "Already loading",
