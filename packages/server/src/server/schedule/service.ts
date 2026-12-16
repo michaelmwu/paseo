@@ -44,18 +44,25 @@ function settingsKey(value: unknown): string {
     .digest("hex");
 }
 
-function effectiveAgentSettingsKey(agent: ManagedAgent): string {
+function agentSettingsKey(agent: ManagedAgent, model: string | null): string {
   return settingsKey({
     provider: agent.provider,
     cwd: agent.cwd,
     mode: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null,
-    // Provider discovery can update runtimeInfo.model during a turn without changing the selection.
-    model: agent.config.model ?? null,
+    model,
     thinking: agent.runtimeInfo?.thinkingOptionId ?? agent.config.thinkingOptionId ?? null,
     options: agent.effectiveOptions ?? agent.config.providerOptions ?? {},
     toolPolicy: agent.config.toolPolicy ?? null,
   });
 }
+
+function effectiveAgentSettingsKey(agent: ManagedAgent): string {
+  // Provider discovery can update runtimeInfo.model without changing the selection.
+  return `v2:${agentSettingsKey(agent, agent.config.model ?? null)}`;
+}
+
+const RETAINED_SETTINGS_CHANGED =
+  "Schedule-owned agent settings changed. Restore its model and approval settings or archive the agent.";
 
 function retainsWorkspace(config: NewAgentConfig): boolean {
   return config.sessionPolicy === "shared-workspace" || config.sessionPolicy === "shared-agent";
@@ -289,6 +296,7 @@ type ScheduleAgentManager = Pick<
     AgentManager,
     | "createAgentFromRecord"
     | "getRegisteredProviderIds"
+    | "resolveDefaultModelId"
     | "getLatestTimelineItem"
     | "resumeAgentFromPersistence"
     | "runAgent"
@@ -1298,7 +1306,13 @@ export class ScheduleService {
       }
 
       const promptStart = retainWorkspace
-        ? await this.retainedPromptStart(schedule.id, workspace.workspaceId, agentId, runtimeKey)
+        ? await this.retainedPromptStart(
+            schedule.id,
+            workspace.workspaceId,
+            agentId,
+            config.model,
+            runtimeKey,
+          )
         : undefined;
       return await this.runScheduledAgent(agentId, schedule.prompt, promptStart);
     } finally {
@@ -1386,6 +1400,7 @@ export class ScheduleService {
     scheduleId: string,
     workspaceId: string,
     agentId: string,
+    configuredModel: string | undefined,
     runtimeKey?: string,
   ): Promise<ForegroundPromptStart> {
     const workspace = await this.getRetainedWorkspace(workspaceId);
@@ -1394,16 +1409,27 @@ export class ScheduleService {
     const record = await this.requireOwnedAgent(scheduleId, workspaceId, agentId);
     if (record.archivedAt) throw new Error("Schedule-owned agent was archived before dispatch");
     this.assertRetainedAgentIdle(agentId);
+    const agent = this.agentManager.getAgent(agentId);
+    if (!agent || agent.workspaceId !== workspaceId) throw new Error(RETAINED_SETTINGS_CHANGED);
+    const expectedKey = effectiveAgentSettingsKey(agent);
+    if (runtimeKey !== expectedKey) {
+      await this.upgradeRetainedSettingsKey({
+        scheduleId,
+        workspaceId,
+        agent,
+        configuredModel,
+        runtimeKey,
+        expectedKey,
+      });
+    }
     const validateSettings = () => {
-      const agent = this.agentManager.getAgent(agentId);
+      const currentAgent = this.agentManager.getAgent(agentId);
       if (
-        !agent ||
-        agent.workspaceId !== workspaceId ||
-        effectiveAgentSettingsKey(agent) !== runtimeKey
+        !currentAgent ||
+        currentAgent.workspaceId !== workspaceId ||
+        effectiveAgentSettingsKey(currentAgent) !== expectedKey
       ) {
-        throw new Error(
-          "Schedule-owned agent settings changed. Restore its model and approval settings or archive the agent.",
-        );
+        throw new Error(RETAINED_SETTINGS_CHANGED);
       }
       if (this.agentManager.hasPendingPermissions(agentId)) {
         throw new Error(`Schedule-owned agent ${agentId} is waiting for permission`);
@@ -1411,6 +1437,46 @@ export class ScheduleService {
     };
     validateSettings();
     return new ForegroundPromptStart(agentId, undefined, undefined, validateSettings);
+  }
+
+  private async upgradeRetainedSettingsKey({
+    scheduleId,
+    workspaceId,
+    agent,
+    configuredModel,
+    runtimeKey,
+    expectedKey,
+  }: {
+    scheduleId: string;
+    workspaceId: string;
+    agent: ManagedAgent;
+    configuredModel: string | undefined;
+    runtimeKey: string | undefined;
+    expectedKey: string;
+  }): Promise<void> {
+    const model = agent.config.model ?? null;
+    // An old hash can prove the resolved model and other settings, but only the unchanged
+    // schedule configuration can prove the original configured model.
+    const legacyKey = agentSettingsKey(agent, agent.runtimeInfo?.model ?? model);
+    if (runtimeKey !== agentSettingsKey(agent, model) && runtimeKey !== legacyKey) {
+      throw new Error(RETAINED_SETTINGS_CHANGED);
+    }
+    const selection = configuredModel?.trim();
+    const expectedModel =
+      selection && selection !== "default"
+        ? selection
+        : await this.agentManager.resolveDefaultModelId(agent);
+    if (model !== (expectedModel ?? null)) throw new Error(RETAINED_SETTINGS_CHANGED);
+    await this.updateRetainedSession(scheduleId, (session) => {
+      if (
+        session.agentId !== agent.id ||
+        session.workspaceId !== workspaceId ||
+        session.runtimeKey !== runtimeKey
+      ) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      return { ...session, runtimeKey: expectedKey };
+    });
   }
 
   private async requireOwnedAgent(scheduleId: string, workspaceId: string, agentId: string) {

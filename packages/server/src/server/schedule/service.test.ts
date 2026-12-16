@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
-import { AgentManager } from "../agent/agent-manager.js";
+import { AgentManager, type ManagedAgent } from "../agent/agent-manager.js";
 import { AgentStorage } from "../agent/agent-storage.js";
 import { createAgentCommand } from "../agent/create-agent/create.js";
 import type {
@@ -38,7 +39,7 @@ import {
   ScheduleTargetGoneError,
   type ScheduleServiceOptions,
 } from "./service.js";
-import { ScheduleStore } from "./store.js";
+import { canonicalize, ScheduleStore } from "./store.js";
 import { ForegroundPromptStart } from "../agent/agent-run-state.js";
 import type {
   CreateScheduleInput,
@@ -103,17 +104,41 @@ const TEST_CLAUDE_PROVIDER_DEFINITION = {
   enabled: true,
 };
 
+function legacyRetainedSettingsKey(agent: ManagedAgent): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify(
+        canonicalize({
+          provider: agent.provider,
+          cwd: agent.cwd,
+          mode: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null,
+          model: agent.runtimeInfo?.model ?? agent.config.model ?? null,
+          thinking: agent.runtimeInfo?.thinkingOptionId ?? agent.config.thinkingOptionId ?? null,
+          options: agent.effectiveOptions ?? agent.config.providerOptions ?? {},
+          toolPolicy: agent.config.toolPolicy ?? null,
+        }),
+      ),
+    )
+    .digest("hex");
+}
+
 function mockCanonicalRuntimeModel(client: AgentClient, isResolved: () => boolean) {
-  const createSession = client.createSession.bind(client);
-  vi.spyOn(client, "createSession").mockImplementation(async (...args) => {
-    const session = await createSession(...args);
+  const withCanonicalModel = (session: AgentSession) => {
     const getRuntimeInfo = session.getRuntimeInfo.bind(session);
     vi.spyOn(session, "getRuntimeInfo").mockImplementation(async () => {
       const info = await getRuntimeInfo();
       return isResolved() ? { ...info, model: "canonical-model" } : info;
     });
     return session;
-  });
+  };
+  const createSession = client.createSession.bind(client);
+  vi.spyOn(client, "createSession").mockImplementation(async (...args) =>
+    withCanonicalModel(await createSession(...args)),
+  );
+  const resumeSession = client.resumeSession.bind(client);
+  vi.spyOn(client, "resumeSession").mockImplementation(async (...args) =>
+    withCanonicalModel(await resumeSession(...args)),
+  );
 }
 
 let workspaceArchiveInProgress = false;
@@ -1451,28 +1476,34 @@ describe("ScheduleService", () => {
     const { workspaceRegistry, createDirectoryWorkspace } =
       await createRegistryBackedScheduleWorkspaceDeps(tempDir);
     let resolved = false;
+    let completedTurns = 0;
     const clients = createTestAgentClients({
       beforeTurnComplete: async () => {
         resolved = true;
+        completedTurns += 1;
       },
     });
     const client = clients.claude!;
     mockCanonicalRuntimeModel(client, () => resolved);
-    const manager = new AgentManager({
-      logger: createTestLogger(),
-      clients,
-      registry: agentStorage,
-    });
-    const service = createScheduleService({
-      paseoHome: tempDir,
-      logger: createTestLogger(),
-      agentManager: manager,
-      agentStorage,
-      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
-      createDirectoryWorkspace,
-      getWorkspace: (id) => workspaceRegistry.get(id),
-      now: () => now,
-    });
+    const makeManager = () =>
+      new AgentManager({
+        logger: createTestLogger(),
+        clients,
+        registry: agentStorage,
+      });
+    const makeService = (manager: AgentManager) =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger: createTestLogger(),
+        agentManager: manager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (id) => workspaceRegistry.get(id),
+        now: () => now,
+      });
+    const manager = makeManager();
+    const service = makeService(manager);
     await service.start();
     onTestFinished(() => service.stop());
     const { id } = await service.create({
@@ -1493,6 +1524,37 @@ describe("ScheduleService", () => {
     const second = (await service.runOnce(id)).runs.at(-1)!;
     expect(second.status, second.error ?? "").toBe("succeeded");
     expect(second.agentId).toBe(agentId);
+
+    const agent = manager.getAgent(agentId)!;
+    const initialModel = agent.config.model ?? null;
+    expect(agent.runtimeInfo?.model).not.toBe(initialModel);
+    const legacyKey = legacyRetainedSettingsKey(agent);
+    await service.stop();
+    await manager.closeAgent(agentId);
+    const store = new ScheduleStore(join(tempDir, "schedules"), createTestLogger());
+    await store.update(id, (record) => {
+      expect(record.retainedSession?.runtimeKey).not.toBe(legacyKey);
+      return { ...record, retainedSession: { ...record.retainedSession!, runtimeKey: legacyKey } };
+    });
+
+    const restartedManager = makeManager();
+    const restarted = makeService(restartedManager);
+    await restarted.start();
+    onTestFinished(() => restarted.stop());
+    const upgraded = (await restarted.runOnce(id)).runs.at(-1)!;
+    expect(upgraded.status, upgraded.error ?? "").toBe("succeeded");
+    expect(upgraded.agentId).toBe(agentId);
+    expect(completedTurns).toBe(3);
+    expect((await store.get(id))?.retainedSession?.runtimeKey).toMatch(/^v2:/);
+
+    await restartedManager.setAgentModel(agentId, "manually-changed-model");
+    const changedModel = (await restarted.runOnce(id)).runs.at(-1)!;
+    expect(changedModel.error).toMatch(/settings changed/);
+    await restartedManager.setAgentModel(agentId, initialModel);
+    await restartedManager.setAgentMode(agentId, "bypassPermissions");
+    const changedMode = (await restarted.runOnce(id)).runs.at(-1)!;
+    expect(changedMode.error).toMatch(/settings changed/);
+    expect(completedTurns).toBe(3);
   });
 
   test("an uncertain provisioning failure requires an explicit reset", async () => {
