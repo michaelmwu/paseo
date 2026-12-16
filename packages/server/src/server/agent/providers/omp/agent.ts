@@ -1162,6 +1162,17 @@ export class OmpAgentSession implements AgentSession {
     return this.runtimeInfoFromState();
   }
 
+  matchesConfiguredModel(modelId: string): boolean {
+    const reference = parseModelReference(modelId);
+    const active = this.state.model;
+    return Boolean(
+      reference &&
+      active &&
+      reference.id === active.id &&
+      (reference.provider === undefined || reference.provider === active.provider),
+    );
+  }
+
   private runtimeInfoFromState(): AgentRuntimeInfo {
     return {
       provider: this.provider,

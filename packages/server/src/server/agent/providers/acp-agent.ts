@@ -2479,6 +2479,10 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return this.runtimeInfo();
   }
 
+  matchesConfiguredModel(modelId: string): boolean {
+    return this.currentModel === modelId;
+  }
+
   async getAvailableModes(): Promise<AgentMode[]> {
     return [...this.availableModes];
   }

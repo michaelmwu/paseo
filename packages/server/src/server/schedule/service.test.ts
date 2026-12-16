@@ -1402,9 +1402,20 @@ describe("ScheduleService", () => {
         expect(changedDuringPrepare.status).toBe("failed");
         expect(changedDuringPrepare.error).toMatch(/settings changed/);
         expect(startTurn).not.toHaveBeenCalled();
-        prepare.mockRestore();
 
         await manager.setAgentMode(agentId, mode);
+        let activeModel = original.config.model;
+        session.matchesConfiguredModel = (modelId) => modelId === activeModel;
+        prepare.mockImplementationOnce(async () => {
+          activeModel = "provider-selected-model";
+        });
+        const switchedDuringPrepare = (await service.runOnce(created.id)).runs.at(-1)!;
+        expect(switchedDuringPrepare.error).toMatch(/settings changed/);
+        expect(startTurn).not.toHaveBeenCalled();
+        expect(original.config.model).toBe("test-model");
+        prepare.mockRestore();
+
+        activeModel = original.config.model;
         const restoredMode = (await service.runOnce(created.id)).runs.at(-1)!;
         expectSuccess(restoredMode);
         expect(startTurn).toHaveBeenCalledTimes(1);
@@ -1474,7 +1485,8 @@ describe("ScheduleService", () => {
     { name: "omitted runtime alias", model: undefined, alias: true },
     { name: "changed catalog default", model: undefined, catalogModel: "saved-model" },
     { name: "persisted create-hook selection", model: "opus", hookModel: "saved-model" },
-    { name: "provider fallback after restart", model: "opus", fallback: true },
+    { name: "legacy provider fallback after restart", model: "opus", fallback: true },
+    { name: "v2 provider fallback after restart", model: "opus", fallback: true, v2: true },
   ])("validates a persisted legacy selection ($name)", async (fixture) => {
     const { workspaceRegistry, createDirectoryWorkspace } =
       await createRegistryBackedScheduleWorkspaceDeps(tempDir);
@@ -1565,7 +1577,9 @@ describe("ScheduleService", () => {
     const store = new ScheduleStore(join(tempDir, "schedules"), createTestLogger());
     await store.update(id, (record) => {
       expect(record.retainedSession?.runtimeKey).not.toBe(legacyKey);
-      return { ...record, retainedSession: { ...record.retainedSession!, runtimeKey: legacyKey } };
+      return fixture.v2
+        ? record
+        : { ...record, retainedSession: { ...record.retainedSession!, runtimeKey: legacyKey } };
     });
 
     if (catalogModel) catalogModel = "new-default";
@@ -1574,6 +1588,9 @@ describe("ScheduleService", () => {
     const resumeSession = client.resumeSession.bind(client);
     client.resumeSession = async (...args) => {
       const session = await resumeSession(...args);
+      if (fixture.v2) {
+        session.matchesConfiguredModel = () => false;
+      }
       const startTurn = session.startTurn.bind(session);
       vi.spyOn(session, "startTurn").mockImplementation((...turnArgs) => {
         providerStarts += 1;
@@ -1590,7 +1607,9 @@ describe("ScheduleService", () => {
       expect(upgraded.error).toMatch(/settings changed/);
       expect(providerStarts).toBe(0);
       expect(completedTurns).toBe(2);
-      expect((await store.get(id))?.retainedSession?.runtimeKey).toBe(legacyKey);
+      const retainedKey = (await store.get(id))?.retainedSession?.runtimeKey;
+      if (fixture.v2) expect(retainedKey).toMatch(/^v2:/);
+      else expect(retainedKey).toBe(legacyKey);
       return;
     }
     expect(upgraded.status, upgraded.error ?? "").toBe("succeeded");

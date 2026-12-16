@@ -1497,6 +1497,12 @@ describe("ACPAgentSession Zed parity", () => {
       thinkingOptionId: "high",
       modeId: "plan",
     });
+    expect(session.matchesConfiguredModel("opus")).toBe(true);
+    internals.translateSessionUpdate({
+      sessionUpdate: "config_option_update",
+      configOptions: [selectConfigOption("model", ["sonnet", "opus"], "sonnet")],
+    });
+    expect(session.matchesConfiguredModel("opus")).toBe(false);
   });
 
   test("keeps pushed mode when a later config_option_update has no mode payload", async () => {

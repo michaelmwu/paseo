@@ -1412,6 +1412,13 @@ export class ScheduleService {
     const agent = this.agentManager.getAgent(agentId);
     if (!agent || agent.workspaceId !== workspaceId) throw new Error(RETAINED_SETTINGS_CHANGED);
     const expectedKey = effectiveAgentSettingsKey(agent);
+    const validateModel = (current: ManagedAgent) => {
+      const model = current.config.model;
+      if (model && current.session?.matchesConfiguredModel?.(model) === false) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+    };
+    validateModel(agent);
     if (runtimeKey !== expectedKey) {
       await this.upgradeRetainedSettingsKey({
         scheduleId,
@@ -1431,6 +1438,7 @@ export class ScheduleService {
       ) {
         throw new Error(RETAINED_SETTINGS_CHANGED);
       }
+      validateModel(currentAgent);
       if (this.agentManager.hasPendingPermissions(agentId)) {
         throw new Error(`Schedule-owned agent ${agentId} is waiting for permission`);
       }
