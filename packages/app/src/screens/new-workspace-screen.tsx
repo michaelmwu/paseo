@@ -54,6 +54,9 @@ import {
 import { normalizeWorkspaceDescriptor, type WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspace } from "@/stores/session-store-hooks";
 import { buildNewWorkspaceDraftKey, generateDraftId } from "@/stores/draft-keys";
+import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
+import { confirmDialog } from "@/utils/confirm-dialog";
+import { missingRemoteRepo } from "@/add-project-flow/missing-remote";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-flow-store";
 import {
@@ -1260,12 +1263,57 @@ export function NewWorkspaceScreen({
     [clearPickerSelectionForTargetChange, selectProjectOption, selectedProjectOptionId],
   );
 
+  const [addedTarget, setAddedTarget] = useState<{ hostId: string; projectId: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!addedTarget || addedTarget.hostId !== selectedServerId) return;
+    for (const [optionId, project] of projectByOptionId) {
+      if (getHostProjectId(project, selectedServerId) !== addedTarget.projectId) continue;
+      selectProjectOption(optionId);
+      setAddedTarget(null);
+      break;
+    }
+  }, [addedTarget, projectByOptionId, selectProjectOption, selectedServerId]);
   const handleSelectWorkspaceHost = useCallback(
-    (id: string) => {
-      handleSelectHost(id);
-      clearPickerSelectionForTargetChange(selectedServerId, id);
+    async (id: string) => {
+      const switchHost = (hostId: string) => {
+        handleSelectHost(hostId);
+        clearPickerSelectionForTargetChange(selectedServerId, hostId);
+      };
+      const repo = missingRemoteRepo(selectedProject, projects, id);
+      if (id !== selectedServerId && repo) {
+        handleHostPickerOpenChange(false);
+        const hostName = allHosts.find((host) => host.serverId === id)?.label ?? id;
+        const clone = await confirmDialog({
+          title: `Add ${repo} to ${hostName}?`,
+          message: `Clone from GitHub on ${hostName}, or switch hosts and choose a different project. Local edits, unpushed commits and running processes stay on this host. Check the branch before sending.`,
+          confirmLabel: "Clone from remote",
+          cancelLabel: "Switch host only",
+        });
+        if (clone) {
+          useAddProjectFlowStore.getState().open(id, {
+            cloneRepo: repo,
+            onAdded: (hostId, addedProjectId) => {
+              setAddedTarget({ hostId, projectId: addedProjectId });
+              switchHost(hostId);
+            },
+          });
+          return;
+        }
+      }
+      setAddedTarget(null);
+      switchHost(id);
     },
-    [clearPickerSelectionForTargetChange, handleSelectHost, selectedServerId],
+    [
+      allHosts,
+      projects,
+      selectedProject,
+      handleHostPickerOpenChange,
+      clearPickerSelectionForTargetChange,
+      handleSelectHost,
+      selectedServerId,
+    ],
   );
 
   const handleAddProject = useCallback(() => {
