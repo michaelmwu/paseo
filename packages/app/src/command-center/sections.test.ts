@@ -215,16 +215,21 @@ describe("command center tabs", () => {
       host("laptop", "/dev/checkout"),
     ]);
     const other = summary("other", [host("desktop", "/src/ledger")]);
-    const projects = projectSearchContributions([linked, other], "Projects", () => {});
-    const rows = listed("all", "Payments", { projects });
-    expect(rows.slice(rows.indexOf("# Projects"), rows.indexOf("# Workspaces"))).toEqual([
-      "# Projects",
-      "project:linked",
-      "project:other",
-    ]);
-    expect(listed("all", "/dev/checkout", { projects })).toContain("project:linked");
-    expect(listed("all", "/dev/checkout", { projects })).not.toContain("project:other");
+    const revealed: ProjectSummary[] = [];
+    const reveal = (project: ProjectSummary) => revealed.push(project);
+    const projects = projectSearchContributions([linked, other], "Projects", reveal);
+    const desktop = 'project:["linked","desktop"]';
+    const laptop = 'project:["linked","laptop"]';
+    expect(listed("projects", "", { projects })).toEqual([desktop, laptop, "project:other"]);
+    expect(listed("all", "Payments", { projects })).toContain(laptop);
+    expect(listed("projects", "/dev/checkout", { projects })).toEqual([laptop]);
     expect(listed("all", "", { projects })).not.toContain("# Projects");
+
+    const scoped = projectSearchContributions([linked, other], "Projects", reveal, "laptop");
+    expect(listed("projects", "", { projects: scoped })).toEqual([laptop]);
+    expect(listed("projects", "/src/billing", { projects: scoped })).toEqual([]);
+    scoped[0].run?.();
+    expect(revealed[0].hosts.map((placement) => placement.serverId)).toEqual(["laptop"]);
   });
 
   it("All leads with the three most recent workspaces, then actions, before a query", () => {
