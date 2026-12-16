@@ -1,4 +1,10 @@
-import { useMemo, type ComponentProps, type PropsWithChildren, type ReactNode } from "react";
+import {
+  useCallback,
+  useMemo,
+  type ComponentProps,
+  type PropsWithChildren,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { GestureResponderEvent, PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -7,6 +13,7 @@ import CheckSquare from "lucide-react-native/icons/square-check-big";
 import Circle from "lucide-react-native/icons/circle";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import Copy from "lucide-react-native/icons/copy";
+import Files from "lucide-react-native/icons/files";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Pencil from "lucide-react-native/icons/pencil";
 import Pin from "lucide-react-native/icons/pin";
@@ -35,6 +42,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Shortcut } from "@/components/ui/shortcut";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
 import { resolveSidebarWorkspaceAccessibilityLabel } from "@/components/sidebar/sidebar-workspace-title";
 import { bySizing } from "@/components/ui/control-geometry";
@@ -59,6 +67,7 @@ const ThemedMoreVertical = withUnistyles(MoreVertical);
 const KEBAB_BOX = { touch: 32, pointer: 18 };
 /** Trimmed top slop prevents overlap with the touch project '+' button immediately above. */
 const KEBAB_HIT_SLOP = { top: 4, bottom: 8, left: 8, right: 8 } as const;
+const ThemedFiles = withUnistyles(Files);
 const ThemedCopy = withUnistyles(Copy);
 const ThemedArchive = withUnistyles(Archive);
 const ThemedCheckSquare = withUnistyles(CheckSquare);
@@ -69,6 +78,7 @@ const ThemedPin = withUnistyles(Pin);
 const ThemedPinOff = withUnistyles(PinOff);
 const ThemedTag = withUnistyles(Tag);
 
+const filesLeadingIcon = <ThemedFiles size={14} uniProps={foregroundMutedColorMapping} />;
 const copyLeadingIcon = <ThemedCopy size={14} uniProps={foregroundMutedColorMapping} />;
 const renameLeadingIcon = <ThemedPencil size={14} uniProps={foregroundMutedColorMapping} />;
 const markAsReadLeadingIcon = (
@@ -191,6 +201,10 @@ function SidebarWorkspaceMenuItems({
   openInFileManagerPath,
 }: SidebarWorkspaceMenuItemsProps & { surface: MenuSurface }): ReactNode {
   const { t } = useTranslation();
+  const openFiles = useCallback(() => {
+    if (!serverId || !workspaceId) return;
+    navigateToWorkspace({ serverId, workspaceId, target: { kind: "files" } });
+  }, [serverId, workspaceId]);
   const archiveTrailing = useMemo(
     () => (archiveShortcutKeys ? <Shortcut chord={archiveShortcutKeys} /> : null),
     [archiveShortcutKeys],
@@ -270,6 +284,16 @@ function SidebarWorkspaceMenuItems({
         >
           {t("workspaceLabels.title")}
         </DropdownMenuSubTrigger>
+      ) : null}
+      {serverId && workspaceId ? (
+        <WorkspaceMenuItem
+          surface={surface}
+          testID={`sidebar-workspace-menu-open-files-${workspaceKey}`}
+          leading={filesLeadingIcon}
+          onSelect={openFiles}
+        >
+          {t("common.actions.openFiles")}
+        </WorkspaceMenuItem>
       ) : null}
       <OpenInFileManagerMenuItem
         serverId={serverId}

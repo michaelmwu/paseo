@@ -40,6 +40,7 @@ export const ja: TranslationResources = {
       back: "戻る",
       cancel: "キャンセル",
       close: "閉じる",
+      openFiles: "ファイルを開く",
       copy: "コピー",
       copyLine: "行をコピー",
       dismiss: "閉じる",

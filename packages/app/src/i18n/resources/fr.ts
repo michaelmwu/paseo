@@ -40,6 +40,7 @@ export const fr: TranslationResources = {
       back: "Retour",
       cancel: "Annuler",
       close: "Fermer",
+      openFiles: "Ouvrir les fichiers",
       copy: "Copier",
       copyLine: "Copier la ligne",
       dismiss: "Ignorer",

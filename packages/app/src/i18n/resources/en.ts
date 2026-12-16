@@ -37,6 +37,7 @@ export const en = {
       back: "Back",
       cancel: "Cancel",
       close: "Close",
+      openFiles: "Open Files",
       copy: "Copy",
       copyLine: "Copy line",
       dismiss: "Dismiss",
