@@ -1,0 +1,32 @@
+Personal macOS arm64 Paseo v0.21.5
+
+Upstream release base: 64cadf189b75995e11d61016ea9b2ec940967a97
+Verified personal Mac base: 81ce1e86ea9b978cc2dda5f479825f1cb243727c
+Frozen package-lock.json SHA-256: f13adb39246b00b3ab71129d61c30a1684b23648d1c26d964ccfe6bffd25e40b
+
+Inherited first-parent stack (oldest first)
+1. michaelmwu/paseo#60 6efd337a469dcf79d6d48f5aed812732230b68dd — delivered v0.21.5 personal stack
+2. michaelmwu/paseo#61 64f8db0b544b55cf0f1c40d99ac7d4f65a2c46d2 -> 56d44d54bebb8085833e5168ed122ed56398752e — preserve Send now
+3. michaelmwu/paseo#62 f411ad05cd966a90ae7d63ba4c5a602ef6a28e9a -> 765cb8a90e7cbd49e14fede5dd0bedd391a3aa4d — outbox layout
+4. michaelmwu/paseo#63 07b0190165b80f9d3a6705968da44d33553364ec -> 9f1e977a0edc180507889e3cadb3019b2dfe0362 — Archived footer fixture
+5. michaelmwu/paseo#64 7d83a91366cb0d85fed3d2d4243a15bdadb4388c -> 3360e3870437e48677344f491a5c088890cf7478 — non-steering rollback fixture
+6. getpaseo/paseo#10320 f1f5b74d129ce51182441f10dd3d2d2063fd75ba -> 81ce1e86ea9b978cc2dda5f479825f1cb243727c — full host instructions, protected relay and activity grants, including prerequisite 5cf46d54e58692a414ccd1e61824f912b76870a9
+
+New source pins, applied as leaf diffs (oldest first)
+7. michaelmwu/paseo#67 Mac tag personal-v0.21.5-projects-machine-filter-mac-final
+   9d779184545ccdc70ccc4f030baa737f08ad24b6 -> 9d5ed9e7b55975c0c2f2a6a6a30be6f7ab3be116 — Projects and host filter
+   fd9119104db1650ddc76c39e74cf7c1e99c40fdf -> a44178a048363a2fb2ef26dd0c1cb501503b47ab — host menu z-index
+8. michaelmwu/paseo#69 6aa2e4e6ee87c1cbe78735374f283c3dcdd1a70d -> 35ec1fb63b7b2ef897ded63dd3ee90d0a01e874a — Schedules search
+   a76386e8bc0603c0c54580d37f24b4839aff7368 -> c7e5f3aab2cb4e254d2c1aabfef7e7bf9d882e1d — search visual regression fixture
+9. michaelmwu/paseo#70 4612a0ae4b2c262d8a95083927fc159379faaf55 -> 1875872ce09365fb9ad22f35d00fa176d42d32d5 — desktop workspace menu parity
+10. michaelmwu/paseo#71 77a6eaa36c5aad6af6a75e6dffd1da01cfc58ee3 -> eda290b321f840481815daca62903813978c54b7 — three schedule workspace and agent policies
+11. michaelmwu/paseo#65 cb44173b242dd2e357d86e0e1f5c72c7c3d83854 -> e2650827c666b4be3afc0b68975302b93204b51a — Projects screen fixture
+12. michaelmwu/paseo#66 b5ef38866d42a958baac3a582be6b1f51b2d99eb -> a7ba997796578c3933b4b5fd0900afa43cc108b2 — causal rollback fixture
+
+13. 5617d2828c32938bd03d62c98b31a3a563596526 — limit the selected menu fixture to its isolated screenshot directory
+
+Exclusions
+- michaelmwu/paseo#68 8ad317aa630644d709921cdc6e31ef7219292c05 — plugin bottom icons proposal excluded by request.
+- The Linux PR #67 head is covered by the pinned Mac port.
+- The newer #70 head ec95b1890f894260e8b0b5f393a72868178dfbdf adds screenshots only. Use evidence from this composed build.
+- The earlier personal Mac exclusions and original patch provenance carry forward. See the inherited build provenance beside the staged artifacts.

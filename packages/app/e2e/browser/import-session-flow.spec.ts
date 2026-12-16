@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { copyFile, mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { TestInfo } from "@playwright/test";
+import type { Locator, TestInfo } from "@playwright/test";
 import type { FetchRecentProviderSessionsRequestMessage } from "@getpaseo/protocol/messages";
 import { loadProtocolSchemas } from "../support/helpers/daemon-client-loader";
 import { expect, test, type Page } from "../support/fixtures";
@@ -503,7 +503,10 @@ test("desktop workspace menus can import into an inactive sidebar workspace", as
   await flow.openWorkspace(workspaceId, viewport);
   await page.getByTestId("workspace-header-menu-trigger").click();
   await expect(page.getByTestId("workspace-header-import-agent")).toBeEnabled();
-  await page.screenshot({ path: testInfo.outputPath("workspace-header-ellipsis.png") });
+  await captureWorkspaceMenu(
+    page.getByTestId("workspace-header-menu"),
+    testInfo.outputPath("workspace-header-ellipsis.png"),
+  );
   await page.keyboard.press("Escape");
 
   for (const selection of ["active", "inactive"]) {
@@ -526,7 +529,7 @@ test("desktop workspace menus can import into an inactive sidebar workspace", as
       .filter({ visible: true })
       .allTextContents();
     if (selection === "inactive") {
-      await page.screenshot({ path: testInfo.outputPath("workspace-row-ellipsis.png") });
+      await captureWorkspaceMenu(dropdown, testInfo.outputPath("workspace-row-ellipsis.png"));
       await importItem.click();
       await flow.expectScope("This workspace");
       await flow.expectRows({ first: [scenario.importSessionId] });
@@ -541,7 +544,7 @@ test("desktop workspace menus can import into an inactive sidebar workspace", as
       dropdownLabels,
     );
     if (selection === "inactive") {
-      await page.screenshot({ path: testInfo.outputPath("workspace-row-right-click.png") });
+      await captureWorkspaceMenu(context, testInfo.outputPath("workspace-row-right-click.png"));
       await importItem.click();
       await flow.expectScope("This workspace");
       await flow.expectRows({ first: [scenario.importSessionId] });
@@ -713,6 +716,20 @@ test("large import lists keep mounted rows bounded and remain scrollable", async
     await rm(fixtureDirectory, { recursive: true, force: true });
   }
 });
+
+async function captureWorkspaceMenu(menu: Locator, outputPath: string): Promise<void> {
+  await expect
+    .poll(() =>
+      menu.evaluate((element) => {
+        for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
+          if (getComputedStyle(ancestor).opacity !== "1") return false;
+        }
+        return true;
+      }),
+    )
+    .toBe(true);
+  await menu.screenshot({ path: outputPath, animations: "disabled" });
+}
 
 async function capture(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   const outputPath = testInfo.outputPath(name);

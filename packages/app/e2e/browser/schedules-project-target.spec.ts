@@ -440,8 +440,21 @@ test.describe("Schedules project target", () => {
     await expect(policy).toContainText("Same workspace, new agent");
     await policy.click();
     if (process.env.PASEO_SCHEDULE_UI_CAPTURE) {
-      await page.getByTestId("schedule-session-shared-agent").waitFor();
-      await page.screenshot({ path: process.env.PASEO_SCHEDULE_UI_CAPTURE });
+      const option = page.getByTestId("schedule-session-shared-agent");
+      await option.waitFor();
+      const triggerBox = await policy.boundingBox();
+      const lastOptionBox = await option.boundingBox();
+      if (!triggerBox || !lastOptionBox) throw new Error("Missing schedule policy picker bounds");
+      await page.screenshot({
+        path: process.env.PASEO_SCHEDULE_UI_CAPTURE,
+        animations: "disabled",
+        clip: {
+          x: triggerBox.x - 8,
+          y: triggerBox.y - 25,
+          width: triggerBox.width + 16,
+          height: lastOptionBox.y + lastOptionBox.height - triggerBox.y + 33,
+        },
+      });
     }
     await page.getByTestId("schedule-session-shared-agent").click();
     await page.getByRole("button", { name: "Save changes" }).click();
