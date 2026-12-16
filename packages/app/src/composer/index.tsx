@@ -2011,7 +2011,7 @@ function ComposerContentImpl({
     async (
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
-      forceSend?: boolean,
+      { forceSend, sendNow }: Pick<MessagePayload, "forceSend" | "sendNow"> = {},
     ) => {
       const activeBehavior = appSettings.sendBehavior === "steer" ? "steer" : "interrupt";
       const sendBehavior =
@@ -2053,6 +2053,7 @@ function ComposerContentImpl({
             text: submitText,
             images: payload.images,
             attachments: payload.attachments,
+            sendNow,
             sendBehavior: isAgentRunning && !forceSend && supportsQueue ? "queue" : sendBehavior,
             activeTurnBehavior: activeBehavior,
             activeTurnId:
@@ -2132,7 +2133,7 @@ function ComposerContentImpl({
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
       }
-      void sendMessageWithContent(payload.text, outgoingAttachments, payload.forceSend);
+      void sendMessageWithContent(payload.text, outgoingAttachments, payload);
     },
     [
       attachments,
@@ -2723,10 +2724,12 @@ function ComposerContentImpl({
   );
 
   const outboxList = useMemo(() => {
+    // Direct sends already show activity in the transcript.
     const visibleItems = outboxItems.filter(
       (item) =>
-        item.id !== foregroundOutboxItemId ||
-        (item.status !== "pending" && item.status !== "sending"),
+        (item.id !== foregroundOutboxItemId ||
+          (item.status !== "pending" && item.status !== "sending")) &&
+        !(isConnected && item.status === "sending" && item.queuedOnHost === false),
     );
     if (visibleItems.length === 0) return null;
     return (

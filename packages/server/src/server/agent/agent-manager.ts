@@ -824,6 +824,8 @@ interface ManagedAgentBase {
   latestTurnChanges?: AgentTurnChanges | null;
   pendingTurnChanges?: { turnId: string; before: string | null };
   lastError?: string;
+  lastSettledTurnId?: string | null;
+  lastTurnOutcome?: StoredAgentRecord["lastTurnOutcome"];
   /**
    * Set when a timeline write the run did not wait for failed, so the history is missing items.
    * Kept as `lastError` and an error lifecycle through the turn's end; the next run clears it.
@@ -1244,6 +1246,8 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
     owner: storedRecord.owner,
     background: storedRecord.background,
     attention: extractAttention(storedRecord),
+    lastSettledTurnId: storedRecord.lastSettledTurnId ?? null,
+    lastTurnOutcome: storedRecord.lastTurnOutcome,
     approveProjectResources: !storedRecord.archivedAt,
   };
 }
@@ -1296,6 +1300,7 @@ function extractSwitchSourceFromLive(
     launchEnv: live.launchEnv,
     createdAt: live.createdAt,
     lastUserMessageAt: live.lastUserMessageAt,
+    lastTurnOutcome: live.lastTurnOutcome ?? storedRecord?.lastTurnOutcome,
     baseConfig: live.config as Partial<AgentSessionConfig>,
     internal: Boolean(live.internal || storedRecord?.internal),
     titleCandidate: live.config.title ?? storedRecord?.title ?? undefined,
@@ -1321,6 +1326,7 @@ function extractSwitchSourceFromStored(storedRecord: StoredAgentRecord) {
     lastUserMessageAt: storedRecord.lastUserMessageAt
       ? new Date(storedRecord.lastUserMessageAt)
       : null,
+    lastTurnOutcome: storedRecord.lastTurnOutcome,
     baseConfig: storedRecord.config ?? undefined,
     internal: Boolean(storedRecord.internal),
     titleCandidate: storedRecord.title ?? undefined,
@@ -3494,6 +3500,7 @@ export class AgentManager {
         createdAt: source.createdAt,
         updatedAt: new Date(),
         lastUserMessageAt: source.lastUserMessageAt,
+        lastTurnOutcome: source.lastTurnOutcome,
         initialTitle: source.persistedTitle,
         previousSessions,
         restoring: true,
@@ -3689,6 +3696,8 @@ export class AgentManager {
         sessionMetrics: preservedSessionMetrics,
         latestTurnChanges: existing.latestTurnChanges,
         lastError: preservedLastError,
+        lastSettledTurnId: existing.lastSettledTurnId ?? null,
+        lastTurnOutcome: existing.lastTurnOutcome,
         attention: preservedAttention,
         restoring: true,
       }).then((snapshot) => {
@@ -4811,6 +4820,7 @@ export class AgentManager {
           return;
         }
         agent.attention = { requiresAttention: false };
+        this.touchUpdatedAt(agent);
         await this.persistSnapshot(agent);
         this.emitState(agent, { persist: false });
       }
@@ -4848,6 +4858,7 @@ export class AgentManager {
         attentionReason,
         attentionTimestamp: new Date(),
       };
+      this.touchUpdatedAt(liveAgent);
       await this.persistSnapshot(liveAgent);
       this.emitState(liveAgent, { persist: false });
       return;
@@ -7597,6 +7608,8 @@ export class AgentManager {
       sessionMetrics?: AgentMetric[];
       latestTurnChanges?: AgentTurnChanges | null;
       lastError?: string;
+      lastSettledTurnId?: string | null;
+      lastTurnOutcome?: StoredAgentRecord["lastTurnOutcome"];
       attention?: AttentionState;
       /**
        * Bringing a known agent back, rather than starting a new one. Its timestamps and
@@ -7924,6 +7937,8 @@ export class AgentManager {
           sessionMetrics?: AgentMetric[];
           latestTurnChanges?: AgentTurnChanges | null;
           lastError?: string;
+          lastSettledTurnId?: string | null;
+          lastTurnOutcome?: StoredAgentRecord["lastTurnOutcome"];
           attention?: AttentionState;
           persistence?: AgentPersistenceHandle;
           workspaceId?: string;
@@ -7932,14 +7947,14 @@ export class AgentManager {
         }
       | undefined;
   }): ActiveManagedAgent {
-    const { resolvedAgentId, session, config, effectiveOptions, now, options } = params;
+    const { resolvedAgentId, session, config, effectiveOptions, now, options = {} } = params;
     return {
       id: resolvedAgentId,
       provider: config.provider,
       cwd: config.cwd,
-      workspaceId: options?.workspaceId,
-      owner: options?.owner,
-      launchEnv: options?.launchEnv,
+      workspaceId: options.workspaceId,
+      owner: options.owner,
+      launchEnv: options.launchEnv,
       session,
       capabilities: {
         ...session.capabilities,
@@ -7948,10 +7963,10 @@ export class AgentManager {
       config,
       // What the session opened with. Provider defaults edited later reach it when it next opens.
       effectiveOptions,
-      runtimeInfo: this.historySessions.has(session) ? options?.storedRuntimeInfo : undefined,
+      runtimeInfo: this.historySessions.has(session) ? options.storedRuntimeInfo : undefined,
       lifecycle: "initializing",
-      createdAt: options?.createdAt ?? now,
-      updatedAt: options?.updatedAt ?? now,
+      createdAt: options.createdAt ?? now,
+      updatedAt: options.updatedAt ?? now,
       availableModes: [],
       currentModeId: null,
       pendingPermissions: new Map<string, AgentPermissionRequest>(),
@@ -7966,15 +7981,17 @@ export class AgentManager {
       finalizedForegroundTurnIds: new Set<string>(),
       unsubscribeSession: null,
       persistence: normalizePersistenceForConfig(
-        options?.persistence ?? session.describePersistence(),
+        options.persistence ?? session.describePersistence(),
         config,
       ),
-      lastUserMessageAt: options?.lastUserMessageAt ?? null,
-      lastUsage: options?.lastUsage,
-      sessionMetrics: options?.sessionMetrics,
-      latestTurnChanges: options?.latestTurnChanges,
-      lastError: options?.lastError,
-      attention: resolveInitialAttention(options?.attention),
+      lastUserMessageAt: options.lastUserMessageAt ?? null,
+      lastUsage: options.lastUsage,
+      sessionMetrics: options.sessionMetrics,
+      latestTurnChanges: options.latestTurnChanges,
+      lastError: options.lastError,
+      lastSettledTurnId: options.lastSettledTurnId ?? null,
+      lastTurnOutcome: options.lastTurnOutcome,
+      attention: resolveInitialAttention(options.attention),
       internal: config.internal ?? false,
       background: params.background,
       ...agentEntityData(options),
@@ -8570,6 +8587,23 @@ export class AgentManager {
     }
 
     if (options?.fromHistory) return false;
+    const settledTurnId =
+      terminalDisposition !== "stale" ? (eventTurnId ?? randomUUID()) : undefined;
+    if (settledTurnId) {
+      agent.lastSettledTurnId = settledTurnId;
+      this.touchUpdatedAt(agent);
+      switch (event.type) {
+        case "turn_completed":
+          agent.lastTurnOutcome = agent.historySaveError ? "failed" : "completed";
+          break;
+        case "turn_failed":
+          agent.lastTurnOutcome = "failed";
+          break;
+        case "turn_canceled":
+          agent.lastTurnOutcome = "cancelled";
+          break;
+      }
+    }
     this.runs.settleTerminalRun(agent.id, eventTurnId);
     if (isForegroundEvent) {
       return this.finalizeForegroundTurn(agent, eventTurnId);
@@ -8991,6 +9025,7 @@ export class AgentManager {
 
     const hadPendingPermissions = agent.pendingPermissions.size > 0;
     agent.pendingPermissions.set(event.request.id, event.request);
+    this.touchUpdatedAt(agent);
     this.refreshSessionPersistence(agent);
     if (!hadPendingPermissions && raisesAttention(agent)) {
       this.broadcastAgentAttention(agent, "permission");

@@ -1080,7 +1080,7 @@ interface SendMessageContext {
   exitFullscreen: () => void;
 }
 
-function sendMessageImpl(ctx: SendMessageContext): void {
+function sendMessageImpl(ctx: SendMessageContext, sendNow?: true): void {
   const trimmed = ctx.value.trim();
   if (
     !trimmed &&
@@ -1096,6 +1096,7 @@ function sendMessageImpl(ctx: SendMessageContext): void {
     attachments: ctx.attachments,
     cwd: ctx.cwd,
     forceSend: ctx.isAgentRunning || undefined,
+    ...(sendNow ? { sendNow } : {}),
   });
   // When the host preserves and locks the composer (e.g. new-workspace creation),
   // the text stays put — collapsing the height would clip it. Keep it grown.
@@ -1822,35 +1823,41 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       resetComposerHeight?.();
     }, [resetComposerHeight]);
 
-    const handleSendMessage = useCallback(() => {
-      const liveValue = textInputRef.current?.getText() ?? valueRef.current;
-      if (!preserveHeightOnSubmit) {
-        updateLiveTextPresence("");
-      }
-      sendMessageImpl({
-        value: liveValue,
-        attachments,
-        hasExternalContent,
+    const handleSendMessage = useCallback(
+      (sendNow?: true) => {
+        const liveValue = textInputRef.current?.getText() ?? valueRef.current;
+        if (!preserveHeightOnSubmit) {
+          updateLiveTextPresence("");
+        }
+        sendMessageImpl(
+          {
+            value: liveValue,
+            attachments,
+            hasExternalContent,
+            allowEmptySubmit,
+            cwd,
+            isAgentRunning,
+            onSubmit,
+            onMinimizeHeight: minimizeInputHeight,
+            preserveHeightOnSubmit,
+            exitFullscreen,
+          },
+          sendNow,
+        );
+      },
+      [
         allowEmptySubmit,
+        attachments,
         cwd,
-        isAgentRunning,
         onSubmit,
-        onMinimizeHeight: minimizeInputHeight,
+        isAgentRunning,
+        hasExternalContent,
+        minimizeInputHeight,
         preserveHeightOnSubmit,
+        updateLiveTextPresence,
         exitFullscreen,
-      });
-    }, [
-      allowEmptySubmit,
-      attachments,
-      cwd,
-      onSubmit,
-      isAgentRunning,
-      hasExternalContent,
-      minimizeInputHeight,
-      preserveHeightOnSubmit,
-      updateLiveTextPresence,
-      exitFullscreen,
-    ]);
+      ],
+    );
 
     const handleQueueMessage = useCallback(
       () =>

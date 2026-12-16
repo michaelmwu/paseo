@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,33 +16,47 @@ const SIGN_IN_URL = "https://claude.example/oauth/authorize?code=true&state=abc"
 // Behaves like `claude auth login` and `claude auth status --json` (Claude Code 2.1): prints the
 // sign-in prompt with the URL inside an OSC 8 hyperlink, reads one line, and records state in
 // CLAUDE_CONFIG_DIR, so a login only counts when it ran with the provider's environment.
-const FAKE_CLAUDE = `#!/bin/sh
-dir="\${CLAUDE_CONFIG_DIR:?}"
-echo $$ > "$dir/pid-$1-$2"
-printf '%s\\n' "$@" > "$dir/argv-$$"
-env > "$dir/env-$$"
-if [ "$1 $2" = "auth login" ]; then
-  [ -n "$FAKE_SILENT" ] && exec sleep 30
-  printf 'Opening browser to sign in\\342\\200\\246\\n'
-  printf "If the browser didn't open, visit: "
-  printf '\\033]8;;%s\\033\\\\%s\\033]8;;\\033\\\\\\n' "${SIGN_IN_URL}" "${SIGN_IN_URL}"
-  printf 'Paste code here if prompted > '
-  read -r code
-  # FAKE_HANG: never exits after the code, as a stuck CLI; with the good code it saves first.
-  if [ -n "$FAKE_HANG" ]; then
-    [ "$code" = "good-code" ] && : > "$dir/logged-in"
-    exec sleep 30
-  fi
-  if [ "$code" = "good-code" ]; then : > "$dir/logged-in"; exit 0; fi
-  echo "Invalid code: $code" >&2
-  exit 1
-fi
-if [ "$1 $2" = "auth status" ]; then
-  if [ -f "$dir/logged-in" ]; then echo '{"loggedIn":true}'; exit 0; fi
-  echo '{"loggedIn":false}'
-  exit 1
-fi
-echo "2.1.332 (Claude Code)"
+const FAKE_CLAUDE = String.raw`
+const { existsSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { createInterface } = require("node:readline");
+const args = process.argv.slice(2);
+const command = args.slice(0, 2).join("-");
+const dir = process.env.CLAUDE_CONFIG_DIR;
+const loggedIn = join(dir, "logged-in");
+
+writeFileSync(join(dir, "pid-" + command), String(process.pid));
+writeFileSync(join(dir, "argv-" + process.pid), args.join("\n") + "\n");
+const codeInEnv = Object.values(process.env).some((value) => value.includes("good-code"));
+writeFileSync(join(dir, "env-" + process.pid), String(codeInEnv));
+
+if (command === "auth-login") {
+  if (process.env.FAKE_SILENT) {
+    setTimeout(() => {}, 30_000);
+  } else {
+    console.log("Opening browser to sign in…");
+    console.log("If the browser didn't open, visit: \x1b]8;;${SIGN_IN_URL}\x1b\\${SIGN_IN_URL}\x1b]8;;\x1b\\");
+    process.stdout.write("Paste code here if prompted > ");
+    const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+    input.once("line", (code) => {
+      input.close();
+      process.stdin.destroy();
+      if (code === "good-code") writeFileSync(loggedIn, "");
+      if (process.env.FAKE_HANG) {
+        setTimeout(() => {}, 30_000);
+      } else if (code !== "good-code") {
+        console.error("Invalid code: " + code);
+        process.exitCode = 1;
+      }
+    });
+  }
+} else if (command === "auth-status") {
+  const saved = existsSync(loggedIn);
+  console.log(JSON.stringify({ loggedIn: saved }));
+  process.exitCode = saved ? 0 : 1;
+} else {
+  console.log("2.1.332 (Claude Code)");
+}
 `;
 
 let root: string;
@@ -53,9 +68,8 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "provider-login-"));
   configDir = path.join(root, "claude-profile");
   await mkdir(configDir);
-  fakeClaude = path.join(root, "claude");
+  fakeClaude = path.join(root, "claude.cjs");
   await writeFile(fakeClaude, FAKE_CLAUDE);
-  await chmod(fakeClaude, 0o755);
 });
 
 afterEach(async () => {
@@ -68,7 +82,7 @@ function claudeProfile(extraEnv: Record<string, string> = {}): AgentClient {
   return new ClaudeAgentClient({
     logger,
     runtimeSettings: {
-      command: { mode: "replace", argv: [fakeClaude] },
+      command: { mode: "replace", argv: [process.execPath, fakeClaude] },
       env: { CLAUDE_CONFIG_DIR: configDir, ...extraEnv },
     },
   });
@@ -130,7 +144,7 @@ describe("ProviderLogins", () => {
     const argvs = await recordedFiles("argv-");
     expect(argvs).toContain("auth\nlogin\n");
     expect(argvs.join("\n")).not.toContain("good-code");
-    expect((await recordedFiles("env-")).join("\n")).not.toContain("good-code");
+    expect(new Set(await recordedFiles("env-"))).toEqual(new Set(["false"]));
   });
 
   test("a wrong code fails with the command's output, the code redacted", async () => {
@@ -215,7 +229,7 @@ describe("ProviderLogins", () => {
   });
 
   test("a login times out and leaves no process behind", async () => {
-    const manager = createLogins(claudeProfile(), { loginTimeoutMs: 300 });
+    const manager = createLogins(claudeProfile(), { loginTimeoutMs: 1_000 });
     const login = await manager.start("claude-work", "session-a");
     const pid = await loginPid();
 
@@ -227,7 +241,7 @@ describe("ProviderLogins", () => {
   });
 
   test("a command that prints no sign-in link is stopped", async () => {
-    const manager = createLogins(claudeProfile({ FAKE_SILENT: "1" }), { promptTimeoutMs: 300 });
+    const manager = createLogins(claudeProfile({ FAKE_SILENT: "1" }), { promptTimeoutMs: 1_000 });
 
     await expect(manager.start("claude-work", "session-a")).rejects.toThrow(
       "The login command printed no sign-in link",
@@ -287,25 +301,35 @@ describe("ProviderLogins", () => {
 });
 
 test("completes an Antigravity ACP login through the registered command", async () => {
-  const executable = path.join(root, "agy");
+  const script = path.join(root, "agy.cjs");
   await writeFile(
-    executable,
-    `#!/bin/sh
-[ "$1 $2" = "acp --login" ] || exit 1
-echo "Open this link in a browser to log in with Google:"
-echo "https://accounts.google.com/example"
-echo "Then paste the authorization code, or the full URL of the page you land on, and press Enter:"
-read -r code
-[ "$code" = "fixture-code" ]
+    script,
+    `const { createInterface } = require("node:readline");
+if (process.argv.slice(2).join(" ") !== "acp --login") process.exit(1);
+console.log("Open this link in a browser to log in with Google:");
+console.log("https://accounts.google.com/example");
+console.log("Then paste the authorization code, or the full URL of the page you land on, and press Enter:");
+process.exitCode = 1;
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.once("line", (code) => {
+  if (code === "fixture-code") process.exitCode = 0;
+  input.close();
+  process.stdin.destroy();
+});
 `,
-    { mode: 0o755 },
   );
+  const emptyInput = spawnSync(process.execPath, [script, "acp", "--login"], {
+    input: "",
+    timeout: 5_000,
+  });
+  expect(emptyInput.status).toBe(1);
+
   const registry = new PluginAgentClientRegistry(logger);
   registry.replace([
     {
       id: "antigravity",
       label: "Antigravity",
-      command: [executable, "acp"],
+      command: [process.execPath, script, "acp"],
       async connect() {
         throw new Error("Login does not start an agent");
       },
