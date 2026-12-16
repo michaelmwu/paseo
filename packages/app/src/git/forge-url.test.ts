@@ -4,6 +4,7 @@ import {
   buildForgeBranchTreeUrl,
   buildForgeChecksUrl,
   buildForgeReferenceUrl,
+  buildForgeRepositoryUrl,
   hasForgeWebUrls,
 } from "./forge-url";
 
@@ -402,5 +403,40 @@ describe("links resolved by the daemon (forgeWeb)", () => {
         number: 12,
       }),
     ).toBe("http://forge.test:3000/upstream/repo/issues/12");
+  });
+});
+
+describe("buildForgeRepositoryUrl", () => {
+  it("uses the resolved web host and opens the origin rather than the parent fork", () => {
+    expect(
+      buildForgeRepositoryUrl({
+        forge: "github",
+        remoteUrl: "git@work-github:fork/repo.git",
+        forgeWeb: { host: "github.com", referenceRepository: "upstream/repo" },
+      }),
+    ).toBe("https://github.com/fork/repo");
+  });
+
+  it.each([
+    ["git@ssh.github.com:acme/repo.git", "https://github.com/acme/repo"],
+    [
+      "https://user:token@gitlab.com/group/subgroup/repo.git?token=secret",
+      "https://gitlab.com/group/subgroup/repo",
+    ],
+    ["file:///tmp/acme/repo", null],
+    ["https://unknown.example/acme/repo.git", null],
+    ["git@github.com:acme/../repo.git", null],
+  ])("resolves %s to a safe repository URL", (remoteUrl, expected) => {
+    expect(buildForgeRepositoryUrl({ remoteUrl })).toBe(expected);
+  });
+
+  it("rejects a malformed daemon-resolved host", () => {
+    expect(
+      buildForgeRepositoryUrl({
+        forge: "github",
+        remoteUrl: "git@github.com:acme/repo.git",
+        forgeWeb: { host: "github.com@other.example" },
+      }),
+    ).toBeNull();
   });
 });

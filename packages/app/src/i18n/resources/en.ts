@@ -29,6 +29,7 @@ export const en = {
     total: "{{total}} matches",
   },
   common: {
+    openRepository: "Open repository",
     bottomSheetBackdrop: "Bottom sheet backdrop",
     back: "Back",
     loading: "Loading...",

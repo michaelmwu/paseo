@@ -32,6 +32,7 @@ export const fr: TranslationResources = {
     total: "{{total}} résultats",
   },
   common: {
+    openRepository: "Ouvrir le dépôt",
     bottomSheetBackdrop: "Arrière-plan du panneau inférieur",
     back: "Retour",
     loading: "Chargement…",

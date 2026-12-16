@@ -1,3 +1,6 @@
+import { buildForgeRepositoryUrl } from "@/git/forge-url";
+import { openForgeUrl } from "@/git/open-forge-url";
+import { useWorkspace } from "@/stores/session-store-hooks";
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import {
   SIDEBAR_CONTENT_END_INSET,
@@ -462,12 +465,14 @@ const openInNewWindowLeadingIcon = (
 );
 
 function ProjectMenuItems({
+  project,
   projectViewKey,
   settingsTarget,
   projectPath,
   onRemoveProject,
   removeProjectStatus,
 }: {
+  project: SidebarProjectEntry;
   projectViewKey: string;
   settingsTarget: { serverId: string; projectId: string } | null;
   projectPath: string;
@@ -476,6 +481,23 @@ function ProjectMenuItems({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const placement = project.workspaces[0];
+  const workspace = useWorkspace(placement?.serverId ?? null, placement?.workspaceId ?? null);
+  const projectKey = project.projectKey;
+  const repositoryUrl =
+    project.projectKind === "git"
+      ? (buildForgeRepositoryUrl({
+          forge: workspace?.forge,
+          forgeWeb: workspace?.forgeWeb,
+          remoteUrl: workspace?.gitRuntime?.remoteUrl,
+        }) ??
+        (projectKey && /^remote:[a-z0-9.-]+\//iu.test(projectKey)
+          ? buildForgeRepositoryUrl({ remoteUrl: `https://${projectKey.slice("remote:".length)}` })
+          : null))
+      : null;
+  const handleOpenRepository = useCallback(() => {
+    void openForgeUrl(repositoryUrl);
+  }, [repositoryUrl]);
   const localDaemonServerId = useLocalDaemonServerId();
   const handleOpenProjectSettings = useCallback(() => {
     if (!settingsTarget) return;
@@ -502,6 +524,15 @@ function ProjectMenuItems({
           onSelect={handleOpenProjectSettings}
         >
           {t("sidebar.project.actions.openSettings")}
+        </ContextMenuItem>
+      ) : null}
+      {repositoryUrl ? (
+        <ContextMenuItem
+          testID={`sidebar-project-menu-open-repository-${projectViewKey}`}
+          leading={openInNewWindowLeadingIcon}
+          onSelect={handleOpenRepository}
+        >
+          {t("common.openRepository")}
         </ContextMenuItem>
       ) : null}
       {canOpenInNewWindow ? (
@@ -956,6 +987,7 @@ function ProjectHeaderRow({
         testID={`sidebar-project-context-menu-${project.viewKey}`}
       >
         <ProjectMenuItems
+          project={project}
           projectViewKey={project.viewKey}
           settingsTarget={settingsTarget}
           projectPath={projectPath}

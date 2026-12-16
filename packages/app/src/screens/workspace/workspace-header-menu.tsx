@@ -42,6 +42,9 @@ import {
   useWorkspaceScriptsMenuPages,
   type UseWorkspaceScriptsMenuPagesInput,
 } from "@/screens/workspace/scripts";
+import { buildForgeRepositoryUrl } from "@/git/forge-url";
+import { openForgeUrl } from "@/git/open-forge-url";
+import { useWorkspace } from "@/stores/session-store-hooks";
 import { usePluginWorkspaceMenu } from "@/plugins";
 
 const ThemedEllipsis = withUnistyles(Ellipsis);
@@ -102,6 +105,8 @@ export interface WorkspaceHeaderWorkspaceActions {
 }
 
 interface WorkspaceHeaderWorkspaceActionItemsProps extends WorkspaceHeaderWorkspaceActions {
+  serverId: string;
+  workspaceId: string;
   /** Compact sheet only: restores the most recently closed tab in the workspace. */
   reopenClosedTabItem?: ReactElement | null;
   /** The row leading to the workspace's archived agents, when its host can list them. */
@@ -109,6 +114,8 @@ interface WorkspaceHeaderWorkspaceActionItemsProps extends WorkspaceHeaderWorksp
 }
 
 function WorkspaceHeaderWorkspaceActionItems({
+  serverId,
+  workspaceId,
   currentBranchName,
   showWorkspaceSetup,
   importAgentDisabled,
@@ -121,8 +128,26 @@ function WorkspaceHeaderWorkspaceActionItems({
   archivedAgentsTrigger,
 }: WorkspaceHeaderWorkspaceActionItemsProps) {
   const { t } = useTranslation();
+  const workspace = useWorkspace(serverId, workspaceId);
+  const repositoryUrl = buildForgeRepositoryUrl({
+    forge: workspace?.forge,
+    forgeWeb: workspace?.forgeWeb,
+    remoteUrl: workspace?.gitRuntime?.remoteUrl,
+  });
+  const handleOpenRepository = useCallback(() => {
+    void openForgeUrl(repositoryUrl);
+  }, [repositoryUrl]);
   return (
     <>
+      {repositoryUrl ? (
+        <DropdownMenuItem
+          testID="workspace-header-open-repository"
+          leading={MENU_NEW_BROWSER_ICON}
+          onSelect={handleOpenRepository}
+        >
+          {t("common.openRepository")}
+        </DropdownMenuItem>
+      ) : null}
       <DropdownMenuItem
         testID="workspace-header-copy-path"
         leading={MENU_COPY_ICON}
@@ -216,6 +241,8 @@ export function WorkspaceHeaderMenuDesktop({
       >
         <WorkspaceHeaderWorkspaceActionItems
           {...workspaceActions}
+          serverId={normalizedServerId}
+          workspaceId={normalizedWorkspaceId}
           archivedAgentsTrigger={archivedAgents.trigger}
         />
       </DropdownMenuContent>
@@ -411,6 +438,8 @@ export function WorkspaceHeaderMenuMobile({
         ) : null}
         <WorkspaceHeaderWorkspaceActionItems
           {...workspaceActions}
+          serverId={normalizedServerId}
+          workspaceId={normalizedWorkspaceId}
           reopenClosedTabItem={reopenClosedTabItem}
           archivedAgentsTrigger={archivedAgents.trigger}
         />
