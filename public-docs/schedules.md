@@ -36,6 +36,10 @@ Both run on a cadence you set. To start an agent from an external event instead 
 - **[From the CLI](/docs/schedules-cli)** — `paseo schedule create`, for headless boxes and scripts.
 - **[Over MCP](/docs/mcp)** — agents create and manage schedules programmatically.
 
+## Resume a Claude chat after a quota reset
+
+When Claude rejects a turn and reports an exact reset time, choose **Resume at reset** in the chat. Paseo schedules one continuation in the same conversation, one minute after the reported reset. You can close the app, and the schedule survives a daemon restart. Use **Cancel** in the chat to withdraw it. If you send a newer message or archive the chat, the continuation is skipped.
+
 ## Keep run workspaces
 
 Each new-agent schedule run creates a workspace. **Archive on finish** is on by default: when the run ends, Paseo archives that workspace and its agent. With worktree isolation, archiving also removes the worktree after its last active workspace is archived.
