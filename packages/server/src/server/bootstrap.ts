@@ -1300,33 +1300,6 @@ async function assemblePaseoDaemon({
     logger,
   });
 
-  setupAutoArchiveOnMerge({
-    lifecycle: pluginRuntime,
-    paseoHome: config.paseoHome,
-    paseoWorktreesBaseRoot: config.worktreesRoot,
-    worktreeManagers: pluginRuntime,
-    workspaceArchiveOperations,
-    daemonConfigStore,
-    workspaceGitService,
-    github,
-    agentManager,
-    agentStorage,
-    terminalManager,
-    logger,
-    findWorkspaceIdForCwd: findWorkspaceIdForCwdExternal,
-    getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
-    assertWorkspaceAutomationAllowed: (guardedWorkspaceId) =>
-      assertWorkspaceAutomationAllowedForWorkspace(workspaceRegistry, guardedWorkspaceId),
-    isCheckoutUntrusted: (checkoutPath) => isCheckoutUntrusted(workspaceRegistry, checkoutPath),
-    listActiveWorkspaces: listActiveWorkspacesExternal,
-    getAutoArchivedChangeRequestUrl: async (workspaceId) =>
-      (await workspaceRegistry.get(workspaceId))?.autoArchivedChangeRequestUrl ?? null,
-    archiveWorkspaceRecord: archiveWorkspaceRecordExternal,
-    markWorkspaceArchiving,
-    clearWorkspaceArchiving,
-    emitWorkspaceUpdatesForWorkspaceIds: emitWorkspaceUpdatesExternal,
-  });
-
   const createPaseoWorktreeForTools = async (
     input: Parameters<typeof createPaseoWorktreeWorkflow>[1],
   ) => {
@@ -1570,10 +1543,48 @@ async function assemblePaseoDaemon({
     createAgent,
     createDirectoryWorkspace: createScheduleLocalWorkspaceExternal,
     createPaseoWorktreeWorkspace: createSchedulePaseoWorktreeExternal,
+    getWorkspace: async (id) => {
+      const workspace = await workspaceRegistry.get(id);
+      if (workspaceArchiveOperations.getArchivingAt(id)) {
+        throw new Error(`Schedule-owned workspace ${id} is being archived`);
+      }
+      if (workspace && !workspace.archivedAt) {
+        await assertWorkspaceAutomationAllowedForWorkspace(workspaceRegistry, id);
+      }
+      return workspace;
+    },
     archiveWorkspace: archiveScheduleWorkspaceExternal,
   });
   // Only occurrences before recovery count as downtime. Later slots wait for plugin startup.
   await scheduleService.recover();
+
+  setupAutoArchiveOnMerge({
+    lifecycle: pluginRuntime,
+    paseoHome: config.paseoHome,
+    paseoWorktreesBaseRoot: config.worktreesRoot,
+    worktreeManagers: pluginRuntime,
+    workspaceArchiveOperations,
+    daemonConfigStore,
+    workspaceGitService,
+    github,
+    agentManager,
+    agentStorage,
+    terminalManager,
+    logger,
+    findWorkspaceIdForCwd: findWorkspaceIdForCwdExternal,
+    getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+    assertWorkspaceAutomationAllowed: (guardedWorkspaceId) =>
+      assertWorkspaceAutomationAllowedForWorkspace(workspaceRegistry, guardedWorkspaceId),
+    isCheckoutUntrusted: (checkoutPath) => isCheckoutUntrusted(workspaceRegistry, checkoutPath),
+    listActiveWorkspaces: listActiveWorkspacesExternal,
+    isWorkspaceRetained: (id) => scheduleService.isWorkspaceRetained(id),
+    getAutoArchivedChangeRequestUrl: async (workspaceId) =>
+      (await workspaceRegistry.get(workspaceId))?.autoArchivedChangeRequestUrl ?? null,
+    archiveWorkspaceRecord: archiveWorkspaceRecordExternal,
+    markWorkspaceArchiving,
+    clearWorkspaceArchiving,
+    emitWorkspaceUpdatesForWorkspaceIds: emitWorkspaceUpdatesExternal,
+  });
 
   const changeRequestWatches = createChangeRequestWatches({
     router: createChangeRequestRouter({ forgeResolver }),
