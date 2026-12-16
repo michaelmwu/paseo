@@ -96,6 +96,9 @@ export const ru: TranslationResources = {
       modelPlaceholder: "Поиск моделей...",
       profilePlaceholder: "Поиск профилей...",
       themePlaceholder: "Поиск тем...",
+      projectPlaceholder: "Поиск проектов...",
+      hostScope: "Хост",
+      allHosts: "Все хосты",
       workspacePlaceholder: "Поиск рабочих пространств...",
       actionPlaceholder: "Поиск действий...",
       messagePlaceholder: "Поиск по сообщениям...",
@@ -128,6 +131,7 @@ export const ru: TranslationResources = {
       tabs: {
         all: "Все",
         workspaces: "Рабочие пространства",
+        projects: "Проекты",
         archived: "Архив",
         messages: "Сообщения",
         actions: "Действия",
