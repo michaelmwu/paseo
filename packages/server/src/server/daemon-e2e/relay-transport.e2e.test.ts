@@ -30,13 +30,19 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 
 import { AgentManager } from "../agent/agent-manager.js";
-import { parseAgentMessage, projectAgentMessages } from "../agent/agent-messages/index.js";
+import type { AgentStorage } from "../agent/agent-storage.js";
+import {
+  parseAgentMessage,
+  parseAgentMessages,
+  projectAgentMessages,
+} from "../agent/agent-messages/index.js";
 import { HostInstructionInbox } from "../host-instructions/inbox.js";
 import * as privateFiles from "../private-files.js";
-import { inspectTailscaleNetwork } from "../listeners.js";
+import { createConnectionOfferV2, encodeOfferToFragmentUrl } from "../connection-offer.js";
 import { generateLocalPairingOffer } from "../pairing-offer.js";
-import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { readLocalCredential } from "../local-credential.js";
+import { inspectTailscaleNetwork } from "../listeners.js";
+import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { FILE_EXPLORER_STREAM_CHUNK_BYTES } from "../file-explorer/service.js";
 import {
   createClientChannel,
@@ -63,7 +69,7 @@ async function sourceAgentMcpTransport(
   daemon: TestPaseoDaemon,
   client: HostClient,
 ): Promise<StreamableHTTPClientTransport> {
-  const agent = await client.createAgent({ provider: "claude", cwd: daemon.staticDir });
+  const agent = await client.createAgent({ provider: "claude", cwd: daemon.workDir });
   const token = readLocalCredential(daemon.paseoHome);
   if (!token) throw new Error("Expected a local credential for the test daemon");
   const url = new URL(`http://127.0.0.1:${daemon.port}/mcp/agents`);
@@ -71,6 +77,48 @@ async function sourceAgentMcpTransport(
   return new StreamableHTTPClientTransport(url, {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
+}
+
+async function checkInstructionTargetPagination({
+  mcp,
+  serverId,
+  agentId,
+  storage,
+}: {
+  mcp: McpClient;
+  serverId: string;
+  agentId: string;
+  storage: AgentStorage;
+}) {
+  const record = await storage.get(agentId);
+  const workspaceId = record?.workspaceId;
+  if (!record || !workspaceId) throw new Error("Expected the receiving conversation to be saved");
+  const unavailableId = "!missing-provider";
+  await storage.upsert({ ...record, id: unavailableId, provider: "missing-test-plugin" });
+  const firstPageIds = Array.from(
+    { length: 200 },
+    (_, index) => `!target-${String(index).padStart(3, "0")}`,
+  );
+  for (const id of firstPageIds.toReversed()) {
+    await storage.upsert({ ...record, id, title: id });
+  }
+  const firstPage = await mcp.callTool({
+    name: "list_instruction_targets",
+    arguments: { serverId },
+  });
+  const next = { serverId, afterAgentId: firstPageIds.at(-1) };
+  expect(firstPage.structuredContent?.targets).toEqual(
+    firstPageIds.map((id) => expect.objectContaining({ agentId: id, workspaceId })),
+  );
+  expect(firstPage.structuredContent?.nextPages).toEqual([next]);
+  const finalPage = await mcp.callTool({ name: "list_instruction_targets", arguments: next });
+  expect(finalPage.structuredContent).toEqual({
+    targets: [expect.objectContaining({ agentId, workspaceId })],
+  });
+  return async () => {
+    await storage.remove(unavailableId);
+    for (const id of firstPageIds) await storage.remove(id);
+  };
 }
 
 function lastHumanPrompt(manager: AgentManager, agentId: string) {
@@ -443,6 +491,276 @@ async function waitForCapturedLog(
   };
 
   test(
+    "connected hosts share only separately granted workspace activity summaries",
+    { timeout: 90000 },
+    async () => {
+      const cleanup: (() => Promise<unknown>)[] = [];
+      try {
+        await startRelay({ useLocalRelay: true });
+        const source = await createTestPaseoDaemon();
+        cleanup.push(() => source.close());
+        const destination = await createTestPaseoDaemon({
+          relayEnabled: true,
+          relayEndpoint: `127.0.0.1:${relayPort}`,
+          relayUseTls: false,
+          relayPublicUseTls: false,
+          agentClients: createTestAgentClients(),
+        });
+        cleanup.push(() => destination.close());
+        const reader = createHostClient(`127.0.0.1:${source.port}`, {
+          clientId: crypto.randomUUID(),
+        });
+        const receiver = createHostClient(`127.0.0.1:${destination.port}`, {
+          clientId: crypto.randomUUID(),
+        });
+        cleanup.push(
+          () => reader.close(),
+          () => receiver.close(),
+        );
+        await Promise.all([reader.connect(), receiver.connect()]);
+        const sourceId = reader.getLastServerInfoMessage()!.serverId;
+        const serverId = receiver.getLastServerInfoMessage()!.serverId;
+        const paseo = createPaseoApi(receiver);
+        cleanup.push(() => paseo.dispose());
+        const workspace = await paseo.workspaces.create({
+          source: { kind: "directory", path: destination.workDir },
+        });
+        const privateDirectory = await mkdtemp(path.join(destination.workDir, "private-"));
+        const other = await paseo.workspaces.create({
+          source: { kind: "directory", path: privateDirectory },
+        });
+        const { agentStorage, agentManager } = destination.daemon;
+        const updatedAt = new Date(Date.now() - 1000).toISOString();
+        const ids = Array.from(
+          { length: 101 },
+          (_, index) => `summary-agent-${String(index).padStart(3, "0")}`,
+        );
+        const record = {
+          provider: "claude/claude-test",
+          cwd: destination.workDir,
+          workspaceId: workspace.id,
+          config: null,
+          metadata: {},
+          labels: {},
+          title: "private-title",
+          lastError: "private-error",
+          createdAt: updatedAt,
+          updatedAt,
+          lastStatus: "closed" as const,
+          lastTurnOutcome: "failed" as const,
+          requiresAttention: true,
+          attentionReason: "error" as const,
+          attentionTimestamp: updatedAt,
+        };
+        for (const id of ids.toReversed()) await agentStorage.upsert({ ...record, id });
+        await agentStorage.upsert({ ...record, id: "other", workspaceId: other.id });
+        await agentStorage.upsert({ ...record, id: "hidden", background: true });
+        await agentStorage.upsert({ ...record, id: "internal", internal: true });
+        await agentStorage.upsert({ ...record, id: "archived", archivedAt: updatedAt });
+
+        const mcp = new McpClient({ name: "summary-reader", version: "1" });
+        cleanup.push(() => mcp.close());
+        await mcp.connect(await sourceAgentMcpTransport(source, reader));
+        const target = { serverId, workspaceId: workspace.id };
+        const read = async (input: Record<string, unknown> = {}) =>
+          (
+            await mcp.callTool({
+              name: "list_host_activity_summaries",
+              arguments: { ...target, ...input },
+            })
+          ).structuredContent;
+        const grant = await receiver.manageHostInstructions({
+          action: "grant_summary",
+          sourceId,
+          workspaceId: workspace.id,
+        });
+        if (!grant.registration) throw new Error("Missing activity grant");
+        const register = {
+          action: "register" as const,
+          activitySummary: true as const,
+          destinationId: serverId,
+          workspaceId: workspace.id,
+          offer: grant.registration.offer,
+          token: grant.registration.token,
+        };
+        // A registration for a different workspace still reaches the receiver, which checks scope.
+        await reader.manageHostInstructions({ ...register, workspaceId: other.id });
+        expect(await read({ workspaceId: other.id })).toEqual({
+          serverId,
+          workspaceId: other.id,
+          coverage: "denied",
+        });
+        // Rotate the test credential before registering it for the real workspace.
+        const renewed = await receiver.manageHostInstructions({
+          action: "grant_summary",
+          sourceId,
+          workspaceId: workspace.id,
+        });
+        if (!renewed.registration) throw new Error("Missing renewed activity grant");
+        const valid = { ...register, token: renewed.registration.token };
+        await reader.manageHostInstructions(valid);
+        const instructions = await mcp.callTool({
+          name: "list_instruction_targets",
+          arguments: {},
+        });
+        expect(instructions.structuredContent).toEqual({ targets: [] });
+        const attemptedPrompt = await mcp.callTool({
+          name: "send_host_instruction",
+          arguments: { ...target, agentId: ids[0], prompt: "Denied" },
+        });
+        expect(attemptedPrompt.isError).toBe(true);
+        const first = await read();
+        expect(first).toMatchObject({
+          ...target,
+          coverage: "available",
+          rows: ids.slice(0, 100).map((agentId) => ({
+            agentId,
+            status: "closed",
+            outcome: "failed",
+            updatedAt: Date.parse(updatedAt),
+            needsAttention: true,
+            attentionReason: "error",
+            attentionAt: Date.parse(updatedAt),
+          })),
+        });
+        expect(JSON.stringify(first)).not.toMatch(/private-title|private-error/);
+        expect(first).not.toHaveProperty("checkpoint");
+        expect(typeof first?.nextCursor).toBe("string");
+        const second = await read({ cursor: first?.nextCursor });
+        expect(second).toMatchObject({ coverage: "available", rows: [{ agentId: ids[100] }] });
+        expect(typeof second?.checkpoint).toBe("number");
+        expect(second).not.toHaveProperty("nextCursor");
+        expect(await read({ since: second?.checkpoint })).toMatchObject({
+          coverage: "available",
+          rows: [],
+        });
+        const changedAt = new Date().toISOString();
+        await agentStorage.upsert({
+          ...record,
+          id: ids[0]!,
+          updatedAt: changedAt,
+          lastTurnOutcome: "completed",
+          requiresAttention: false,
+        });
+        await expect
+          .poll(() => read({ since: second?.checkpoint }))
+          .toMatchObject({
+            coverage: "available",
+            rows: [{ agentId: ids[0], outcome: "completed", needsAttention: false }],
+          });
+        expect(agentManager.getAgent(ids[0]!)).toBeNull();
+        const live = await workspace.agents.create({
+          config: { provider: "claude/claude-test", modeId: "default" },
+        });
+        const run = agentManager.runAgent(live.id, "echo hello");
+        void run.catch(() => undefined);
+        await expect
+          .poll(() => read({ since: second?.checkpoint }))
+          .toMatchObject({
+            coverage: "available",
+            rows: expect.arrayContaining([
+              expect.objectContaining({
+                agentId: live.id,
+                needsAttention: true,
+                attentionReason: "permission",
+              }),
+            ]),
+          });
+        const permissionId = agentManager.getAgent(live.id)?.pendingPermissions.keys().next().value;
+        if (!permissionId) throw new Error("Expected a pending permission");
+        expect(JSON.stringify(await read({ since: second?.checkpoint }))).not.toMatch(
+          /echo hello|Test permission request|Bash/,
+        );
+        await agentManager.respondToPermission(live.id, permissionId, { behavior: "allow" });
+        await run;
+        await agentManager.flush();
+        await expect
+          .poll(() => read({ since: second?.checkpoint }))
+          .toMatchObject({
+            coverage: "available",
+            rows: expect.arrayContaining([
+              expect.objectContaining({ agentId: live.id, outcome: "completed" }),
+            ]),
+          });
+
+        const protectedOffer = decodeOfferFromFragmentUrl(valid.offer);
+        const otherOffer = await createConnectionOfferV2({
+          ...protectedOffer,
+          relay: { endpoint: `127.0.0.1:${relayPort}`, useTls: false },
+          daemonPublicKeyB64: exportPublicKey(generateKeyPair().publicKey),
+          minimumSecurityMode: "protected",
+        });
+        await expect(
+          reader.manageHostInstructions({
+            ...valid,
+            offer: encodeOfferToFragmentUrl({
+              offer: otherOffer,
+              appBaseUrl: "https://app.paseo.sh",
+            }),
+          }),
+        ).rejects.toThrow("receiver identity");
+
+        await receiver.manageHostInstructions({
+          action: "revoke_summary",
+          id: renewed.registration.id,
+        });
+        expect(await read({ cursor: first?.nextCursor })).toEqual({
+          ...target,
+          coverage: "denied",
+        });
+        const instruction = await receiver.manageHostInstructions({
+          action: "set_policy",
+          sourceId,
+          policy: "ask",
+          workspaceOverrides: [],
+        });
+        if (!instruction.registration) throw new Error("Missing instruction grant");
+        await reader.manageHostInstructions({
+          ...valid,
+          offer: instruction.registration.offer,
+          token: instruction.registration.token,
+        });
+        expect(await read()).toEqual({ ...target, coverage: "denied" });
+        await reader.manageHostInstructions({
+          action: "register",
+          destinationId: serverId,
+          offer: instruction.registration.offer,
+          token: instruction.registration.token,
+        });
+        expect(await read()).toEqual({ ...target, coverage: "denied" });
+
+        const online = await receiver.manageHostInstructions({
+          action: "grant_summary",
+          sourceId,
+          workspaceId: workspace.id,
+        });
+        if (!online.registration) throw new Error("Missing activity grant");
+        const wrongReceiver = "srv_wrong_summary_receiver";
+        await reader.manageHostInstructions({
+          ...valid,
+          destinationId: wrongReceiver,
+          token: online.registration.token,
+        });
+        expect(await read({ serverId: wrongReceiver })).toEqual({
+          serverId: wrongReceiver,
+          workspaceId: workspace.id,
+          coverage: "denied",
+        });
+        await reader.manageHostInstructions({ ...valid, token: online.registration.token });
+        expect(await read({ since: second?.checkpoint })).toMatchObject({ coverage: "available" });
+        await destination.close();
+        expect(await read({ since: second?.checkpoint })).toEqual({
+          ...target,
+          coverage: "unknown",
+        });
+      } finally {
+        for (const dispose of cleanup.toReversed()) await dispose();
+        await stopRelay();
+      }
+    },
+  );
+
+  test(
     "connected hosts deliver a workspace override instructions according to the receiving policy",
     { timeout: 90000 },
     async () => {
@@ -486,7 +804,7 @@ async function waitForCapturedLog(
         const paseo = createPaseoApi(destinationClient);
         cleanup.push(() => paseo.dispose());
         const workspace = await paseo.workspaces.create({
-          source: { kind: "directory", path: destination.staticDir },
+          source: { kind: "directory", path: destination.workDir },
         });
         const agent = await workspace.agents.create({
           config: { provider: "claude/claude-test" },
@@ -496,7 +814,7 @@ async function waitForCapturedLog(
           config: { provider: "claude/claude-test" },
           background: true,
         });
-        const hiddenDirectory = await mkdtemp(path.join(destination.staticDir, "background-"));
+        const hiddenDirectory = await mkdtemp(path.join(destination.workDir, "background-"));
         const hiddenWorkspace = await paseo.workspaces.create({
           source: { kind: "directory", path: hiddenDirectory },
           background: true,
@@ -556,6 +874,39 @@ async function waitForCapturedLog(
         });
         expect(recovered.registration).toEqual(registration);
         if (!recovered.registration) throw new Error("Expected recovered registration");
+        // A sender can already hold this grant with the receiver's previous relay address.
+        const staleOffer = await createConnectionOfferV2({
+          ...decodeOfferFromFragmentUrl(registration.offer),
+          relay: { endpoint: "127.0.0.1:1", useTls: false },
+          minimumSecurityMode: "protected",
+        });
+        await sourceClient.manageHostInstructions({
+          action: "register",
+          destinationId: serverId,
+          offer: encodeOfferToFragmentUrl({
+            offer: staleOffer,
+            appBaseUrl: "https://app.paseo.sh",
+          }),
+          token: registration.token,
+        });
+        expect(
+          (await sourceClient.manageHostInstructions(registrationStatus)).hasRegistration,
+        ).toBe(true);
+        const mcp = new McpClient({ name: "instruction-source", version: "1" });
+        cleanup.push(() => mcp.close());
+        await mcp.connect(await sourceAgentMcpTransport(source, sourceClient));
+        const queued = await mcp.callTool({
+          name: "send_host_instruction",
+          arguments: {
+            serverId,
+            agentId: agent.id,
+            workspaceId: workspace.id,
+            prompt: "Run the local check",
+          },
+        });
+        expect(queued.structuredContent?.state).toBe("waiting_for_host");
+        const id = queued.structuredContent?.id;
+        if (typeof id !== "string") throw new Error("No submission receipt");
         await sourceClient.manageHostInstructions({
           action: "register",
           destinationId: serverId,
@@ -565,9 +916,8 @@ async function waitForCapturedLog(
         expect(
           (await sourceClient.manageHostInstructions(registrationStatus)).hasRegistration,
         ).toBe(true);
-        const mcp = new McpClient({ name: "instruction-source", version: "1" });
-        cleanup.push(() => mcp.close());
-        await mcp.connect(await sourceAgentMcpTransport(source, sourceClient));
+        const directory = await mcp.callTool({ name: "list_hosts", arguments: {} });
+        expect(directory.structuredContent?.instructionHint).toContain("list_instruction_targets");
         await expect
           .poll(
             async () => {
@@ -583,12 +933,13 @@ async function waitForCapturedLog(
               workspaceId: workspace.id,
             }),
           ]);
-        const result = await mcp.callTool({
-          name: "send_host_instruction",
-          arguments: { serverId, agentId: agent.id, prompt: "Run the local check" },
+        const removePaginationFixtures = await checkInstructionTargetPagination({
+          mcp,
+          serverId,
+          agentId: agent.id,
+          storage: destination.daemon.agentStorage,
         });
-        const id = result.structuredContent?.id;
-        if (typeof id !== "string") throw new Error("No submission receipt");
+        await removePaginationFixtures();
         await expect
           .poll(
             async () =>
@@ -600,6 +951,7 @@ async function waitForCapturedLog(
               id,
               sourceId,
               agentId: agent.id,
+              agentTitle: "Local checks",
               prompt: "Run the local check",
             }),
           ]);
@@ -761,7 +1113,8 @@ async function waitForCapturedLog(
           action: "register",
           destinationId: serverId,
           agentId: agent.id,
-          workspaceId: workspace.id,
+          // A conversation can keep its ID after reimport into a different workspace.
+          workspaceId: hiddenWorkspace.id,
           offer: narrow.registration.offer,
           token: narrow.registration.token,
         });
@@ -771,6 +1124,13 @@ async function waitForCapturedLog(
           offer: replacement.registration.offer,
           token: replacement.registration.token,
         });
+        await expect(
+          accessManager.manageHostInstructions({
+            action: "revoke",
+            id: replacement.registration.id,
+            keepConversationGrants: true,
+          }),
+        ).rejects.toMatchObject({ code: "access_denied" });
         await destinationClient.manageHostInstructions({
           action: "revoke",
           id: replacement.registration.id,
@@ -778,13 +1138,14 @@ async function waitForCapturedLog(
         });
         const fallback = await mcp.callTool({ name: "list_instruction_targets", arguments: {} });
         expect(fallback.structuredContent?.targets).toEqual([
-          { destinationId: serverId, agentId: agent.id, workspaceId: workspace.id },
+          { destinationId: serverId, agentId: agent.id, workspaceId: hiddenWorkspace.id },
         ]);
         const preserved = await mcp.callTool({
           name: "send_host_instruction",
           arguments: {
             serverId,
             agentId: agent.id,
+            workspaceId: workspace.id,
             prompt: "Use the preserved conversation grant",
           },
         });
@@ -795,7 +1156,11 @@ async function waitForCapturedLog(
             { timeout: 15000 },
           )
           .toEqual([
-            expect.objectContaining({ id: preserved.structuredContent?.id, agentId: agent.id }),
+            expect.objectContaining({
+              id: preserved.structuredContent?.id,
+              agentId: agent.id,
+              workspaceId: workspace.id,
+            }),
           ]);
 
         const restoredHost = await destinationClient.manageHostInstructions({
@@ -920,7 +1285,7 @@ async function waitForCapturedLog(
   );
 
   test(
-    "holds a queued host instruction after Stop until a new prompt reopens the agent queue",
+    "connected hosts hold a queued instruction after Stop until a new prompt releases held messages",
     { timeout: 60000 },
     async () => {
       const cleanup: (() => Promise<unknown>)[] = [];
@@ -967,7 +1332,7 @@ async function waitForCapturedLog(
         const paseo = createPaseoApi(destinationClient);
         cleanup.push(() => paseo.dispose());
         const workspace = await paseo.workspaces.create({
-          source: { kind: "directory", path: destination.staticDir },
+          source: { kind: "directory", path: destination.workDir },
         });
         const agent = await workspace.agents.create({
           config: { provider: "claude/claude-test", modeId: "default" },
@@ -1027,15 +1392,20 @@ async function waitForCapturedLog(
           },
         });
         await expect.poll(status, { timeout: 15000 }).toBe("completed");
-        await expect.poll(() => started.mock.calls.length).toBe(4);
-        const [continuation, ...followUps] = started.mock.calls
-          .slice(1)
-          .map(([prompt]) => (typeof prompt === "string" ? parseAgentMessage(prompt) : null));
-        expect(continuation).toMatchObject({
-          source: { kind: "host-instruction", serverId: sourceId },
-          text: expect.stringContaining("Continue from the other host"),
+        await expect.poll(() => started.mock.calls.length, { timeout: 15000 }).toBe(4);
+        const [resuming, ...released] = started.mock.calls.slice(1).map(([prompt]) => {
+          expect(typeof prompt).toBe("string");
+          const messages = parseAgentMessages(prompt);
+          expect(messages).toHaveLength(1);
+          return messages?.[0];
         });
-        expect(followUps).toEqual(
+        expect(resuming).toEqual(
+          expect.objectContaining({
+            source: { kind: "host-instruction", serverId: sourceId },
+            text: expect.stringContaining("Continue from the other host"),
+          }),
+        );
+        expect(released).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
               source: expect.objectContaining({ kind: "agent-message", agentId: sender.id }),
@@ -1075,7 +1445,7 @@ async function waitForCapturedLog(
         };
         const destination = await createTestPaseoDaemon({ ...destinationOptions, cleanup: false });
         cleanup.push(
-          () => rm(destination.staticDir, { recursive: true, force: true }),
+          () => rm(destination.workDir, { recursive: true, force: true }),
           () => destination.close(),
         );
         const destinationClient = createHostClient(`127.0.0.1:${destination.port}`, {
@@ -1088,7 +1458,7 @@ async function waitForCapturedLog(
         const paseo = createPaseoApi(destinationClient);
         cleanup.push(() => paseo.dispose());
         const workspace = await paseo.workspaces.create({
-          source: { kind: "directory", path: destination.staticDir },
+          source: { kind: "directory", path: destination.workDir },
         });
         const agent = await workspace.agents.create({
           config: { provider: "claude/claude-test" },
@@ -1205,7 +1575,7 @@ async function waitForCapturedLog(
           relayPublicUseTls: false,
         };
         const destination = await createTestPaseoDaemon({ ...destinationOptions, cleanup: false });
-        cleanup.push(() => rm(destination.staticDir, { recursive: true, force: true }));
+        cleanup.push(() => rm(destination.workDir, { recursive: true, force: true }));
         cleanup.push(() => destination.close());
         const sourceClient = createHostClient(`127.0.0.1:${source.port}`, {
           clientId: crypto.randomUUID(),

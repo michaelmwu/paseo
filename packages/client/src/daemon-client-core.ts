@@ -2362,6 +2362,7 @@ export class DaemonClientCore {
       responseType: "host.instructions.manage.response",
     });
   }
+
   async listHosts(): Promise<HostDirectory> {
     this.requireConnectedHosts();
     return (

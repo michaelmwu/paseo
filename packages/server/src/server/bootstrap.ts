@@ -2389,6 +2389,8 @@ async function assemblePaseoDaemon({
   const stop = async (options?: { keepTerminals?: boolean }) => {
     try {
       const keepTerminals = options?.keepTerminals === true;
+      // Freeze both ingress and registration before taking the agent closure snapshot.
+      wsServer?.prepareForShutdown();
       const instructionShutdown = hostInstructions
         .close()
         .catch((error: unknown) =>
@@ -2410,8 +2412,6 @@ async function assemblePaseoDaemon({
       scriptHealthMonitor.stop();
       unsubscribeIdleRuntimeCleanup();
       await idleRuntimeCleanup.close();
-      // Freeze both ingress and registration before taking the agent closure snapshot.
-      wsServer?.prepareForShutdown();
       await instructionShutdown;
       await changeRequestWatches.close();
       await finishSubscriptions.close();

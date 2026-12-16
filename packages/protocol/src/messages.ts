@@ -2403,6 +2403,7 @@ export const AgentBackgroundWorkStopRequestMessageSchema = z.object({
 
 export const QueuedMessageSenderSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("user") }),
+  z.object({ kind: z.literal("host_instruction"), serverId: z.string() }),
   z.object({
     kind: z.literal("agent_message"),
     agentId: z.string(),
@@ -4104,6 +4105,12 @@ export type HostInstructionWorkspaceOverrides = z.infer<
 export const HostInstructionsCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
   z.object({
+    action: z.literal("grant_summary"),
+    sourceId: z.string().min(1).max(256),
+    workspaceId: z.string().min(1).max(256),
+  }),
+  z.object({ action: z.literal("revoke_summary"), id: z.uuid() }),
+  z.object({
     action: z.literal("set_policy"),
     sourceId: z.string().min(1).max(256),
     policy: z.enum(["ask", "unattended"]),
@@ -4128,6 +4135,7 @@ export const HostInstructionsCommandSchema = z.discriminatedUnion("action", [
     token: z.string().max(128),
     agentId: z.string().min(1).max(256).optional(),
     workspaceId: z.string().min(1).max(256).optional(),
+    activitySummary: z.literal(true).optional(),
   }),
   z.object({
     action: z.literal("decide"),
@@ -4152,6 +4160,15 @@ export const HostInstructionsResponseSchema = z.object({
   payload: z.object({
     requestId: z.string(),
     hasRegistration: z.boolean().optional(),
+    summaryGrants: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          sourceId: z.string(),
+          workspaceId: z.string(),
+        }),
+      )
+      .optional(),
     registration: z
       .object({
         id: z.string(),
@@ -4186,6 +4203,7 @@ export const HostInstructionsResponseSchema = z.object({
           id: z.string(),
           sourceId: z.string(),
           agentId: z.string(),
+          agentTitle: z.string().optional(),
           workspaceId: z.string(),
           prompt: z.string(),
         }),
@@ -4663,6 +4681,7 @@ export const ServerInfoStatusPayloadSchema = z
         hostInstructions: z.boolean().optional(),
         hostInstructionWorkspacePolicies: z.boolean().optional(),
         hostInstructionRegistrationRecovery: z.boolean().optional(),
+        hostActivitySummary: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
         learnedDirectEndpoints: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
