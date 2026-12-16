@@ -94,7 +94,13 @@ test.describe("Archived Command Center tab and sidebar footer entry", () => {
 
       const panel = await openArchivedTabFromSidebarFooter(page);
       await expectCommandCenterTab(panel, "Archived");
-      await expectCommandCenterTabs(panel, ["All", "Workspaces", "Archived", "Actions"]);
+      await expectCommandCenterTabs(panel, [
+        "All",
+        "Workspaces",
+        "Archived",
+        "Messages",
+        "Actions",
+      ]);
       await expect(panel.getByTestId("command-center-empty")).toHaveText("No archived workspaces", {
         timeout: 30_000,
       });
