@@ -2011,7 +2011,7 @@ function ComposerContentImpl({
     async (
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
-      forceSend?: boolean,
+      { forceSend, sendNow }: Pick<MessagePayload, "forceSend" | "sendNow"> = {},
     ) => {
       const result = await submitAgentInput({
         message: outgoingMessage,
@@ -2050,6 +2050,7 @@ function ComposerContentImpl({
             text: submitText,
             images: payload.images,
             attachments: payload.attachments,
+            sendNow,
             sendBehavior: appSettings.sendBehavior,
             activeTurnBehavior: appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
             activeTurnId:
@@ -2125,7 +2126,7 @@ function ComposerContentImpl({
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
       }
-      void sendMessageWithContent(payload.text, outgoingAttachments, payload.forceSend);
+      void sendMessageWithContent(payload.text, outgoingAttachments, payload);
     },
     [
       attachments,

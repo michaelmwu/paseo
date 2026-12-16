@@ -64,6 +64,44 @@ const idleClient = (sendAgentMessage = vi.fn(async () => ({}))) => ({
   fetchAgent: async () => ({ agent: { status: "idle" as const } }),
 });
 
+it.each([true, false])(
+  "persists Send now as interrupt while the agent is running (host queue: %s)",
+  async (agentMessageQueue) => {
+    const store = await import("./store");
+    const item = store.createPendingOutboxItem({
+      id: "send-now",
+      serverId: "host-1",
+      agentId: "agent-1",
+      text: "Send now",
+      images: [],
+      attachments: [],
+      sendBehavior: "queue",
+      activeTurnBehavior: "interrupt",
+      sendNow: true,
+    });
+    await store.enqueueOutboxItem(item);
+    vi.resetModules();
+    const restored = await import("./store");
+    await restored.hydrateOutbox();
+    expect(restored.useOutboxStore.getState().items).toEqual([
+      { ...item, sendBehavior: "interrupt", activeTurnBehavior: "interrupt" },
+    ]);
+    const client = {
+      ...idleClient(),
+      getLastServerInfoMessage: () => ({ features: { agentMessageQueue } }),
+      fetchAgent: vi.fn(async () => ({ agent: { status: "running" as const } })),
+    };
+    await (await import("./delivery")).drainPendingOutbox({ serverId: item.serverId, client });
+    expect(client.fetchAgent).not.toHaveBeenCalled();
+    expect(client.sendAgentMessage).toHaveBeenCalledExactlyOnceWith(
+      item.agentId,
+      item.text,
+      expect.objectContaining({ activeTurnBehavior: "interrupt", messageId: item.id }),
+    );
+    expect(restored.useOutboxStore.getState().items).toEqual([]);
+  },
+);
+
 describe("offline message outbox", () => {
   it("removes an optimistic direct send when the host defers it to its queue", async () => {
     const { store, item } = await saveMessage("deferred-direct");
