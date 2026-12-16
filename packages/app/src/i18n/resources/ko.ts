@@ -269,6 +269,7 @@ export const ko: TranslationResources = {
       removeReview: "리뷰 첨부 제거",
     },
     errors: {
+      draftLoadFailed: "저장된 초안을 불러올 수 없습니다.",
       removePluginCommandAttachments: "/{{command}} 명령을 실행하려면 첨부 파일을 제거하세요.",
       messageLookupFailed:
         "대화를 새로 고칠 수 없습니다. 전달 여부는 아직 확인되지 않았습니다. 다시 연결한 후 메시지를 찾아보세요.",
@@ -276,6 +277,8 @@ export const ko: TranslationResources = {
         "사용 가능한 기록에서 이 메시지를 찾을 수 없습니다. 전달 여부는 아직 확인되지 않았습니다.",
       failedToSend: "메시지를 보내지 못했습니다",
       failedToCreateAgent: "에이전트를 생성하지 못했습니다",
+      creationOutcomeUnknown:
+        "이전 시작 작업이 아직 진행 중일 수 있습니다. 다시 시작하기 전에 워크스페이스와 에이전트를 확인하세요.",
       noHostSelected: "선택된 호스트가 없습니다",
       initialPromptRequired: "초기 프롬프트가 필요합니다",
       alreadyLoading: "이미 불러오는 중입니다",
