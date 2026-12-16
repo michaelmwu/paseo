@@ -108,6 +108,7 @@ import { isEmptyWorkspaceSubmission, runCreateEmptyWorkspace } from "./new-works
 import {
   getWorkspaceNamingAttachments,
   remapDraftCwdToWorkspace,
+  resolveNewWorkspaceBaseContext,
 } from "./new-workspace-fork-context";
 import {
   buildPickerOptionData,
@@ -747,6 +748,13 @@ function buildComposerConfig(input: {
   };
 }
 
+function resolveComposerSetup(
+  saved: PendingWorkspaceDraftSetup | null,
+  fork: PendingWorkspaceDraftSetup | null,
+) {
+  return saved?.fresh ? saved.setup : fork?.setup;
+}
+
 function usePendingWorkspaceDraftSetup(
   draftId: string | undefined,
 ): PendingWorkspaceDraftSetup | null {
@@ -1275,7 +1283,16 @@ function NewWorkspaceScreenReady({
   const projectIconDataByProjectViewKey = useProjectIcons({
     projects: projectIconTargets,
   });
-  const forkDraftSetup = usePendingWorkspaceDraftSetup(draftId);
+  const savedSetup = usePendingWorkspaceDraftSetup(draftId);
+  const { checkoutSourceDirectory, forkFromCurrentBranch } = resolveNewWorkspaceBaseContext({
+    forkSetup: savedSetup,
+    selectedServerId,
+    sourceServerId: serverId,
+    selectedProject,
+    sourceProject: routeProject,
+    sourceDirectory: selectedSourceDirectory,
+  });
+  const forkDraftSetup = forkFromCurrentBranch ? savedSetup : null;
   const draftContextScopeKey = useDraftWorkspaceAttachmentScopeKey(draftId);
   const visibleDraftContextScopeKeys = useMemo(
     () => resolveVisibleDraftContextScopeKeys({ isDraftHandoffActive, draftContextScopeKey }),
@@ -1287,7 +1304,8 @@ function NewWorkspaceScreenReady({
       serverId: selectedServerId,
       workspaceDirectory: workspace?.workspaceDirectory ?? null,
       sourceDirectory: selectedSourceDirectory,
-      initialSetup: forkDraftSetup?.setup ?? restoredPlacement?.composerSetup,
+      initialSetup:
+        resolveComposerSetup(savedSetup, forkDraftSetup) ?? restoredPlacement?.composerSetup,
     }),
   });
   const composerState = chatDraft.composerState;
@@ -1350,7 +1368,7 @@ function NewWorkspaceScreenReady({
 
   const { status: checkoutStatus } = useCheckoutStatusQuery({
     serverId: selectedServerId,
-    cwd: selectedSourceDirectory ?? "",
+    cwd: checkoutSourceDirectory ?? "",
   });
 
   const {
@@ -1594,7 +1612,7 @@ function NewWorkspaceScreenReady({
             queryClient,
             client: connectedClient,
             serverId: selectedServerId,
-            cwd: selectedSourceDirectory,
+            cwd: checkoutSourceDirectory ?? selectedSourceDirectory,
           })
         : null;
       const admittedSetup = setup.getSnapshot();
@@ -1686,6 +1704,7 @@ function NewWorkspaceScreenReady({
       t,
       withConnectedClient,
       workingDirectory,
+      checkoutSourceDirectory,
       workspaceStart,
     ],
   );
@@ -1710,6 +1729,7 @@ function NewWorkspaceScreenReady({
           useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
             draftId,
             sourceDirectory: forkDraftSetup?.sourceDirectory ?? selectedSourceDirectory,
+            fresh: !forkDraftSetup,
             setup: submittedSetup,
           });
         }

@@ -232,7 +232,8 @@ test("restores admitted placement and ref action by host and draft after reload"
     expect(form.getSnapshot()).toEqual(setup.getSnapshot());
     expect(form.checkoutRequestFor(form.getSnapshot().pickerSelection.selectedItem)).toEqual({
       action: "checkout",
-      refName: "release",
+      refName: "refs/heads/release",
+      refMode: "exact",
     });
     restored.getState().clearPlacement({ ...identity, creationId: "older-creation" });
     expect(restored.getState().getPlacement(identity)).toEqual(placement);
