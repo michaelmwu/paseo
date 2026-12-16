@@ -16,6 +16,7 @@ import {
   isForgeCloudHost,
   parseGitRemoteLocation,
 } from "@getpaseo/protocol/git-remote";
+import { FORGE_DEFINITIONS } from "@getpaseo/protocol/forge-manifest";
 import type { ForgeWeb } from "@getpaseo/protocol/messages";
 import type { ForgeReferenceSigil } from "@/git/client-forge-module";
 import { getClientForgeLogicModule } from "@/git/forges";
@@ -112,6 +113,38 @@ function resolveForgeWebLocation(
       : undefined;
   const scheme = !isCloudHost && location.transport === "http" ? "http" : "https";
   return { scheme, host: webHost, port, repo: location.path };
+}
+
+export function buildForgeRepositoryUrl(input: {
+  forge?: string | null;
+  remoteUrl?: string | null;
+  forgeWeb?: ForgeWeb | null;
+}): string | null {
+  const remote = input.remoteUrl && parseGitRemoteLocation(input.remoteUrl);
+  if (!remote) return null;
+
+  const forge =
+    input.forge ?? FORGE_DEFINITIONS.find(({ id }) => isForgeCloudHost(id, remote.host))?.id;
+  if (!forge || !hasForgeWebUrls(forge)) return null;
+  const location = resolveForgeWebLocation(forge, input.remoteUrl, input.forgeWeb);
+  if (!location || !/^(?:[a-z0-9._-]+|\[[a-f0-9:.]+\])$/iu.test(location.host)) return null;
+
+  const segments = location.repo.split("/");
+  if (
+    segments.length < 2 ||
+    segments.some(
+      (segment) => !/^[\p{L}\p{N}_.-]+$/u.test(segment) || segment === "." || segment === "..",
+    )
+  ) {
+    return null;
+  }
+
+  try {
+    const url = new URL(`${forgeOrigin(location)}/${segments.map(encodeURIComponent).join("/")}`);
+    return url.href;
+  } catch {
+    return null;
+  }
 }
 
 function encodeBranch(branch: string): string {
