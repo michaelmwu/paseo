@@ -20,6 +20,7 @@ import {
   cancelAgent,
   composerLocator,
   configureComposerInterruptSend,
+  configureComposerQueueSend,
   expectQueuedMessageButton,
   fillComposerDraft,
   holdSendButton,
@@ -1515,6 +1516,48 @@ test.describe("Agent message submission", () => {
       expect(request.activeTurnBehavior).toBe("interrupt");
       gate.accept();
       await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(1);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
+  test("queues an ordinary draft and interrupts for the alternate Send now action", async ({
+    page,
+  }, testInfo) => {
+    await configureComposerQueueSend(page);
+    const gate = await gateNextAgentMessage(page);
+    const agent = await startRunningMockAgent(page, {
+      prefix: `send-now-${testInfo.workerIndex}-`,
+      model: "one-minute-stream",
+      prompt: "Keep this turn active while the user chooses how to send a follow-up.",
+    });
+    try {
+      await expectAgentReadyToInterrupt(page);
+
+      const queuedPrompt = "Queue this follow-up.";
+      await fillComposerDraft(page, queuedPrompt);
+      await composerLocator(page).press("Enter");
+      expect(await gate.waitForRequest()).toMatchObject({
+        agentId: agent.agentId,
+        text: queuedPrompt,
+        activeTurnBehavior: "queue",
+      });
+      gate.accept();
+      await expectQueuedMessageButton(page);
+
+      const immediatePrompt = "Send this follow-up now.";
+      await fillComposerDraft(page, immediatePrompt);
+      await composerLocator(page).press("ControlOrMeta+Enter");
+      expect(await gate.waitForRequest(2)).toMatchObject({
+        agentId: agent.agentId,
+        text: immediatePrompt,
+        activeTurnBehavior: "interrupt",
+      });
+      gate.accept(1);
+      await expect(
+        page.getByTestId("user-message").filter({ hasText: immediatePrompt }),
+      ).toHaveCount(1);
+      await page.screenshot({ path: testInfo.outputPath("send-now-interrupt.png") });
     } finally {
       await agent.cleanup();
     }

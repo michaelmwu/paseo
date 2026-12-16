@@ -7,6 +7,8 @@ export interface MessagePayload {
   attachments: ComposerAttachment[];
   cwd: string;
   forceSend?: boolean;
+  /** Set only by the alternate Send now action. */
+  sendNow?: true;
 }
 
 /**
