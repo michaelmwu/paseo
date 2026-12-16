@@ -2,6 +2,7 @@ Personal macOS arm64 Paseo v0.21.5
 
 Upstream release base: 64cadf189b75995e11d61016ea9b2ec940967a97
 Verified personal Mac base: 81ce1e86ea9b978cc2dda5f479825f1cb243727c
+Previous full UI package: d09d4c7a74768b247fe168772e05e3a526d332fa (fork PR #73)
 Frozen package-lock.json SHA-256: f13adb39246b00b3ab71129d61c30a1684b23648d1c26d964ccfe6bffd25e40b
 
 Inherited first-parent stack (oldest first)
@@ -16,14 +17,16 @@ New source pins, applied as leaf diffs (oldest first)
 7. michaelmwu/paseo#67 Mac tag personal-v0.21.5-projects-machine-filter-mac-final
    9d779184545ccdc70ccc4f030baa737f08ad24b6 -> 9d5ed9e7b55975c0c2f2a6a6a30be6f7ab3be116 — Projects and host filter
    fd9119104db1650ddc76c39e74cf7c1e99c40fdf -> a44178a048363a2fb2ef26dd0c1cb501503b47ab — host menu z-index
-8. michaelmwu/paseo#69 6aa2e4e6ee87c1cbe78735374f283c3dcdd1a70d -> 35ec1fb63b7b2ef897ded63dd3ee90d0a01e874a — Schedules search
-   a76386e8bc0603c0c54580d37f24b4839aff7368 -> c7e5f3aab2cb4e254d2c1aabfef7e7bf9d882e1d — search visual regression fixture
-9. michaelmwu/paseo#70 4612a0ae4b2c262d8a95083927fc159379faaf55 -> 1875872ce09365fb9ad22f35d00fa176d42d32d5 — desktop workspace menu parity
-10. michaelmwu/paseo#71 77a6eaa36c5aad6af6a75e6dffd1da01cfc58ee3 -> eda290b321f840481815daca62903813978c54b7 — three schedule workspace and agent policies
-11. michaelmwu/paseo#65 cb44173b242dd2e357d86e0e1f5c72c7c3d83854 -> e2650827c666b4be3afc0b68975302b93204b51a — Projects screen fixture
-12. michaelmwu/paseo#66 b5ef38866d42a958baac3a582be6b1f51b2d99eb -> a7ba997796578c3933b4b5fd0900afa43cc108b2 — causal rollback fixture
+8. michaelmwu/paseo tag personal-v0.21.5-command-center-typos-mac
+   b1996bf1286bf29f4354637d0818923b1d8dd281 -> 9ae2c0e1602093f6b18365450a8cb9c31de5c607 — one-edit local name typo fallback
+9. michaelmwu/paseo#69 6aa2e4e6ee87c1cbe78735374f283c3dcdd1a70d -> 31378c20e3c4fb83048d2d4e8607acbe488bb090 — Schedules search
+   a76386e8bc0603c0c54580d37f24b4839aff7368 -> 17a8728b3223d0fb72d4c9ef7041ae65ab0fd6f2 — search visual regression fixture
+10. michaelmwu/paseo#70 4612a0ae4b2c262d8a95083927fc159379faaf55 -> 9fd515633134704b7b15da4ade92633c824aa4a4 — desktop workspace menu parity
+11. michaelmwu/paseo#71 77a6eaa36c5aad6af6a75e6dffd1da01cfc58ee3 -> 20ea83a1b3fb6026d2bd95342463c89dfe8f434e — three schedule workspace and agent policies
+12. michaelmwu/paseo#65 cb44173b242dd2e357d86e0e1f5c72c7c3d83854 -> 08d97900c47830c64ca7f98fa40d4f1b582ce070 — Projects screen fixture
+13. michaelmwu/paseo#66 b5ef38866d42a958baac3a582be6b1f51b2d99eb -> ed296b72a3a8136194c9917e1ec026936cf35f1e — causal rollback fixture
 
-13. 5617d2828c32938bd03d62c98b31a3a563596526 — limit the selected menu fixture to its isolated screenshot directory
+14. f0da919203eb563e09f68e80c720cb95dfdd961b — limit the selected menu fixture to its isolated screenshot directory
 
 Exclusions
 - michaelmwu/paseo#68 8ad317aa630644d709921cdc6e31ef7219292c05 — plugin bottom icons proposal excluded by request.

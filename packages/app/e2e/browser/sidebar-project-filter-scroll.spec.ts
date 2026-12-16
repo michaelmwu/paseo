@@ -406,6 +406,8 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
       panel.getByTestId(`command-center-workspace-${getServerId()}:${primary.workspaceId}`),
     ).toHaveCount(0);
 
+    await panel.screenshot({ path: testInfo.outputPath("workspace-typo-mac-host.png") });
+
     await page.keyboard.press("Tab");
     await input.fill("Atals");
     await expect(projects).toHaveCount(1);
