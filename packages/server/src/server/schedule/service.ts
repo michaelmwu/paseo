@@ -49,7 +49,8 @@ function effectiveAgentSettingsKey(agent: ManagedAgent): string {
     provider: agent.provider,
     cwd: agent.cwd,
     mode: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null,
-    model: agent.runtimeInfo?.model ?? agent.config.model ?? null,
+    // Provider discovery can update runtimeInfo.model during a turn without changing the selection.
+    model: agent.config.model ?? null,
     thinking: agent.runtimeInfo?.thinkingOptionId ?? agent.config.thinkingOptionId ?? null,
     options: agent.effectiveOptions ?? agent.config.providerOptions ?? {},
     toolPolicy: agent.config.toolPolicy ?? null,
