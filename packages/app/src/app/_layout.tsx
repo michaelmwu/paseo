@@ -34,6 +34,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useRef,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -64,6 +65,7 @@ import { AppearanceStyleBoundary } from "@/components/appearance-style-boundary"
 import { LeftSidebar } from "@/components/left-sidebar";
 import { WindowSidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { DesktopWindowControls } from "@/components/desktop/window-controls";
+import { useSidebarJump } from "@/components/sidebar/sidebar-jump";
 import { SidebarModelProvider } from "@/components/sidebar/sidebar-model";
 import { WorkspacePinShortcutHandler } from "@/components/workspace-pin-shortcut-handler";
 import { WorkspaceArchiveShortcutHandler } from "@/components/workspace-archive-shortcut-handler";
@@ -107,6 +109,7 @@ import {
 import { AppRootStack } from "@/navigation/root-stack";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { AgentNavigationListener } from "@/desktop/agent-navigation";
+import { WorkspaceNavigationListener } from "@/desktop/workspace-navigation";
 import { LegacyAgentSkillsMigration } from "@/agent-skills/legacy-migration";
 import { legacyFavoriteProfileMigration } from "@/agent-profiles/migration";
 import { listenToDesktopEvent } from "@/desktop/electron/events";
@@ -143,6 +146,8 @@ import {
 import { getDaemonStartService } from "@/runtime/daemon-start-service";
 import { usePanelStore, type LeftSidebarPresentation } from "@/stores/panel-store";
 import { flushDraftPersistStorage } from "@/stores/draft-store";
+import { hydrateOutbox, useOutboxStore } from "@/composer/outbox/store";
+import { drainPendingOutbox } from "@/composer/outbox/delivery";
 import { getNextThemePreference } from "@/styles/theme";
 import { iconStrokeWidthForLayout } from "@/components/ui/control-geometry";
 import { useSessionStore } from "@/stores/session-store";
@@ -191,9 +196,38 @@ function ManagedDaemonSession({ daemon }: { daemon: HostProfile }) {
 
   return (
     <SessionProvider key={daemon.serverId} serverId={daemon.serverId} client={client}>
+      <OutboxDrain serverId={daemon.serverId} client={client} />
       <LegacyFavoriteProfileMigrationBootstrap serverId={daemon.serverId} client={client} />
     </SessionProvider>
   );
+}
+
+function OutboxDrain({
+  serverId,
+  client,
+}: {
+  serverId: string;
+  client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
+}) {
+  const connected = useHostRuntimeIsConnected(serverId);
+  const hasPending = useOutboxStore((state) =>
+    state.items.some(
+      (item) =>
+        item.serverId === serverId && (item.status === "pending" || item.status === "in_flight"),
+    ),
+  );
+  useEffect(() => {
+    if (!connected) return;
+    const drain = (checkUnknown = true) =>
+      void hydrateOutbox()
+        .then(() => drainPendingOutbox({ serverId, client, checkUnknown }))
+        .catch((error) => console.warn("[Outbox] Could not resume pending messages", error));
+    drain();
+    if (!hasPending) return;
+    const timer = setInterval(() => drain(false), 2000);
+    return () => clearInterval(timer);
+  }, [client, connected, hasPending, serverId]);
+  return null;
 }
 
 function LegacyFavoriteProfileMigrationBootstrap({
@@ -493,6 +527,18 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   });
   useGlobalNewWorkspaceAction();
 
+  const activeWorkspace = parseHostWorkspaceRouteFromPathname(pathname);
+  const activeKey = activeWorkspace
+    ? `${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
+    : null;
+  // Reloading a workspace or returning from Settings restores the user's folded sections and scroll.
+  const lastWorkspace = useRef(activeKey);
+  useLayoutEffect(() => {
+    if (activeKey && activeKey !== lastWorkspace.current) {
+      useSidebarJump.setState({ pending: { kind: "workspace", key: activeKey } });
+      lastWorkspace.current = activeKey;
+    }
+  }, [activeKey]);
   const desktopSidebarVisible = layout.leading.placement === "dock";
   const sidebarPresentation: LeftSidebarPresentation = layout.leading.placement;
   const sidebarCorners = layout.chromeCorners.leading;
@@ -565,7 +611,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
         <WorkspaceArchiveUndoShortcutHost />
-        <CommandCenter />
+        <CommandCenter canRevealProjects={chromeEnabled} />
         <WorkspaceSwitcherHud />
         <AddProjectFlowHost />
         <HostChooserModal />
@@ -888,6 +934,7 @@ function AppShell() {
         <HorizontalScrollProvider>
           <OpenProjectListener />
           <AgentNavigationListener />
+          <WorkspaceNavigationListener />
           <AppContainer chromeEnabled={shouldShowAppChrome}>
             <WorkspaceRouteNavigationBridge />
             <RootStack />

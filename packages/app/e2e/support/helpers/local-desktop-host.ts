@@ -11,9 +11,9 @@ export async function installLocalDesktopHost(
   {
     fileManager = null,
     launchFolder = null,
-  }: { fileManager?: string | null; launchFolder?: string | null } = {},
+    serverId = process.env.E2E_SERVER_ID,
+  }: { fileManager?: string | null; launchFolder?: string | null; serverId?: string } = {},
 ): Promise<void> {
-  const serverId = process.env.E2E_SERVER_ID;
   if (!serverId) {
     throw new Error("E2E_SERVER_ID is not set");
   }

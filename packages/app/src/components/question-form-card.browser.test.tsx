@@ -1,6 +1,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { within } from "@testing-library/dom";
+import { page } from "vitest/browser";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
@@ -42,21 +43,28 @@ afterEach(() => {
 function buildPermission(
   question: Record<string, unknown>,
   following: Record<string, unknown>[] = [],
+  provider: "claude" | "codex" = "claude",
+  name = "AskUserQuestion",
 ): PendingPermission {
   return {
     key: "perm-1",
     agentId: "agent-1",
     request: {
       id: "perm-1",
-      provider: "claude",
-      name: "AskUserQuestion",
+      provider,
+      name,
       kind: "question",
       input: { questions: [question, ...following] },
     },
   };
 }
 
-function mountCard(question: Record<string, unknown>, following: Record<string, unknown>[] = []) {
+function mountCard(
+  question: Record<string, unknown>,
+  following: Record<string, unknown>[] = [],
+  provider: "claude" | "codex" = "claude",
+  name = "AskUserQuestion",
+) {
   const onRespond = vi.fn<(response: AgentPermissionResponse) => void>();
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -64,7 +72,7 @@ function mountCard(question: Record<string, unknown>, following: Record<string, 
   act(() =>
     root.render(
       <QuestionFormCard
-        permission={buildPermission(question, following)}
+        permission={buildPermission(question, following, provider, name)}
         onRespond={onRespond}
         isResponding={false}
         responseError={null}
@@ -82,8 +90,7 @@ function mountCard(question: Record<string, unknown>, following: Record<string, 
         view.queryByRole("radio", { name: label }) ?? view.getByRole("checkbox", { name: label })
       ).click(),
     );
-  const type = (text: string) => {
-    const input = otherInput();
+  const type = (text: string, input = otherInput()) => {
     const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (!valueSetter) throw new Error("HTML input value setter is unavailable");
     act(() => {
@@ -248,5 +255,87 @@ describe("QuestionFormCard explicit navigation", () => {
       "true",
     );
     expect(card.onRespond).not.toHaveBeenCalled();
+  });
+});
+
+describe("Codex question delivery", () => {
+  it("labels an async answer as a chat message before submission", () => {
+    const card = mountCard(
+      { question: "What should I use?", header: "Question 1", options: [], isOther: true },
+      [],
+      "codex",
+      "request_user_input_async",
+    );
+
+    expect(card.view.getByTestId("question-form-chat-delivery-warning").textContent).toContain(
+      "Your answer will appear in chat",
+    );
+    expect(card.view.getByRole("button", { name: "Send to chat" })).toBeTruthy();
+  });
+
+  it("keeps the async chat notice in the scrolling body and actions pinned", async () => {
+    await page.viewport(760, 500);
+    const card = mountCard(
+      {
+        question: "Which checks should run before the release?",
+        header: "Release checks",
+        allowOther: true,
+        options: [
+          "Typecheck",
+          "Lint",
+          "Formatting",
+          "Unit tests",
+          "Integration tests",
+          "Browser smoke",
+          "Desktop smoke",
+          "Archive integrity",
+          "Signature checks",
+        ].map((label) => ({
+          label,
+          description: `Run ${label.toLowerCase()} for the release candidate.`,
+        })),
+      },
+      [],
+      "codex",
+      "request_user_input_async",
+    );
+    const body = card.view.getByTestId("question-form-body");
+    const warning = card.view.getByTestId("question-form-chat-delivery-warning");
+    const dismiss = card.view.getByRole("button", { name: "Dismiss" });
+    const submit = card.view.getByRole("button", { name: "Send to chat" });
+    expect(body.contains(warning)).toBe(true);
+    expect(body.contains(dismiss)).toBe(false);
+    expect(body.contains(submit)).toBe(false);
+    await expect.poll(() => body.scrollHeight > body.clientHeight).toBe(true);
+
+    const screenshot = (import.meta as { env?: Record<string, string | undefined> }).env
+      ?.VITE_QUESTION_QA_SCREENSHOT;
+    if (screenshot) await page.screenshot({ path: screenshot });
+
+    const actionsTop = submit.getBoundingClientRect().top;
+    body.scrollTop = body.scrollHeight;
+    await expect.poll(() => body.scrollTop).toBeGreaterThan(0);
+    expect(submit.getBoundingClientRect().top).toBe(actionsTop);
+    expect(submit.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
+
+  it("masks and submits a native Codex secret answer", () => {
+    const card = mountCard(
+      { question: "Password?", header: "Password", options: [], isSecret: true },
+      [],
+      "codex",
+      "request_user_input",
+    );
+
+    const input = card.view.getByLabelText<HTMLInputElement>("Password?");
+    expect(input.type).toBe("password");
+    card.type("test-password-123", input);
+    card.submit();
+
+    expect(card.submittedAnswers()).toEqual({
+      Password: "test-password-123",
+      "Password?": "test-password-123",
+    });
+    expect(card.view.queryByTestId("question-form-chat-delivery-warning")).toBeNull();
   });
 });
