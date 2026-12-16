@@ -87,6 +87,8 @@ import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/s
 import { Shortcut } from "@/components/ui/shortcut";
 import { FloatingBarRow } from "@/components/ui/floating-bar";
 import { FloatingButton } from "@/components/ui/floating-action-button";
+import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { SearchField } from "@/components/ui/search-field";
 import { useGetLeadingPresentation } from "@/shell-layout";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -317,7 +319,11 @@ function archivedWorkspaceResult(input: {
  * Build every workspace row. Deliberately not keyed on `query`: none of this work depends on
  * what was typed. Ordering belongs to the workspace ranker, which ranks on every keystroke.
  */
-function useWorkspaceRows(open: boolean, canRevealProjects: boolean): WorkspaceRows {
+function useWorkspaceRows(
+  open: boolean,
+  canRevealProjects: boolean,
+  serverId?: string,
+): WorkspaceRows {
   const { t } = useTranslation();
   const sidebarView = useSidebarViewSelection();
   const selectedView = sidebarView.state.status === "ready" ? sidebarView.state.selection : null;
@@ -429,16 +435,22 @@ function useWorkspaceRows(open: boolean, canRevealProjects: boolean): WorkspaceR
   const projectRows = useMemo(
     () =>
       open && canRevealProjects
-        ? projectSearchContributions(projects, t("settings.projects"), (project) => {
-            clearCommandCenterFocusRestoreElement();
-            if (selectedView !== "default") selectView("default");
-            revealSidebarProject(project, {
-              isCompact,
-              docked: getLeadingPresentation() === "dock",
-            });
-          })
+        ? projectSearchContributions(
+            projects,
+            t("settings.projects"),
+            (project) => {
+              clearCommandCenterFocusRestoreElement();
+              if (selectedView !== "default") selectView("default");
+              revealSidebarProject(project, {
+                isCompact,
+                docked: getLeadingPresentation() === "dock",
+              });
+            },
+            serverId,
+          )
         : [],
     [
+      serverId,
       open,
       canRevealProjects,
       projects,
@@ -489,6 +501,7 @@ interface CommandCenterMessages {
 function useCommandCenterMessages(input: {
   enabled: boolean;
   query: string;
+  serverId?: string;
 }): CommandCenterMessages {
   const { t } = useTranslation();
   const search = useAgentMessageSearch(input);
@@ -991,6 +1004,7 @@ function useCommandCenterState(
   interaction: CommandCenterInteraction,
   getInputHandle: () => EditingTextInputHandle | null,
   canRevealProjects: boolean,
+  serverId?: string,
 ): CommandCenterState {
   const { t } = useTranslation();
   const open = useKeyboardShortcutsStore((state) => state.commandCenterOpen);
@@ -1010,7 +1024,7 @@ function useCommandCenterState(
   const deferredQuery = useDeferredValue(query);
   const activeWorkspace = useActiveWorkspaceSelection();
   const hasWorkspace = activeWorkspace !== null;
-  const tabs = availableCommandCenterTabs();
+  const tabs = availableCommandCenterTabs(canRevealProjects);
   const tab = resolveCommandCenterTab(requestedTab, tabs);
   const activeSublist = useMemo(
     () =>
@@ -1024,13 +1038,18 @@ function useCommandCenterState(
   const listsWorkspaces = !activeSublist && (tab === "all" || tab === "workspaces");
   const listsMessages = !activeSublist && tab === "messages";
   const isFileSublist = activeSublist?.kind === "workspace-files";
-  const messageSearch = useCommandCenterMessages({ enabled: open && listsMessages, query });
+  const messageSearch = useCommandCenterMessages({
+    enabled: open && listsMessages,
+    query,
+    serverId,
+  });
   const isArchivedTab = !activeSublist && tab === "archived";
   const { search: archive, loadMore: loadMoreArchived } = useCommandCenterArchiveSearch({
     open,
     interaction,
     workspace: activeWorkspace,
     showBackground,
+    serverId,
   });
   // Archived agents cut to the latest few page no further: the list end pages workspaces.
   const pagesArchivedAgents =
@@ -1043,13 +1062,23 @@ function useCommandCenterState(
   // ahead of the deferred query, that is the deferred search; otherwise the live one, so opening
   // Archived paints its skeleton and its rows in the frames they are ready.
   const deferredArchive = useDeferredValue(archive);
-  const shownArchive = archive.snapshot.query === deferredQuery ? archive : deferredArchive;
+  const shownArchive =
+    archive.snapshot.query === deferredQuery || deferredArchive.serverId !== serverId
+      ? archive
+      : deferredArchive;
   const isDeferred = deferredQuery !== query || shownArchive !== archive;
   // Keeps every host's archived workspaces and the open workspace's archived agents in memory,
   // so a search matches them on the keystroke and Archived opens on them without asking.
   useHoldArchivedWorkspaceHeads();
   useHoldArchivedAgentHead(activeWorkspace);
-  const workspaceRows = useWorkspaceRows(open, canRevealProjects);
+  const workspaceRows = useWorkspaceRows(open, canRevealProjects, serverId);
+  const activeRows = useMemo(
+    () =>
+      serverId
+        ? workspaceRows.active.filter((row) => row.serverId === serverId)
+        : workspaceRows.active,
+    [serverId, workspaceRows.active],
+  );
   const [rankWorkspaces] = useState(createWorkspaceRanker);
   const currentWorkspaceId = workspaceResultId(activeWorkspace);
   const {
@@ -1090,7 +1119,7 @@ function useCommandCenterState(
             query: deferredQuery,
             rankWorkspaces,
             projects: workspaceRows.projects,
-            workspaces: workspaceRows.active,
+            workspaces: activeRows,
             archived: archivedRows,
             archivedPreview,
             archivedAgentsExpanded,
@@ -1119,6 +1148,7 @@ function useCommandCenterState(
         : [],
     [
       activeSublist,
+      activeRows,
       archivedAgentsExpanded,
       archivedPreview,
       archivedRows,
@@ -1161,7 +1191,7 @@ function useCommandCenterState(
     shownQuery: deferredQuery,
     isArchivedTab,
     files: { searching: isFileSublist, loading: fileSearchLoading, error: fileSearchError },
-    workspacesLoading: listsWorkspaces && workspaceRows.loading,
+    workspacesLoading: (listsWorkspaces || tab === "projects") && workspaceRows.loading,
   });
   const { loading } = status;
   const emptyText = resolveEmptyText({
@@ -1170,7 +1200,7 @@ function useCommandCenterState(
     noArchivedWorkspacesText: t("shell.commandCenter.noArchivedWorkspaces"),
     noMatchesText: t("shell.commandCenter.noMatches"),
   });
-  const scopeKey = activeSublist ? `sublist:${activeSublist.id}` : `tab:${tab}`;
+  const scopeKey = activeSublist ? `sublist:${activeSublist.id}` : JSON.stringify([tab, serverId]);
   useLayoutEffect(() => {
     interaction.update({
       open,
@@ -1983,7 +2013,7 @@ const SectionRow = memo(function SectionRow({
 // Backspace stays off deliberately — on web it returns a tab to All when the field is empty,
 // but a registered command would stop the search field deleting text.
 
-const ROOT_OVERLAY_KEYS = ["Escape", "Enter", "ArrowUp", "ArrowDown", "Tab"] as const;
+const ROOT_OVERLAY_KEYS = ["Escape", "Enter", "ArrowUp", "ArrowDown", "Tab", "F2"] as const;
 const SUBLIST_OVERLAY_KEYS = ["Escape", "Enter", "ArrowUp", "ArrowDown"] as const;
 
 const ARCHIVED_SKELETON_ROWS = [
@@ -2032,6 +2062,7 @@ function ArchivedTabSkeleton({ rowHeight }: { rowHeight: number }) {
 const TAB_PLACEHOLDER_KEYS = {
   all: "shell.commandCenter.placeholder",
   workspaces: "shell.commandCenter.workspacePlaceholder",
+  projects: "shell.commandCenter.projectPlaceholder",
   archived: "shell.commandCenter.archivedPlaceholder",
   messages: "shell.commandCenter.messagePlaceholder",
   actions: "shell.commandCenter.actionPlaceholder",
@@ -2062,12 +2093,30 @@ export function CommandCenter({
   const listMetrics = isCompact
     ? COMMAND_CENTER_LIST_METRICS.compact
     : COMMAND_CENTER_LIST_METRICS.desktop;
+  const hosts = useHosts();
+  const [requestedHost, setRequestedHost] = useState<string>();
+  const [hostMenuOpen, setHostMenuOpen] = useState(false);
+  const selectedHost = hosts.find((host) => host.serverId === requestedHost);
   const state = useCommandCenterState(
     listMetrics,
     showFullscreen ? "bottom-up" : "top-down",
     interaction,
     getInputHandle,
     canRevealProjects,
+    selectedHost?.serverId,
+  );
+  useLayoutEffect(() => {
+    if (!state.open) {
+      setRequestedHost(undefined);
+      setHostMenuOpen(false);
+    }
+  }, [state.open]);
+  const changeHostMenuOpen = useCallback(
+    (next: boolean) => {
+      setHostMenuOpen(next);
+      if (!next) requestAnimationFrame(() => getInputHandle()?.focus());
+    },
+    [getInputHandle],
   );
   const modalLayer = useGlobalOverlayLayer("modal", state.open);
 
@@ -2202,6 +2251,11 @@ export function CommandCenter({
   const submit = useCallback(() => state.key({ key: "Enter" }), [state]);
   const handleOverlayKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
+      if (event.key === "F2" && !state.activeSublist) {
+        setHostMenuOpen(true);
+        event.preventDefault();
+        return true;
+      }
       // Only let the sub-list Back button handle Enter natively when reached via Tab; result rows
       // also use role="button", and Enter must always confirm the highlighted activeId row.
       if (
@@ -2253,15 +2307,28 @@ export function CommandCenter({
           </Button>
         </View>
       ) : (
-        <CommandCenterTabPills
-          options={tabOptions}
-          value={state.tab}
-          onValueChange={state.selectTab}
-          touchLine={showFullscreen}
-        />
+        <View>
+          <CommandCenterTabPills
+            options={tabOptions}
+            value={state.tab}
+            onValueChange={state.selectTab}
+            touchLine={showFullscreen}
+          />
+          <CommandCenterHostScope
+            hosts={hosts}
+            selectedHost={selectedHost}
+            open={hostMenuOpen}
+            onOpenChange={changeHostMenuOpen}
+            onSelect={setRequestedHost}
+          />
+        </View>
       ),
     [
       showFullscreen,
+      changeHostMenuOpen,
+      hostMenuOpen,
+      hosts,
+      selectedHost,
       state.activeSublist,
       state.exitSublist,
       state.selectTab,
@@ -2364,6 +2431,62 @@ export function CommandCenter({
         </ActionScope>
       </Modal>
     </OverlayLayerProvider>
+  );
+}
+
+function CommandCenterHostScope({
+  hosts,
+  selectedHost,
+  open,
+  onOpenChange,
+  onSelect,
+}: {
+  hosts: ReturnType<typeof useHosts>;
+  selectedHost?: ReturnType<typeof useHosts>[number];
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  onSelect(serverId?: string): void;
+}) {
+  const { t } = useTranslation();
+  const allHosts = t("shell.commandCenter.allHosts");
+  const options = useMemo(
+    () => [
+      { key: "all", label: allHosts, select: () => onSelect() },
+      ...hosts.map((host) => ({
+        key: host.serverId,
+        label: host.label,
+        select: () => onSelect(host.serverId),
+      })),
+    ],
+    [allHosts, hosts, onSelect],
+  );
+  const selectedKey = selectedHost?.serverId ?? "all";
+  return (
+    <View style={styles.hostScope}>
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
+        <DropdownTrigger
+          size="sm"
+          accessibilityLabel={t("shell.commandCenter.hostScope")}
+          accessibilityHint="F2"
+          testID="command-center-host-scope"
+        >
+          {selectedHost?.label ?? allHosts}
+        </DropdownTrigger>
+        <DropdownMenuContent sheetTitle={t("shell.commandCenter.hostScope")} scrollable>
+          {options.map((option) => (
+            <DropdownMenuItem
+              key={option.key}
+              selected={selectedKey === option.key}
+              showSelectedCheck
+              onSelect={option.select}
+              testID={`command-center-host-${option.key}`}
+            >
+              {option.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </View>
   );
 }
 
@@ -2594,6 +2717,11 @@ const styles = StyleSheet.create((theme) => ({
   tabBar: {
     paddingTop: COMMAND_CENTER_SECTION_GAP,
     paddingBottom: theme.spacing[3],
+  },
+  hostScope: {
+    alignSelf: "flex-start",
+    marginHorizontal: theme.spacing[4],
+    marginTop: COMMAND_CENTER_SECTION_GAP,
   },
   tabScroll: {
     flexGrow: 0,

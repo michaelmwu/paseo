@@ -6,6 +6,8 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { getServerId } from "../support/helpers/server-id";
+import { addConnectedHostAndReload } from "../support/helpers/hosts";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import {
   openCommandCenter,
   openCommandCenterWithShortcut,
@@ -349,5 +351,74 @@ test("Cmd-K in Settings offers matching workspaces and omits project jumps", asy
     await expect(page).toHaveURL(new RegExp(subject.workspaceId));
   } finally {
     await subject.cleanup();
+  }
+});
+
+test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page }, testInfo) => {
+  const remote = await startIsolatedHostDaemon("command-center-projects");
+  const primary = await seedWorkspace({ repoPrefix: "atlas-linux-", title: "Linux chat" });
+  const secondary = await seedWorkspace({
+    repoPrefix: "atlas-mac-",
+    title: "Mac chat",
+    port: remote.port,
+  });
+  try {
+    await primary.client.renameProject(primary.projectId, "Atlas");
+    await secondary.client.renameProject(secondary.projectId, "Atlas");
+
+    const route = buildHostWorkspaceRoute(getServerId(), primary.workspaceId);
+    await page.goto(route);
+    await addConnectedHostAndReload(page, {
+      serverId: remote.serverId,
+      port: remote.port,
+      label: "Mac Demo",
+      primaryLabel: "Linux Demo",
+    });
+    const originalUrl = page.url();
+    await openCommandCenterWithShortcut(page);
+    const panel = page.getByTestId("command-center-panel");
+    const input = panel.getByTestId("command-center-input");
+    await input.fill("Atlas");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(input).toHaveAttribute("placeholder", "Search projects...");
+    const projects = panel.locator('[data-testid^="command-center-project-"]');
+    await expect(projects).toHaveCount(2);
+    await expect(projects.filter({ hasText: "Linux Demo" })).toHaveCount(1);
+    await expect(projects.filter({ hasText: "Mac Demo" })).toHaveCount(1);
+    await page.screenshot({ path: testInfo.outputPath("projects-all-hosts.png") });
+
+    await page.keyboard.press("F2");
+    await expect(page.getByTestId(`command-center-host-${remote.serverId}`)).toBeVisible();
+    await page.getByTestId(`command-center-host-${remote.serverId}`).click();
+    await expect(projects).toHaveCount(1);
+    await expect(projects.first()).toContainText("Mac Demo");
+    await page.screenshot({ path: testInfo.outputPath("projects-mac-host.png") });
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(input).toHaveAttribute("placeholder", "Search workspaces...");
+    await input.fill("chat");
+    await expect(
+      panel.getByTestId(`command-center-workspace-${remote.serverId}:${secondary.workspaceId}`),
+    ).toBeVisible();
+    await expect(
+      panel.getByTestId(`command-center-workspace-${getServerId()}:${primary.workspaceId}`),
+    ).toHaveCount(0);
+
+    await page.keyboard.press("Tab");
+    await input.fill("Atlas");
+    await expect(projects).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeHidden();
+    await expect(page).toHaveURL(originalUrl);
+    await expect(
+      page.getByTestId("sidebar-project-workspace-list-scroll").getByText("Atlas").last(),
+    ).toBeVisible();
+
+    await openCommandCenterWithShortcut(page);
+    await expect(panel.getByTestId("command-center-host-scope")).toHaveText("All hosts");
+  } finally {
+    await Promise.allSettled([primary.cleanup(), secondary.cleanup()]);
+    await remote.close();
   }
 });

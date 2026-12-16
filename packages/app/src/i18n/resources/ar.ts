@@ -95,6 +95,9 @@ export const ar: TranslationResources = {
       modelPlaceholder: "البحث في النماذج...",
       profilePlaceholder: "البحث في الملفات الشخصية...",
       themePlaceholder: "البحث في السمات...",
+      projectPlaceholder: "البحث عن المشاريع...",
+      hostScope: "المضيف",
+      allHosts: "كل المضيفين",
       workspacePlaceholder: "البحث في مساحات العمل...",
       actionPlaceholder: "البحث في الإجراءات...",
       messagePlaceholder: "ابحث في الرسائل...",
@@ -126,6 +129,7 @@ export const ar: TranslationResources = {
       tabs: {
         all: "الكل",
         workspaces: "مساحات العمل",
+        projects: "المشاريع",
         archived: "المؤرشفة",
         messages: "الرسائل",
         actions: "الإجراءات",
