@@ -24,6 +24,7 @@ import {
   type ComposerSendClient,
   type MessageSubmissionWriter,
 } from "@/composer/actions";
+import { ComposerMessageSubmissionError } from "@/composer/submission/error";
 import { useSessionStore } from "@/stores/session-store";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
@@ -1045,9 +1046,10 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
     const frame2 = measureRows();
     expect(frame2.footerTops).toHaveLength(2);
     expect(frame2.userTops).toHaveLength(2);
+    const stagedPromptRow = container.querySelectorAll('[data-testid="user-message"]')[1];
+    expect(stagedPromptRow?.textContent).toContain(text);
     expect(frame2.userTops[1]).toBeGreaterThan(frame2.footerTops[0]);
     expect(frame2.footerTops[1]).toBeGreaterThan(frame2.userTops[1]);
-    expect(container.textContent).toContain(text);
     expect(container.textContent).not.toContain("npm run db:check");
 
     // Failure rollback: host rejects send -> optimistic User #2 is removed and RunningTurnFooter returns cleanly.
@@ -1067,12 +1069,10 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
     expect(harness.getTail().at(-1)?.turnId).toBeUndefined();
     const rejection = new Error("transport disconnected");
     deferred.reject(rejection);
-    await expect(sendPromise).rejects.toMatchObject({
-      name: "ComposerMessageSubmissionError",
-      cause: rejection,
-      message: rejection.message,
-      clientMessageId,
-    });
+    const submissionError: unknown = await sendPromise.catch((error: unknown) => error);
+    expect(submissionError).toBeInstanceOf(ComposerMessageSubmissionError);
+    expect(submissionError).toMatchObject({ message: rejection.message, clientMessageId });
+    expect((submissionError as ComposerMessageSubmissionError).cause).toBe(rejection);
     expect(harness.getTail()).toEqual(originalTail);
     expect(harness.getHead()).toEqual(originalHead);
     expect(send).toHaveBeenCalledTimes(1);
