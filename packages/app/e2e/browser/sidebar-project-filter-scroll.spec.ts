@@ -379,7 +379,7 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
     await openCommandCenterWithShortcut(page);
     const panel = page.getByTestId("command-center-panel");
     const input = panel.getByTestId("command-center-input");
-    await input.fill("Atlas");
+    await input.fill("Atals");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     await expect(input).toHaveAttribute("placeholder", "Search projects...");
@@ -387,18 +387,18 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
     await expect(projects).toHaveCount(2);
     await expect(projects.filter({ hasText: "Linux Demo" })).toHaveCount(1);
     await expect(projects.filter({ hasText: "Mac Demo" })).toHaveCount(1);
-    await panel.screenshot({ path: testInfo.outputPath("projects-all-hosts.png") });
+    await panel.screenshot({ path: testInfo.outputPath("project-typo-all-hosts.png") });
 
     await page.keyboard.press("F2");
     await expect(page.getByTestId(`command-center-host-${remote.serverId}`)).toBeVisible();
     await page.getByTestId(`command-center-host-${remote.serverId}`).click();
     await expect(projects).toHaveCount(1);
     await expect(projects.first()).toContainText("Mac Demo");
-    await panel.screenshot({ path: testInfo.outputPath("projects-mac-host.png") });
+    await panel.screenshot({ path: testInfo.outputPath("project-typo-mac-host.png") });
 
     await page.keyboard.press("Shift+Tab");
     await expect(input).toHaveAttribute("placeholder", "Search workspaces...");
-    await input.fill("chat");
+    await input.fill("caht");
     await expect(
       panel.getByTestId(`command-center-workspace-${remote.serverId}:${secondary.workspaceId}`),
     ).toBeVisible();
@@ -407,7 +407,7 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
     ).toHaveCount(0);
 
     await page.keyboard.press("Tab");
-    await input.fill("Atlas");
+    await input.fill("Atals");
     await expect(projects).toHaveCount(1);
     await page.keyboard.press("Enter");
     await expect(panel).toBeHidden();
