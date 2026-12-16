@@ -31,6 +31,7 @@ export const zhCN: TranslationResources = {
     total: "{{total}} 个匹配项",
   },
   common: {
+    openRepository: "打开仓库",
     bottomSheetBackdrop: "底部面板背景",
     back: "返回",
     loading: "加载中...",
@@ -39,6 +40,7 @@ export const zhCN: TranslationResources = {
       back: "返回",
       cancel: "取消",
       close: "关闭",
+      openFiles: "打开文件",
       copy: "复制",
       copyLine: "复制行",
       dismiss: "关闭",

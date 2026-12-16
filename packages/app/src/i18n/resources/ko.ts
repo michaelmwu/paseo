@@ -31,6 +31,7 @@ export const ko: TranslationResources = {
     total: "일치 항목 {{total}}개",
   },
   common: {
+    openRepository: "저장소 열기",
     bottomSheetBackdrop: "하단 시트 배경",
     back: "뒤로",
     loading: "불러오는 중...",
@@ -39,6 +40,7 @@ export const ko: TranslationResources = {
       back: "뒤로",
       cancel: "취소",
       close: "닫기",
+      openFiles: "파일 열기",
       copy: "복사",
       copyLine: "줄 복사",
       dismiss: "닫기",

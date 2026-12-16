@@ -32,6 +32,7 @@ export const ru: TranslationResources = {
     total: "Совпадений: {{total}}",
   },
   common: {
+    openRepository: "Открыть репозиторий",
     bottomSheetBackdrop: "Фон нижней панели",
     back: "Назад",
     loading: "Загрузка...",
@@ -40,6 +41,7 @@ export const ru: TranslationResources = {
       back: "Назад",
       cancel: "Отмена",
       close: "Закрыть",
+      openFiles: "Открыть файлы",
       copy: "Копировать",
       copyLine: "Копировать строку",
       dismiss: "Отклонить",

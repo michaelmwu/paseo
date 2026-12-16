@@ -196,6 +196,7 @@ export function CloneTab({
   onSelectRow,
   onLocationChange,
   onFolderNameChange,
+  onBrowseLocation,
 }: {
   view: CloneTabView;
   query: string;
@@ -208,6 +209,7 @@ export function CloneTab({
   onSelectRow: (index: number) => void;
   onLocationChange: (location: string) => void;
   onFolderNameChange: (repository: GithubRepositoryChoice, name: string) => void;
+  onBrowseLocation?: () => void;
 }) {
   const editable = !disabled && !view.unavailable;
   const changeFolderName = useCallback(
@@ -266,6 +268,7 @@ export function CloneTab({
         destination={view.destination}
         recommendedPaths={recommendedPaths}
         onChange={onLocationChange}
+        onBrowse={onBrowseLocation}
         disabled={!editable}
         testID="add-project-flow-location"
       />
