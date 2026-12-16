@@ -7,9 +7,13 @@ import type { CreateAgentRequestOptions, CreateWorkspaceRequestOptions } from ".
 
 /** This transmission failed before creation dispatch, including dispatcher authorization denial. */
 export class CreationNotSentError extends Error {
+  readonly code?: string;
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = "CreationNotSentError";
+    if (cause instanceof Error && "code" in cause && typeof cause.code === "string") {
+      this.code = cause.code;
+    }
   }
 }
 
