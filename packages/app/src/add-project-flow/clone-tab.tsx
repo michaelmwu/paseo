@@ -1,6 +1,8 @@
 import { useCallback, useMemo } from "react";
 import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { useHostProjects } from "@/projects/host-projects";
+import { missingRemoteRepo } from "./missing-remote";
 import { GitHubIcon } from "@/components/icons/github-icon";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { isWeb } from "@/constants/platform";
@@ -79,10 +81,31 @@ export function useCloneTab(input: {
     enabled: state.tab === "clone" && canClone && host?.canSearchGithubRepositories === true,
   });
 
-  const choices = useMemo(
-    () => (canClone ? buildCloneChoices(query, search.items) : []),
-    [canClone, query, search.items],
-  );
+  const hostIds = useMemo(() => state.hosts.map((item) => item.serverId), [state.hosts]);
+  const projects = useHostProjects(hostIds);
+  const choices = useMemo(() => {
+    if (!canClone || !host) return [];
+    if (query.trim()) return buildCloneChoices(query, search.items);
+    const repos = new Set(
+      projects.map((project) => missingRemoteRepo(project, projects, host.serverId)),
+    );
+    const suggestions: GithubRepositoryChoice[] = [];
+    for (const repo of repos) {
+      if (
+        !repo ||
+        search.items.some((item) => item.nameWithOwner.toLowerCase() === repo.toLowerCase())
+      )
+        continue;
+      suggestions.push({
+        id: "remote:" + repo,
+        nameWithOwner: repo,
+        cloneUrl: "https://github.com/" + repo + ".git",
+        description: "On another host · Clone from GitHub",
+        updatedAt: null,
+      });
+    }
+    return [...suggestions, ...search.items];
+  }, [canClone, host, projects, query, search.items]);
   const rows = useMemo<ResultRow[]>(
     () =>
       choices.map((repository) => ({

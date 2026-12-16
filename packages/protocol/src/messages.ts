@@ -5866,6 +5866,8 @@ export const ProjectGithubCloneResponseSchema = z.object({
     requestId: z.string(),
     repo: z.string().trim().min(MIN_REPOSITORY_PATH_LENGTH),
     checkoutPath: z.string().nullable(),
+    // Optional for older hosts. A path collision alone is insufficient to offer reuse.
+    matchingCheckout: z.boolean().optional(),
     project: WorkspaceProjectDescriptorPayloadSchema.nullable(),
     error: z.string().nullable(),
   }),
