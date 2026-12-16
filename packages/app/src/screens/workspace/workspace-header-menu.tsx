@@ -291,7 +291,7 @@ export function WorkspaceHeaderMenuDesktop({
       >
         <WorkspaceHeaderMenuTriggerIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" width={220} testID="workspace-header-menu" pages={pages}>
+      <DropdownMenuContent align="start" width={284} testID="workspace-header-menu" pages={pages}>
         <WorkspaceHeaderWorkspaceActionItems
           {...workspaceActions}
           serverId={normalizedServerId}
