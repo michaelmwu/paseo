@@ -74,7 +74,6 @@ let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
 test.setTimeout(120_000);
 
 test.beforeAll(async () => {
-  await mkdir(SCREENSHOT_DIRECTORY, { recursive: true });
   const repo = await createTempGitRepo("isf-", {
     originUrl: "https://github.com/paseo-e2e/import-session-fixture.git",
   });
@@ -718,6 +717,7 @@ test("large import lists keep mounted rows bounded and remain scrollable", async
 async function capture(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   const outputPath = testInfo.outputPath(name);
   await page.screenshot({ path: outputPath, fullPage: true });
+  await mkdir(SCREENSHOT_DIRECTORY, { recursive: true });
   await copyFile(outputPath, path.join(SCREENSHOT_DIRECTORY, name));
 }
 
