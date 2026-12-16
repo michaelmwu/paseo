@@ -304,7 +304,7 @@ export function WorkspaceHeaderMenuDesktop({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        width={220}
+        width={284}
         testID="workspace-header-menu"
         pages={[...workspaceActions.management.pages, ...archivedAgents.pages]}
       >
