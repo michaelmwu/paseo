@@ -907,6 +907,8 @@ export interface AgentSession {
   getRuntimeInfo(): Promise<AgentRuntimeInfo>;
   /** Compare an explicit selection against live provider state without starting a turn. */
   matchesConfiguredModel?(modelId: string): boolean;
+  /** Compare the observed mode synchronously at guarded dispatch. */
+  matchesObservedMode?(modeId: string | null): boolean;
   getAvailableModes(): Promise<AgentMode[]>;
   getCurrentMode(): Promise<string | null>;
   setMode(modeId: string): Promise<void | AgentProviderNotice>;

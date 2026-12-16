@@ -1412,6 +1412,8 @@ export class ScheduleService {
     const agent = this.agentManager.getAgent(agentId);
     if (!agent || agent.workspaceId !== workspaceId) throw new Error(RETAINED_SETTINGS_CHANGED);
     const expectedKey = effectiveAgentSettingsKey(agent);
+    const expectedMode =
+      agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null;
     const validateModel = (current: ManagedAgent) => {
       const model = current.config.model;
       if (model && current.session?.matchesConfiguredModel?.(model) === false) {
@@ -1439,7 +1441,16 @@ export class ScheduleService {
         throw new Error(RETAINED_SETTINGS_CHANGED);
       }
       validateModel(currentAgent);
-      if (this.agentManager.hasPendingPermissions(agentId)) {
+      // Provider updates can already be live while the manager holds their events
+      // behind the foreground-start boundary.
+      const session = currentAgent.session;
+      if (session?.matchesObservedMode?.(expectedMode) === false) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      if (
+        this.agentManager.hasPendingPermissions(agentId) ||
+        session?.getPendingPermissions().length
+      ) {
         throw new Error(`Schedule-owned agent ${agentId} is waiting for permission`);
       }
     };

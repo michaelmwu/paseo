@@ -2491,6 +2491,10 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return this.currentMode;
   }
 
+  matchesObservedMode(modeId: string | null): boolean {
+    return this.currentMode === modeId;
+  }
+
   get controls(): AgentOptionControl[] {
     return [
       ACP_AUTO_ACCEPT_CONTROL,
