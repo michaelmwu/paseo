@@ -5,6 +5,7 @@ import { Modal } from "@/components/ui/modal";
 import {
   createContext,
   createElement,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -76,6 +77,7 @@ import { scrollActiveOptionIntoView } from "@/components/ui/scroll-active-option
 import { getOverlayRoot, OverlayLayerProvider, useOverlayLayer } from "@/lib/overlay-root";
 import { density, densityIconBox } from "@/styles/density";
 import { DensityIcon } from "@/components/ui/density-icon";
+import { MenuSeparator } from "@/components/ui/menu/menu-item";
 import { buildDesktopFrameStyle } from "./combobox-frame-style";
 
 export { buildDesktopFrameStyle } from "./combobox-frame-style";
@@ -304,6 +306,8 @@ export interface ComboboxItemProps {
   active?: boolean;
   disabled?: boolean;
   accessibilityLabel?: string;
+  accessibilityDescribedBy?: string;
+  accessibilityHint?: string;
   /** When true, bumps hover/pressed colors up one surface level (for items on elevated backgrounds). */
   elevated?: boolean;
   onPress: () => void;
@@ -341,6 +345,8 @@ export function ComboboxItem({
   active,
   disabled,
   accessibilityLabel,
+  accessibilityDescribedBy,
+  accessibilityHint,
   elevated,
   onPress,
   testID,
@@ -447,6 +453,8 @@ export function ComboboxItem({
         style={itemPressableStyle}
         accessibilityRole={rowAccessibility ? undefined : "button"}
         accessibilityLabel={accessibilityLabel ?? label}
+        aria-describedby={IS_WEB ? accessibilityDescribedBy : undefined}
+        accessibilityHint={IS_WEB ? undefined : accessibilityHint}
       >
         {content}
       </Pressable>
@@ -463,6 +471,8 @@ export function ComboboxItem({
         style={splitPressableStyle}
         accessibilityRole={rowAccessibility ? undefined : "button"}
         accessibilityLabel={accessibilityLabel ?? label}
+        aria-describedby={IS_WEB ? accessibilityDescribedBy : undefined}
+        accessibilityHint={IS_WEB ? undefined : accessibilityHint}
       >
         {content}
       </Pressable>
@@ -570,17 +580,22 @@ function OptionsList({
   return (
     <>
       {options.map((opt, index) => (
-        <OptionRow
-          key={opt.id}
-          index={index}
-          option={opt}
-          selected={opt.id === value}
-          active={index === activeIndex}
-          onSelect={onSelect}
-          renderOption={renderOption}
-          optionIdPrefix={optionIdPrefix}
-          rowTabIndex={rowTabIndex}
-        />
+        <Fragment key={opt.id}>
+          {/* Pinned options sit apart from the rest, in either list direction. */}
+          {index > 0 && Boolean(options[index - 1]?.pinned) !== Boolean(opt.pinned) ? (
+            <MenuSeparator testID="combobox-pinned-separator" />
+          ) : null}
+          <OptionRow
+            index={index}
+            option={opt}
+            selected={opt.id === value}
+            active={index === activeIndex}
+            onSelect={onSelect}
+            renderOption={renderOption}
+            optionIdPrefix={optionIdPrefix}
+            rowTabIndex={rowTabIndex}
+          />
+        </Fragment>
       ))}
     </>
   );

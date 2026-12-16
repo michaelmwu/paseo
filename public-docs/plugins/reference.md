@@ -649,6 +649,7 @@ interface UsageSourceRegistration {
   icon?: string;
   provider?: string;
   providers?: readonly string[];
+  locatorEnvKeys?: readonly string[];
   input: ZodType;
   refresh?: "automatic" | "manual";
   discover(scope: UsageScope): Promise<UsageAccount[]>;
@@ -684,13 +685,13 @@ The host's Usage list also runs session discovery once for each enabled provider
 config-directory or credential-store locator env var, so a custom provider's login appears before any
 of its agents run. The daemon dispatches that scope **only** to usage sources whose declared
 `providers` list explicitly includes that provider's base ID (or its own ID when it extends none),
-with no `model` and with `env` filtered to this explicit allowlist of non-secret locator variables:
-`HOME`, `USERPROFILE`, `USER`, `APPDATA`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
-`CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR`,
-`OPENCODE_DB`, `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR`, `PI_PROFILE`, `OMP_PROFILE`,
-`KIMI_CODE_HOME`, and `AGENT_CLI_CREDENTIAL_STORE`. Auth tokens, API keys, and arbitrary env entries
-are stripped. The daemon sets the `harness` of each login found this way to the provider's label, so
-a failed login names its provider. A login that global discovery found first keeps its `harness`.
+with no `model` and with `env` filtered to the standard OS/XDG locator variables (`HOME`,
+`USERPROFILE`, `USER`, `APPDATA`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`) plus
+any source-declared `locatorEnvKeys`. Undeclared provider env entries (such as auth tokens, API keys,
+and arbitrary config vars) are stripped by default; only the source declaring `provider` (within the owning plugin or built-in plugins) also receives
+the provider's resolved `launch` (command, args, and full resolved env). The daemon sets the `harness` of each login found this way to the
+provider's label, so a failed login names its provider. A login that global discovery found first
+keeps its `harness`.
 
 Inputs name credential stores; never put credentials in inputs or reports. Paseo validates each
 input against your schema before calling `fetch()`. The same key in any scope is the same report;
@@ -2415,11 +2416,11 @@ Workspace snapshot fields:
 | Field                | Type                                                                           |
 | -------------------- | ------------------------------------------------------------------------------ |
 | `id`                 | `string`                                                                       |
-| `projectId`          | `string`                                                                       |
-| `projectDisplayName` | `string`                                                                       |
-| `projectRootPath`    | `string`                                                                       |
+| `projectId`          | `string \| null`                                                               |
+| `projectDisplayName` | `string \| null`                                                               |
+| `projectRootPath`    | `string \| null`                                                               |
 | `directory`          | `string`                                                                       |
-| `projectKind`        | `"git" \| "non_git" \| "directory"`                                            |
+| `projectKind`        | `"git" \| "non_git" \| "directory" \| null`                                    |
 | `kind`               | `"directory" \| "local_checkout" \| "checkout" \| "worktree"`                  |
 | `name`               | `string`                                                                       |
 | `title`              | `string \| null`                                                               |
@@ -2429,6 +2430,8 @@ Workspace snapshot fields:
 | `diffStat`           | `{ additions: number; deletions: number } \| null`                             |
 | `parentWorkspace`    | `WorkspaceRef \| null`                                                         |
 | `metadata`           | `Readonly<Record<string, JsonValue>>`                                          |
+
+A workspace can belong to no project. Its `project` ref and `project*` fields are then `null`.
 
 Agent snapshot fields:
 
@@ -4122,6 +4125,7 @@ export const issues = defineAttachmentSource({
   pickerTitle: "Attach Acme issue",
   searchPlaceholder: "Search by identifier or title",
   newAgentShortcut: true,
+  crossHost: true,
   search: searchIssues,
 });
 ```
@@ -4162,7 +4166,9 @@ export default function contribute(server: PluginServerContext) {
 }
 ```
 
-Paseo owns the composer menu, search picker, selected pill, draft state, and submission. The `text` value is the complete snapshot sent to the agent. `icon` is a Lucide name or `{ svg }`; see [Icons](#icons). Set `contextKind` to `"chat_history"` for an earlier conversation that must appear before the new user instruction; omit it for an ordinary resource appended afterward. Set `newAgentShortcut` to `true` to show the source beside Import Session on New Agent drafts as well as in the attachment menu.
+Paseo owns the composer menu, search picker, selected pill, draft state, and submission. The `text` value is the complete snapshot sent to the agent. `icon` is a Lucide name or `{ svg }`; see [Icons](#icons). Set `contextKind` to `"chat_history"` for an earlier conversation that must appear before the new user instruction; omit it for an ordinary resource appended afterward. Set `newAgentShortcut` to `true` to show the source beside Import Session on same-host New Agent drafts as well as in the attachment menu.
+
+Set `crossHost` to `true` only when the source is safe to offer on other connected hosts. Paseo lists it under its source host in the attachment menu and asks for confirmation before searching that host. The plugin's search results, including readable `text`, are copied to the app. A selected snapshot is copied to the destination host on send. The plugin runs on the source host; it does not install or invoke itself on the destination host. Remote sources do not get the New Agent shortcut. Keep search results bounded and redact secrets before returning them.
 
 The [Linear example](https://github.com/getpaseo/paseo/tree/main/plugin-examples/linear) shows a complete attachment source for a vendor resource.
 
@@ -4170,7 +4176,7 @@ The [Linear example](https://github.com/getpaseo/paseo/tree/main/plugin-examples
 
 Plugins are installed per daemon. When the same contribution exists on several connected hosts, Paseo shows one sidebar item and adds a host picker. The selected host supplies the bundle, Paseo API, RPC transport, and query cache. Calls never fall through to another host when the selected host is offline.
 
-Attachment sources remain scoped to each composer's host.
+Attachment sources remain scoped to each composer's host unless they opt into `crossHost`. A remote source stays on its installation host; the app asks before searching it and sends only the selected text snapshot to the destination host with the prompt.
 
 A dropped connection keeps client plugin registrations, mounted surfaces, local state, and query caches. Reconnecting through the existing `DaemonClient` object keeps unchanged installations and refreshes their settings. Consume SDK observation snapshots to refresh other daemon state; setup does not run again for an unchanged installation. Daemon calls still depend on connectivity.
 

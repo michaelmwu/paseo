@@ -3,11 +3,22 @@ import type { PluginComposer } from "@getpaseo/plugin/client";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { ComposerModel, ComposerState } from "@/composer/model";
 import type { InstalledPlugin } from "../types";
-import { createPluginResourceAttachment } from "../attachments/model";
+import {
+  createPluginResourceAttachment,
+  type PluginResourceComposerAttachment,
+} from "../attachments/model";
 import { cloneAndFreeze, ownCopy } from "../freeze";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
 
-function isPluginAttachment(
+function isOwnPluginAttachment(
+  attachment: PluginResourceComposerAttachment,
+  pluginId: string,
+): boolean {
+  // A source host tag marks a snapshot from another installation of the plugin.
+  return attachment.sourceServerId === undefined && attachment.pluginId === pluginId;
+}
+
+function matchesOwnPluginAttachment(
   attachment: UserComposerAttachment,
   pluginId: string,
   sourceId: string,
@@ -15,17 +26,42 @@ function isPluginAttachment(
 ): boolean {
   return (
     attachment.kind === "plugin_resource" &&
-    attachment.pluginId === pluginId &&
+    isOwnPluginAttachment(attachment, pluginId) &&
     attachment.sourceId === sourceId &&
     (itemId === undefined || attachment.item.id === itemId)
   );
 }
 
+const handles = new WeakMap<InstalledPlugin, WeakMap<ComposerState, PluginComposer>>();
+
 /**
  * What a plugin sees of a composer. Reads are `state`; every command goes to the model, so the
  * mounted composer, a panel's handle and a Command Center item all reach the same one.
+ *
+ * A plugin gets one handle for each state of a composer, wherever it reads it from: the item
+ * mounted in the composer and `useComposers` by reference hand out the same object, and it
+ * changes only when the composer does.
  */
 export function toPluginComposer(input: {
+  plugin: InstalledPlugin;
+  model: ComposerModel;
+  state: ComposerState;
+}): PluginComposer {
+  const { plugin, state } = input;
+  let ofPlugin = handles.get(plugin);
+  if (!ofPlugin) {
+    ofPlugin = new WeakMap();
+    handles.set(plugin, ofPlugin);
+  }
+  let handle = ofPlugin.get(state);
+  if (!handle) {
+    handle = createPluginComposer(input);
+    ofPlugin.set(state, handle);
+  }
+  return handle;
+}
+
+function createPluginComposer(input: {
   plugin: InstalledPlugin;
   model: ComposerModel;
   state: ComposerState;
@@ -35,7 +71,7 @@ export function toPluginComposer(input: {
     context: state.context,
     prompt: state.prompt,
     attachments: state.attachments.flatMap((attachment) =>
-      attachment.kind === "plugin_resource" && attachment.pluginId === plugin.id
+      attachment.kind === "plugin_resource" && isOwnPluginAttachment(attachment, plugin.id)
         ? [{ sourceId: attachment.sourceId, item: cloneAndFreeze(attachment.item) }]
         : [],
     ),
@@ -68,14 +104,18 @@ export function toPluginComposer(input: {
         ownCopy(item),
       );
       model.changeAttachments((current) =>
-        current.some((candidate) => isPluginAttachment(candidate, plugin.id, sourceId, item.id))
+        current.some((candidate) =>
+          matchesOwnPluginAttachment(candidate, plugin.id, sourceId, item.id),
+        )
           ? current
           : [...current, attachment],
       );
     },
     removeAttachment({ sourceId, itemId }) {
       model.changeAttachments((current) =>
-        current.filter((candidate) => !isPluginAttachment(candidate, plugin.id, sourceId, itemId)),
+        current.filter(
+          (candidate) => !matchesOwnPluginAttachment(candidate, plugin.id, sourceId, itemId),
+        ),
       );
     },
     setProvider: (provider) => model.setProvider(provider),
