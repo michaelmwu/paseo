@@ -1520,6 +1520,7 @@ export const en = {
         createWorkspaceFor: "Create a new workspace for {{projectName}}",
         copyPath: "Copy path",
         copyBranchName: "Copy branch name",
+        openFiles: "Open Files",
         rename: "Rename workspace",
         pin: "Pin to top",
         unpin: "Unpin",
