@@ -819,7 +819,7 @@ test.describe("New workspace flow", () => {
 
     test("branches off the repository default when the checkout is on a feature branch", async ({
       page,
-    }) => {
+    }, testInfo) => {
       const tempRepo = await createTempGitRepo("ref-default-feature-", {
         withRemote: true,
         branches: ["main", "feature/unrelated"],
@@ -832,6 +832,7 @@ test.describe("New workspace flow", () => {
 
         const openedProject = await openWorktreeComposerForRepo(page, tempRepo.path);
         await expectPickerSelected(page, "main");
+        await page.screenshot({ path: testInfo.outputPath("linux-fresh-default-main.png") });
         const created = await createWorktreeAndRead(page, openedProject);
 
         expect(created.branchInfo.hasAncestor(originHead)).toBe(true);
