@@ -103,7 +103,8 @@ import { useTimeAgo } from "@/hooks/use-time-ago";
 import { useUnarchiveAgent } from "@/hooks/use-unarchive-agent";
 import { createProjectIconTarget } from "@/projects/icon-target";
 import { useProjectIcons } from "@/projects/icons";
-import { OverlayLayerProvider, useGlobalOverlayLayer } from "@/lib/overlay-root";
+import { createPortal } from "react-dom";
+import { getOverlayRoot, OverlayLayerProvider, useGlobalOverlayLayer } from "@/lib/overlay-root";
 import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
 import { useHydratedWorkspaceServerIds } from "@/stores/session-store-hooks";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
@@ -2059,6 +2060,8 @@ function ArchivedTabSkeleton({ rowHeight }: { rowHeight: number }) {
   );
 }
 
+const WEB_DIALOG_PROPS = isWeb ? { role: "dialog" as const, "aria-modal": true } : {};
+
 const TAB_PLACEHOLDER_KEYS = {
   all: "shell.commandCenter.placeholder",
   workspaces: "shell.commandCenter.workspacePlaceholder",
@@ -2119,6 +2122,10 @@ export function CommandCenter({
     [getInputHandle],
   );
   const modalLayer = useGlobalOverlayLayer("modal", state.open);
+  const overlayStyle = useMemo(
+    () => [styles.overlay, isWeb && { ...StyleSheet.absoluteFill, zIndex: modalLayer }],
+    [modalLayer],
+  );
 
   const handleListLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -2394,43 +2401,48 @@ export function CommandCenter({
       </OverlayLayerProvider>
     );
   }
-  return (
+  const panel = (
     <OverlayLayerProvider layer={modalLayer}>
-      {/* On web, useOverlayRegistration owns Escape on keydown; React Native Web's Modal listens
-          for Escape on keyup and would close right after a sub-list pops back to root. */}
-      <Modal
-        visible
-        transparent
-        animationType="fade"
-        onRequestClose={isNative ? state.requestClose : undefined}
-      >
-        <ActionScope activation={overlayHandle.actionScope}>
-          <View style={styles.overlay}>
-            <Pressable style={styles.backdrop} onPress={state.close} />
-            <View
-              ref={overlayHandle.ref}
-              testID="command-center-panel"
-              tabIndex={isWeb ? -1 : undefined}
-              style={styles.panel}
-              onPointerMove={isWeb ? interaction.pointerMoved : undefined}
-            >
-              <CommandCenterSearchHeader
-                inputRef={inputRef}
-                query={state.query}
-                onChangeQuery={state.setQuery}
-                placeholder={placeholder}
-                loading={state.remoteSearchLoading}
-                loadingLabel={state.remoteSearchLoadingLabel}
-              />
-              <View style={styles.tabBar}>{scopeBar}</View>
-              <CommandCenterRowStateProvider value={interaction}>
-                <FlatList ref={setList} {...commonListProps} />
-              </CommandCenterRowStateProvider>
-            </View>
+      <ActionScope activation={overlayHandle.actionScope}>
+        <View style={overlayStyle} pointerEvents="auto">
+          <Pressable style={styles.backdrop} onPress={state.close} />
+          <View
+            ref={overlayHandle.ref}
+            {...WEB_DIALOG_PROPS}
+            testID="command-center-panel"
+            tabIndex={isWeb ? -1 : undefined}
+            style={styles.panel}
+            onPointerMove={isWeb ? interaction.pointerMoved : undefined}
+          >
+            <CommandCenterSearchHeader
+              inputRef={inputRef}
+              query={state.query}
+              onChangeQuery={state.setQuery}
+              placeholder={placeholder}
+              loading={state.remoteSearchLoading}
+              loadingLabel={state.remoteSearchLoadingLabel}
+            />
+            <View style={styles.tabBar}>{scopeBar}</View>
+            <CommandCenterRowStateProvider value={interaction}>
+              <FlatList ref={setList} {...commonListProps} />
+            </CommandCenterRowStateProvider>
           </View>
-        </ActionScope>
-      </Modal>
+        </View>
+      </ActionScope>
     </OverlayLayerProvider>
+  );
+  return <CommandCenterModal onClose={state.requestClose}>{panel}</CommandCenterModal>;
+}
+
+function CommandCenterModal({ children, onClose }: { children: ReactNode; onClose(): void }) {
+  // The host menu is portalled into this same root, above the command center.
+  if (isWeb && typeof document !== "undefined") {
+    return createPortal(children, getOverlayRoot());
+  }
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      {children}
+    </Modal>
   );
 }
 
