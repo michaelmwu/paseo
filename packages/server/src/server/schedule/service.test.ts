@@ -103,6 +103,19 @@ const TEST_CLAUDE_PROVIDER_DEFINITION = {
   enabled: true,
 };
 
+function mockCanonicalRuntimeModel(client: AgentClient, isResolved: () => boolean) {
+  const createSession = client.createSession.bind(client);
+  vi.spyOn(client, "createSession").mockImplementation(async (...args) => {
+    const session = await createSession(...args);
+    const getRuntimeInfo = session.getRuntimeInfo.bind(session);
+    vi.spyOn(session, "getRuntimeInfo").mockImplementation(async () => {
+      const info = await getRuntimeInfo();
+      return isResolved() ? { ...info, model: "canonical-model" } : info;
+    });
+    return session;
+  });
+}
+
 let workspaceArchiveInProgress = false;
 
 type TestScheduleServiceOptions = Omit<
@@ -1410,6 +1423,57 @@ describe("ScheduleService", () => {
       expect(reenabled.workspaceId).not.toBe(fresh.workspaceId);
     },
   );
+
+  test.each([
+    { provider: "claude", model: "opus" },
+    { provider: "claude", model: undefined },
+  ])("reuses an agent after provider model resolution ($provider, $model)", async (config) => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    let resolved = false;
+    const clients = createTestAgentClients({
+      beforeTurnComplete: async () => {
+        resolved = true;
+      },
+    });
+    const client = clients.claude!;
+    mockCanonicalRuntimeModel(client, () => resolved);
+    const manager = new AgentManager({
+      logger: createTestLogger(),
+      clients,
+      registry: agentStorage,
+    });
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger: createTestLogger(),
+      agentManager: manager,
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      createDirectoryWorkspace,
+      getWorkspace: (id) => workspaceRegistry.get(id),
+      now: () => now,
+    });
+    await service.start();
+    onTestFinished(() => service.stop());
+    const { id } = await service.create({
+      prompt: "Review synthetic project status",
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: { ...config, cwd: tempDir, modeId: "default", sessionPolicy: "shared-agent" },
+      },
+      runOnCreate: false,
+    });
+    const first = (await service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    await vi.waitFor(() =>
+      expect(manager.getAgent(agentId)?.runtimeInfo?.model).toBe("canonical-model"),
+    );
+    const second = (await service.runOnce(id)).runs.at(-1)!;
+    expect(second.status, second.error ?? "").toBe("succeeded");
+    expect(second.agentId).toBe(agentId);
+  });
 
   test("an uncertain provisioning failure requires an explicit reset", async () => {
     const provision = vi.fn(async () => {
