@@ -24,6 +24,7 @@ import {
   type ComposerSendClient,
   type MessageSubmissionWriter,
 } from "@/composer/actions";
+import { ComposerMessageSubmissionError } from "@/composer/submission/error";
 import { useSessionStore } from "@/stores/session-store";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
@@ -1012,6 +1013,9 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
       },
     ]);
     const deferred = createDeferredSend();
+    const send = vi.spyOn(deferred.client, "sendAgentMessage");
+    const originalTail = harness.getTail();
+    const originalHead = harness.getHead();
 
     // Frame 1: running turn T1 with expanded live rail.
     mountWithDisplay(
@@ -1042,17 +1046,40 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
     const frame2 = measureRows();
     expect(frame2.footerTops).toHaveLength(2);
     expect(frame2.userTops).toHaveLength(2);
+    const stagedPromptRow = container.querySelectorAll('[data-testid="user-message"]')[1];
+    expect(stagedPromptRow?.textContent).toContain(text);
+    expect(frame2.userTops[1]).toBeGreaterThan(frame2.footerTops[0]);
+    expect(frame2.footerTops[1]).toBeGreaterThan(frame2.userTops[1]);
     expect(container.textContent).not.toContain("npm run db:check");
 
     // Failure rollback: host rejects send -> optimistic User #2 is removed and RunningTurnFooter returns cleanly.
     await deferred.dispatched;
+    const clientMessageId = deferred.messageId();
+    expect(clientMessageId).not.toBe("");
+    expect(send).toHaveBeenCalledExactlyOnceWith(agentId, text, {
+      messageId: clientMessageId,
+      activeTurnBehavior: "steer",
+      attachments: [],
+    });
+    expect(harness.getTail().at(-1)).toMatchObject({
+      kind: "user_message",
+      text,
+      clientMessageId,
+    });
+    expect(harness.getTail().at(-1)?.turnId).toBeUndefined();
     const rejection = new Error("transport disconnected");
     deferred.reject(rejection);
-    await expect(sendPromise).rejects.toBe(rejection);
+    const submissionError: unknown = await sendPromise.catch((error: unknown) => error);
+    expect(submissionError).toBeInstanceOf(ComposerMessageSubmissionError);
+    expect(submissionError).toMatchObject({ message: rejection.message, clientMessageId });
+    expect((submissionError as ComposerMessageSubmissionError).cause).toBe(rejection);
+    expect(harness.getTail()).toEqual(originalTail);
+    expect(harness.getHead()).toEqual(originalHead);
+    expect(send).toHaveBeenCalledTimes(1);
     renderFrame(baseProps(agentId, harness.getTail(), harness.getHead(), true));
-    const afterRollback = measureRows();
-    expect(afterRollback.footerTops).toHaveLength(1);
-    expect(afterRollback.userTops).toHaveLength(1);
+    expect(measureRows()).toEqual(frame1);
+    expect(container.textContent).not.toContain(text);
+    expect(container.textContent).toContain("npm run db:check");
   });
 
   it("reconciles collapseTurns into T2 with 0px shift on non-steering mid-turn steer send", async () => {
