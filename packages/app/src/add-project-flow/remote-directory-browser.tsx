@@ -6,7 +6,7 @@ import Folder from "lucide-react-native/icons/folder";
 import { Button } from "@/components/ui/button";
 import { useFetchQuery } from "@/data/query";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { joinDirectoryPath, parentDirectory } from "./options";
+import { useHostFeature } from "@/runtime/host-features";
 import { ResultList, type ResultListNotice } from "./result-list";
 
 export function RemoteDirectoryBrowser({
@@ -25,43 +25,51 @@ export function RemoteDirectoryBrowser({
   const [directory, setDirectory] = useState(initialDirectory);
   const client = useHostRuntimeClient(hostId);
   const connected = useHostRuntimeIsConnected(hostId);
+  const canBrowse = useHostFeature(hostId, "projectBrowseDirectories");
   const listing = useFetchQuery({
     queryKey: ["add-project-folder-listing", hostId, directory],
-    enabled: Boolean(client && connected),
+    enabled: Boolean(client && connected && canBrowse),
     dataShape: "value",
     staleTimeMs: 0,
     retry: false,
     queryFn: async () => {
       if (!client) throw new Error("Host is unavailable");
-      const result = await client.listDirectory(directory, ".");
-      return result.entries
-        .filter((entry) => entry.kind === "directory")
-        .map((entry) => entry.name)
-        .sort((left, right) => left.localeCompare(right));
+      const result = await client.getDirectorySuggestions({
+        query: "",
+        cwd: directory,
+        browse: true,
+      });
+      if (result.error || !result.browse)
+        throw new Error(result.error ?? "Folder listing unavailable");
+      return result.browse;
     },
   });
 
-  const ready = Boolean(client && connected && listing.isSuccess);
+  const ready = Boolean(client && connected && canBrowse && listing.isSuccess);
   const rows = useMemo(
     () =>
       ready
-        ? (listing.data ?? []).map((name) => ({
-            id: name,
-            title: name,
-            subtitle: null,
-            icon: Folder,
-            testID: `add-project-browse-folder-${encodeURIComponent(name)}`,
-          }))
+        ? (listing.data?.folders ?? [])
+            .map((folder) => ({
+              id: folder.path,
+              title: folder.name,
+              subtitle: null,
+              icon: Folder,
+              testID: `add-project-browse-folder-${encodeURIComponent(folder.name)}`,
+            }))
+            .sort((left, right) => left.title.localeCompare(right.title))
         : [],
     [listing.data, ready],
   );
   let notice: ResultListNotice;
   if (!connected) notice = { kind: "error", text: "Host is offline" };
+  else if (!canBrowse) notice = { kind: "error", text: "Update the host to browse folders" };
   else if (listing.isError) notice = { kind: "error", text: "Unable to list this folder" };
   else if (!ready) notice = { kind: "pending", text: "Loading folders..." };
   else notice = { kind: "empty", text: "No subfolders" };
 
-  const parent = parentDirectory(directory);
+  const parent = ready ? listing.data?.parent : null;
+  const displayedDirectory = ready ? (listing.data?.directory ?? directory) : directory;
   const goHome = useCallback(() => setDirectory("~"), []);
   const goUp = useCallback(() => {
     if (parent) setDirectory(parent);
@@ -69,24 +77,28 @@ export function RemoteDirectoryBrowser({
   const enterFolder = useCallback(
     (index: number) => {
       const row = rows[index];
-      if (row) setDirectory(joinDirectoryPath(directory, row.id));
+      if (row) setDirectory(row.id);
     },
-    [directory, rows],
+    [rows],
   );
   const confirm = useCallback(() => {
-    if (ready) onConfirm(directory);
-  }, [directory, onConfirm, ready]);
+    if (ready) onConfirm(displayedDirectory);
+  }, [displayedDirectory, onConfirm, ready]);
   return (
     <View style={styles.body} testID="add-project-directory-browser">
       <View style={styles.pathRow}>
-        <Button variant="secondary" onPress={goHome} disabled={directory === "~"}>
+        <Button
+          variant="secondary"
+          onPress={goHome}
+          disabled={directory === "~" || displayedDirectory === listing.data?.home}
+        >
           Home
         </Button>
         <Button variant="secondary" leftIcon={ArrowUp} onPress={goUp} disabled={!parent}>
           Up
         </Button>
         <Text style={styles.path} numberOfLines={2} testID="add-project-browse-path">
-          {directory}
+          {displayedDirectory}
         </Text>
       </View>
       <ResultList
