@@ -1470,9 +1470,12 @@ describe("ScheduleService", () => {
   );
 
   test.each([
-    { provider: "claude", model: "opus" },
-    { provider: "claude", model: undefined },
-  ])("reuses an agent after provider model resolution ($provider, $model)", async (config) => {
+    { name: "explicit runtime alias", model: "opus", alias: true },
+    { name: "omitted runtime alias", model: undefined, alias: true },
+    { name: "changed catalog default", model: undefined, catalogModel: "saved-model" },
+    { name: "persisted create-hook selection", model: "opus", hookModel: "saved-model" },
+    { name: "provider fallback after restart", model: "opus", fallback: true },
+  ])("validates a persisted legacy selection ($name)", async (fixture) => {
     const { workspaceRegistry, createDirectoryWorkspace } =
       await createRegistryBackedScheduleWorkspaceDeps(tempDir);
     let resolved = false;
@@ -1484,7 +1487,14 @@ describe("ScheduleService", () => {
       },
     });
     const client = clients.claude!;
-    mockCanonicalRuntimeModel(client, () => resolved);
+    if (fixture.alias) mockCanonicalRuntimeModel(client, () => resolved);
+    let catalogModel = fixture.catalogModel;
+    if (catalogModel) {
+      vi.spyOn(client, "fetchCatalog").mockImplementation(async () => ({
+        models: catalogModel ? [{ id: catalogModel, label: catalogModel }] : [],
+        modes: [],
+      }));
+    }
     const makeManager = () =>
       new AgentManager({
         logger: createTestLogger(),
@@ -1501,6 +1511,18 @@ describe("ScheduleService", () => {
         createDirectoryWorkspace,
         getWorkspace: (id) => workspaceRegistry.get(id),
         now: () => now,
+        createAgent: fixture.hookModel
+          ? (input) =>
+              createAgentCommand(
+                {
+                  agentManager: manager,
+                  agentStorage,
+                  logger: createTestLogger(),
+                  providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY as ProviderSnapshotManager,
+                },
+                { ...input, provider: `claude/${fixture.hookModel}` },
+              )
+          : undefined,
       });
     const manager = makeManager();
     const service = makeService(manager);
@@ -1511,23 +1533,32 @@ describe("ScheduleService", () => {
       cadence: { type: "every", everyMs: 60_000 },
       target: {
         type: "new-agent",
-        config: { ...config, cwd: tempDir, modeId: "default", sessionPolicy: "shared-agent" },
+        config: {
+          provider: "claude",
+          model: fixture.model,
+          cwd: tempDir,
+          modeId: "default",
+          sessionPolicy: "shared-agent",
+        },
       },
       runOnCreate: false,
     });
     const first = (await service.runOnce(id)).runs.at(-1)!;
     expect(first.status, first.error ?? "").toBe("succeeded");
     const agentId = first.agentId!;
-    await vi.waitFor(() =>
-      expect(manager.getAgent(agentId)?.runtimeInfo?.model).toBe("canonical-model"),
-    );
+    if (fixture.alias) {
+      await vi.waitFor(() =>
+        expect(manager.getAgent(agentId)?.runtimeInfo?.model).toBe("canonical-model"),
+      );
+    }
     const second = (await service.runOnce(id)).runs.at(-1)!;
     expect(second.status, second.error ?? "").toBe("succeeded");
     expect(second.agentId).toBe(agentId);
 
     const agent = manager.getAgent(agentId)!;
     const initialModel = agent.config.model ?? null;
-    expect(agent.runtimeInfo?.model).not.toBe(initialModel);
+    if (fixture.alias) expect(agent.runtimeInfo?.model).not.toBe(initialModel);
+    if (fixture.catalogModel || fixture.hookModel) expect(initialModel).toBe("saved-model");
     const legacyKey = legacyRetainedSettingsKey(agent);
     await service.stop();
     await manager.closeAgent(agentId);
@@ -1537,11 +1568,31 @@ describe("ScheduleService", () => {
       return { ...record, retainedSession: { ...record.retainedSession!, runtimeKey: legacyKey } };
     });
 
+    if (catalogModel) catalogModel = "new-default";
+    if (fixture.fallback) mockCanonicalRuntimeModel(client, () => true);
+    let providerStarts = 0;
+    const resumeSession = client.resumeSession.bind(client);
+    client.resumeSession = async (...args) => {
+      const session = await resumeSession(...args);
+      const startTurn = session.startTurn.bind(session);
+      vi.spyOn(session, "startTurn").mockImplementation((...turnArgs) => {
+        providerStarts += 1;
+        return startTurn(...turnArgs);
+      });
+      return session;
+    };
     const restartedManager = makeManager();
     const restarted = makeService(restartedManager);
     await restarted.start();
     onTestFinished(() => restarted.stop());
     const upgraded = (await restarted.runOnce(id)).runs.at(-1)!;
+    if (fixture.fallback) {
+      expect(upgraded.error).toMatch(/settings changed/);
+      expect(providerStarts).toBe(0);
+      expect(completedTurns).toBe(2);
+      expect((await store.get(id))?.retainedSession?.runtimeKey).toBe(legacyKey);
+      return;
+    }
     expect(upgraded.status, upgraded.error ?? "").toBe("succeeded");
     expect(upgraded.agentId).toBe(agentId);
     expect(completedTurns).toBe(3);
@@ -1554,6 +1605,7 @@ describe("ScheduleService", () => {
     await restartedManager.setAgentMode(agentId, "bypassPermissions");
     const changedMode = (await restarted.runOnce(id)).runs.at(-1)!;
     expect(changedMode.error).toMatch(/settings changed/);
+    expect(providerStarts).toBe(1);
     expect(completedTurns).toBe(3);
   });
 

@@ -1455,18 +1455,19 @@ export class ScheduleService {
     expectedKey: string;
   }): Promise<void> {
     const model = agent.config.model ?? null;
-    // An old hash can prove the resolved model and other settings, but only the unchanged
-    // schedule configuration can prove the original configured model.
     const legacyKey = agentSettingsKey(agent, agent.runtimeInfo?.model ?? model);
-    if (runtimeKey !== agentSettingsKey(agent, model) && runtimeKey !== legacyKey) {
-      throw new Error(RETAINED_SETTINGS_CHANGED);
+    if (runtimeKey !== legacyKey) throw new Error(RETAINED_SETTINGS_CHANGED);
+
+    // When the saved hash proves the configured selection, the current catalog and
+    // the pre-hook request are irrelevant. Only a runtime alias needs corroboration.
+    if (legacyKey !== agentSettingsKey(agent, model)) {
+      const selection = configuredModel?.trim();
+      const expectedModel =
+        selection && selection !== "default"
+          ? selection
+          : await this.agentManager.resolveDefaultModelId(agent);
+      if (model !== (expectedModel ?? null)) throw new Error(RETAINED_SETTINGS_CHANGED);
     }
-    const selection = configuredModel?.trim();
-    const expectedModel =
-      selection && selection !== "default"
-        ? selection
-        : await this.agentManager.resolveDefaultModelId(agent);
-    if (model !== (expectedModel ?? null)) throw new Error(RETAINED_SETTINGS_CHANGED);
     await this.updateRetainedSession(scheduleId, (session) => {
       if (
         session.agentId !== agent.id ||
