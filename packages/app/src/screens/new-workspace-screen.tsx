@@ -1425,8 +1425,9 @@ function NewWorkspaceScreenReady({
   );
   const triggerLabel = useMemo(() => {
     const displayItem = itemById.get(selectedOptionId);
-    return displayItem ? pickerItemLabel(displayItem) : "main";
-  }, [itemById, selectedOptionId]);
+    if (displayItem) return pickerItemLabel(displayItem);
+    return workspaceStart === "fork" ? t("newWorkspace.tooltips.startingRef") : "main";
+  }, [itemById, selectedOptionId, t, workspaceStart]);
   const selectPickerItem = useCallback(
     (item: PickerItem) => {
       setup.chooseRef(item);
@@ -1668,6 +1669,9 @@ function NewWorkspaceScreenReady({
         sourceDirectory: workingDirectory,
         checkoutRequest,
         validateNewWorkspace: () => {
+          if (createsWorktree && workspaceStart === "fork" && !checkoutRequest) {
+            throw new Error(t("newWorkspace.tooltips.startingRef"));
+          }
           if (checkoutStatusForCreate)
             checkoutRequestOrExplain(() => setup.checkoutRequestFor(admittedBase), t);
         },
