@@ -1247,7 +1247,7 @@ function WorkspaceRowInner({
               archiveShortcutKeys={archiveShortcutKeys}
               isPinned={isPinned}
               onTogglePin={onTogglePin}
-              openInFileManagerPath={workspace.workspaceDirectory}
+              openInFileManagerPath={workspace.workspaceDirectory ?? workspace.projectRootPath}
               disabled={isArchiving}
               enabled={!isEditingTitle && !isSelectionMode}
               aria-selected={isSelectionMode ? undefined : selected}
