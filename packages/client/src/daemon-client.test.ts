@@ -12577,3 +12577,172 @@ describe("agent queue RPCs and observation", () => {
     );
   });
 });
+
+test("message delivery checks require host support and never submit a message", async () => {
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "delivery-status",
+    transportFactory: () => transport.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  transport.triggerOpen({ features: { messageDeliveryStatus: true } });
+  await connecting;
+  const checking = client.getAgentMessageDeliveryStatus({
+    agentId: "agent",
+    messageId: "stable",
+    text: "hello",
+  });
+  const request = parseSentFrame(transport.sent[0]);
+  expect(request).toMatchObject({
+    type: "agent.message.get_delivery_status.request",
+    messageId: "stable",
+    text: "hello",
+  });
+  transport.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.message.get_delivery_status.response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent",
+        messageId: "stable",
+        status: "unknown",
+        error: null,
+      },
+    }),
+  );
+  await expect(checking).resolves.toEqual({ status: "unknown", failure: undefined });
+  expect(transport.sent).toHaveLength(1);
+});
+
+test("an old host rejects a delivery status check before any wire request", async () => {
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "legacy-delivery-status",
+    transportFactory: () => transport.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  transport.triggerOpen({ features: {} });
+  await connecting;
+  await expect(
+    client.getAgentMessageDeliveryStatus({ agentId: "agent", messageId: "stable", text: "hello" }),
+  ).rejects.toThrow("Update the Paseo host");
+  expect(transport.sent).toHaveLength(0);
+});
+
+test("message rejections retain the daemon's machine-readable outcome", async () => {
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "delivery-outcome",
+    transportFactory: () => transport.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  transport.triggerOpen();
+  await connecting;
+  const send = client.sendAgentMessage("agent", "hello", { messageId: "stable" });
+  const rejected = expect(send).rejects.toMatchObject({
+    deliveryOutcome: "not_submitted",
+    message: "Could not load agent",
+  });
+  const request = parseSentFrame(transport.sent[0]);
+  transport.triggerMessage(
+    wrapSessionMessage({
+      type: "send_agent_message_response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent",
+        accepted: false,
+        error: "Could not load agent",
+        deliveryOutcome: "not_submitted",
+      },
+    }),
+  );
+  await rejected;
+});
+
+describe("provider login", () => {
+  async function connect(features: Record<string, boolean>) {
+    const transport = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "provider-login",
+      transportFactory: () => transport.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(client);
+    const connecting = client.connect();
+    transport.triggerOpen({ features });
+    await connecting;
+    return { client, transport };
+  }
+
+  test("an older host refuses every login call before anything is sent", async () => {
+    const { client, transport } = await connect({});
+    const sentBefore = transport.sent.length;
+
+    await expect(client.startProviderLogin("claude")).rejects.toMatchObject({
+      code: "PROVIDER_LOGIN_UNSUPPORTED",
+      message: "Update the Paseo host to log in providers from Paseo.",
+    });
+    await expect(client.completeProviderLogin("login-1", { code: "abc" })).rejects.toMatchObject({
+      code: "PROVIDER_LOGIN_UNSUPPORTED",
+    });
+    await expect(client.cancelProviderLogin("login-1")).rejects.toMatchObject({
+      code: "PROVIDER_LOGIN_UNSUPPORTED",
+    });
+    expect(transport.sent).toHaveLength(sentBefore);
+  });
+
+  test("a capable host starts and completes a login", async () => {
+    const { client, transport } = await connect({ providerLogin: true });
+    const login = {
+      id: "login-1",
+      provider: "claude",
+      flow: "paste_code",
+      url: "https://claude.example/oauth",
+      expiresAt: "2026-12-02T12:10:00.000Z",
+    };
+
+    const start = client.startProviderLogin("claude");
+    const startRequest = parseSentFrame(transport.sent.at(-1));
+    expect(startRequest).toMatchObject({
+      type: "provider.login.start.request",
+      provider: "claude",
+    });
+    transport.triggerMessage(
+      wrapSessionMessage({
+        type: "provider.login.start.response",
+        payload: { requestId: startRequest.requestId, provider: "claude", login, error: null },
+      }),
+    );
+    await expect(start).resolves.toMatchObject({ login, error: null });
+
+    const complete = client.completeProviderLogin("login-1", { code: "the-code" });
+    const completeRequest = parseSentFrame(transport.sent.at(-1));
+    expect(completeRequest).toMatchObject({
+      type: "provider.login.complete.request",
+      loginId: "login-1",
+      code: "the-code",
+    });
+    transport.triggerMessage(
+      wrapSessionMessage({
+        type: "provider.login.complete.response",
+        payload: {
+          requestId: completeRequest.requestId,
+          loginId: "login-1",
+          loggedIn: true,
+          error: null,
+        },
+      }),
+    );
+    await expect(complete).resolves.toMatchObject({ loggedIn: true, error: null });
+  });
+});
