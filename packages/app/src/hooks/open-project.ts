@@ -15,6 +15,7 @@ export interface OpenProjectSuccess {
 }
 
 export interface OpenProjectFailure {
+  existingCheckout?: string;
   ok: false;
   errorCode: OpenProjectErrorCode | null;
   error: string | null;
@@ -138,7 +139,14 @@ export async function cloneGithubProjectDirectly(
     ...(input.cloneProtocol ? { cloneProtocol: input.cloneProtocol } : {}),
   });
   if (payload.error || !payload.project) {
-    return { ok: false, errorCode: null, error: payload.error };
+    return {
+      ok: false,
+      errorCode: null,
+      error: payload.error,
+      ...(payload.matchingCheckout && payload.checkoutPath
+        ? { existingCheckout: payload.checkoutPath }
+        : {}),
+    };
   }
 
   const registered = registerProjectDescriptor({

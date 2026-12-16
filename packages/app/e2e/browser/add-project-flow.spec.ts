@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test, expect } from "../support/fixtures";
@@ -202,6 +202,82 @@ test.describe("Add project sheet", () => {
         await rm(parentDirectory, { recursive: true, force: true });
       }
     });
+  });
+
+  test("browses project folders on the selected remote host", async ({ page }, testInfo) => {
+    const remoteHome = await createTempDirectory("paseo-remote-picker-");
+    let remote: IsolatedHostDaemon | undefined;
+    try {
+      await mkdir(path.join(remoteHome.path, "Projects", "Reports"), { recursive: true });
+      await mkdir(path.join(remoteHome.path, "Projects", "Tools"));
+      await writeFile(path.join(remoteHome.path, "Projects", "README.txt"), "Sample project list");
+      remote = await startIsolatedHostDaemon("remote-picker-host", {
+        environment: { ...process.env, HOME: remoteHome.path, USERPROFILE: remoteHome.path },
+      });
+
+      await gotoAppShell(page);
+      await addConnectedHostAndReload(page, {
+        serverId: remote.serverId,
+        label: "Build Server",
+        port: remote.port,
+      });
+      await waitForConnectedHost(page, {
+        serverId: remote.serverId,
+        endpoint: `localhost:${remote.port}`,
+      });
+
+      await openAddProjectFlow(page);
+      await chooseAddProjectHost(page, remote.serverId);
+      await page.getByTestId("add-project-flow-browse").click();
+      const browser = page.getByTestId("add-project-directory-browser");
+      await browser.getByRole("button", { name: "Projects", exact: true }).click();
+      await expect(browser.getByRole("button", { name: "Reports", exact: true })).toBeVisible();
+      await expect(browser.getByText("README.txt")).toHaveCount(0);
+
+      const screenshot = testInfo.outputPath("remote-directory-picker.png");
+      await page.screenshot({ path: screenshot });
+      await testInfo.attach("Remote directory picker", {
+        path: screenshot,
+        contentType: "image/png",
+      });
+
+      await chooseAddProjectHost(page, getServerId());
+      await expect(browser).toBeHidden();
+      await chooseAddProjectHost(page, remote.serverId);
+      await chooseAddProjectTab(page, "clone");
+      await page.getByTestId("add-project-flow-browse-location").click();
+      await browser.getByRole("button", { name: "Projects", exact: true }).click();
+      await browser.getByTestId("add-project-browse-confirm").click();
+      await expect(page.getByTestId("add-project-flow-location")).toContainText("~/Projects");
+
+      await chooseAddProjectTab(page, "new-folder");
+      await addProjectFlowInput(page).fill("New project");
+      await page.getByTestId("add-project-flow-browse-location").click();
+      await browser.getByRole("button", { name: "Projects", exact: true }).click();
+      await browser.getByRole("button", { name: "Reports", exact: true }).click();
+      await browser.getByRole("button", { name: "Up", exact: true }).click();
+      await expect(browser.getByTestId("add-project-browse-path")).toHaveText("~/Projects");
+      await browser.getByTestId("add-project-browse-confirm").click();
+      await expect(page.getByTestId("add-project-flow-location")).toContainText(
+        "~/Projects/New project",
+      );
+
+      await chooseAddProjectTab(page, "existing");
+      await page.getByTestId("add-project-flow-browse").click();
+      await browser.getByRole("button", { name: "Projects", exact: true }).click();
+      await browser.getByRole("button", { name: "Reports", exact: true }).click();
+      await browser.getByTestId("add-project-browse-confirm").click();
+      const projectId = await expectOpenedProject(page, "Reports");
+      await expectNewWorkspaceForAddedProject(page, {
+        serverId: remote.serverId,
+        projectId,
+        projectName: "Reports",
+        projectPath: path.join(remoteHome.path, "Projects", "Reports"),
+      });
+    } finally {
+      await remote?.close();
+      await remoteHome.cleanup();
+    }
   });
 
   test("a host that disconnects keeps its draft and blocks submit instead of moving it", async ({
