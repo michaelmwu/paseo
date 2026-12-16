@@ -39,6 +39,7 @@ export const ko: TranslationResources = {
       back: "뒤로",
       cancel: "취소",
       close: "닫기",
+      openFiles: "파일 열기",
       copy: "복사",
       copyLine: "줄 복사",
       dismiss: "닫기",

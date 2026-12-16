@@ -39,6 +39,7 @@ export const ar: TranslationResources = {
       back: "خلف",
       cancel: "يلغي",
       close: "يغلق",
+      openFiles: "فتح الملفات",
       copy: "ينسخ",
       copyLine: "نسخ السطر",
       dismiss: "رفض",

@@ -292,7 +292,7 @@ function SidebarWorkspaceMenuItems({
           leading={filesLeadingIcon}
           onSelect={openFiles}
         >
-          {t("sidebar.workspace.actions.openFiles")}
+          {t("common.actions.openFiles")}
         </WorkspaceMenuItem>
       ) : null}
       <OpenInFileManagerMenuItem

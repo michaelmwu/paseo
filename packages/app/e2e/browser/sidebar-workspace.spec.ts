@@ -28,7 +28,7 @@ import { getServerId } from "../support/helpers/server-id";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { escapeRegex } from "../support/helpers/regex";
-import { openFilesPanel } from "../support/helpers/workspace-tabs";
+import { ensureWorkspaceAgentPaneVisible, openFilesPanel } from "../support/helpers/workspace-tabs";
 import { seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
   readSharedStylesheetChanges,
@@ -372,6 +372,23 @@ test.describe("Sidebar workspace list", () => {
           body: await page.screenshot(),
           contentType: "image/png",
         });
+
+        for (const width of [1440, 390]) {
+          await ensureWorkspaceAgentPaneVisible(page);
+          await page.setViewportSize({ width, height: 900 });
+          await page.getByTestId("workspace-header-menu-trigger").click();
+          const headerAction = page.getByTestId("workspace-header-open-files");
+          await expect(headerAction).toHaveText("Open Files");
+          if (width === 1440) {
+            await testInfo.attach("Open Files in the workspace header", {
+              body: await page.screenshot(),
+              contentType: "image/png",
+            });
+          }
+          await headerAction.click();
+
+          await expectExplorerEntryVisible(page, "architecture.md");
+        }
       } finally {
         await workspace.cleanup();
       }

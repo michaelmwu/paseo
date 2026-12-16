@@ -40,6 +40,7 @@ export const ru: TranslationResources = {
       back: "Назад",
       cancel: "Отмена",
       close: "Закрыть",
+      openFiles: "Открыть файлы",
       copy: "Копировать",
       copyLine: "Копировать строку",
       dismiss: "Отклонить",
