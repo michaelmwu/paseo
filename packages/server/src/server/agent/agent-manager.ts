@@ -9812,7 +9812,9 @@ export class AgentManager {
     }
   }
 
-  private async resolveDefaultModelId(config: AgentSessionConfig): Promise<string | undefined> {
+  async resolveDefaultModelId(
+    config: Pick<AgentSessionConfig, "provider" | "cwd">,
+  ): Promise<string | undefined> {
     const client = this.clients.get(config.provider);
     if (!client) {
       return undefined;
