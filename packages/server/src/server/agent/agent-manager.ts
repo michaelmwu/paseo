@@ -5338,8 +5338,30 @@ export class AgentManager {
     return prependHandoffAttachment(prompt, handoff.attachment);
   }
 
-  private validateForegroundPromptStart(promptStart?: ForegroundPromptStart): void {
-    promptStart?.validateBeforeStart?.();
+  private startPreparedForegroundTurn(
+    agent: ActiveManagedAgent,
+    pendingRun: PendingForegroundRun,
+    prompt: AgentPromptInput,
+    options?: AgentPromptSubmissionOptions,
+    promptStart?: ForegroundPromptStart,
+  ) {
+    const start = () => agent.session.startTurn(prompt, toProviderRunOptions(options));
+    const validate = promptStart?.validateBeforeStart;
+    if (!validate) return start();
+
+    // A settings mutation can be waiting for this pending run to settle.
+    if (this.lifecycleMutationTails.has(agent.id)) {
+      throw new Error(`Agent ${agent.id} has a settings mutation in progress`);
+    }
+    return this.runLifecycleMutation(agent.id, async () => {
+      if (pendingRun.settled || this.agents.get(agent.id) !== agent) {
+        throw new Error(`Agent ${agent.id} became unavailable before the guarded run started`);
+      }
+      if (pendingRun.cancelRequested) throw new AgentTurnStartCanceledError();
+      options?.planReview?.signal.throwIfAborted();
+      validate();
+      return start();
+    });
   }
 
   private trackPendingSubmittedPrompt(
@@ -5374,7 +5396,6 @@ export class AgentManager {
     }
     let effectivePrompt = prompt;
     try {
-      this.validateForegroundPromptStart(promptStart);
       // A rewind still open from an earlier failure must settle before the conversation moves on.
       await this.settleOpenRewind(agent, { judge: false });
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
@@ -5384,6 +5405,7 @@ export class AgentManager {
         pendingRun,
         effectivePrompt,
         options,
+        promptStart,
       });
     } catch (error) {
       this.clearPendingSubmittedPrompt(options);
@@ -5441,11 +5463,13 @@ export class AgentManager {
     pendingRun,
     effectivePrompt,
     options,
+    promptStart,
   }: {
     agent: ActiveManagedAgent;
     pendingRun: PendingForegroundRun;
     effectivePrompt: AgentPromptInput;
     options?: AgentPromptSubmissionOptions;
+    promptStart?: ForegroundPromptStart;
   }): Promise<{ turnId: string; effectivePrompt: AgentPromptInput } | null> {
     const shouldCapture = this.latestTurnChangesEnabled && !agent.internal && !agent.background;
     const before = shouldCapture ? await this.tryCaptureTurnBaseline(agent, pendingRun) : null;
@@ -5455,7 +5479,13 @@ export class AgentManager {
       if (pendingRun.cancelRequested) throw new AgentTurnStartCanceledError();
       options?.planReview?.signal.throwIfAborted();
       this.trackPendingSubmittedPrompt(options, effectivePrompt);
-      const result = await agent.session.startTurn(effectivePrompt, toProviderRunOptions(options));
+      const result = await this.startPreparedForegroundTurn(
+        agent,
+        pendingRun,
+        effectivePrompt,
+        options,
+        promptStart,
+      );
       if (pendingRun.settled) {
         this.clearPendingSubmittedPrompt(options);
         throw new Error(`Agent ${agent.id} run was canceled before its turn started`);
