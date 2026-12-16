@@ -267,6 +267,7 @@ export const zhCN: TranslationResources = {
       removeReview: "移除 review 附件",
     },
     errors: {
+      draftLoadFailed: "无法加载已保存的草稿。",
       removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       messageLookupFailed: "无法刷新对话。仍无法确认是否已送达。请重新连接后再次查找消息。",
       messageNotFound: "在可用历史记录中未找到此消息。仍无法确认是否已送达。",

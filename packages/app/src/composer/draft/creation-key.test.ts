@@ -1,5 +1,5 @@
-import { CreationClient } from "../../../../client/src/creation/index";
-import { describe, expect, it } from "vitest";
+import { CreationClient, CreationNotSentError } from "../../../../client/src/creation/index";
+import { describe, expect, it, vi } from "vitest";
 import { draftCreationKey } from "./creation-key";
 import { createDraftCreations, DraftCreationOutcomeUnknownError } from "./creation-attempt";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
@@ -982,14 +982,13 @@ describe("creation receipt reconciliation and retirement", () => {
     },
   );
 
-  it.each(["pending", "unknown", "completed"] as const)(
+  it.each(["pending", "unknown"] as const)(
     "does not retire a workspace whose Chat attempt is %s",
     async (outcome) => {
       const disk = storage();
       const phases = {
         pending: "workspace_ready",
         unknown: "failed",
-        completed: "completed",
       } as const;
       await creationsFor(disk).submit({
         ...scope,
@@ -1000,7 +999,6 @@ describe("creation receipt reconciliation and retirement", () => {
             ...failure({ kind: "workspace", idempotencyKey, unknown: outcome === "unknown" }),
             phase: phases[outcome],
             workspace: handedOffWorkspace,
-            ...(outcome === "completed" ? { agent: recoveredAgent } : {}),
           },
         }),
       });
@@ -1301,6 +1299,19 @@ it("observes a pending standalone agent receipt after reload before admitting an
     }),
   ).toBeUndefined();
   expect(observations).toEqual(["agent", draftCreationKey(scope.draftId, request)]);
+  let editable = false;
+  await creationsFor(disk).reconcileWorkspace({
+    ...scope,
+    workspaceId: request.workspaceId,
+    request: edited,
+    observe: async () => {
+      throw new Error("The peer already confirmed failure");
+    },
+    onConclusiveFailure: () => {
+      editable = true;
+    },
+  });
+  expect(editable).toBe(true);
   expect(
     await restored.submit({
       ...scope,
@@ -1622,3 +1633,679 @@ it.each(["missing", "different"] as const)(
     expect(observations).toBe(1);
   },
 );
+
+it("reuses uploaded image descriptors after reload within their host and creation scope", async () => {
+  const disk = storage();
+  const image = { id: "saved-image", mimeType: "image/png", createdAt: 1 };
+  let uploads = 0;
+  const upload = async () => {
+    uploads += 1;
+    return {
+      type: "uploaded_file" as const,
+      role: "image" as const,
+      id: `upload-${uploads}`,
+      path: `/uploads/${uploads}/image.png`,
+      fileName: "image.png",
+      mimeType: "image/png",
+      size: 4,
+    };
+  };
+  // A missing local image has no upload handle. A later retry can read it again.
+  const write = vi.spyOn(disk, "setItem");
+  expect(
+    await creationsFor(disk).imageUpload({ ...scope, image, upload: async () => undefined }),
+  ).toBeUndefined();
+  expect(write).not.toHaveBeenCalled();
+  const first = await creationsFor(disk).imageUpload({ ...scope, image, upload });
+  expect(await creationsFor(disk).imageUpload({ ...scope, image, upload })).toEqual(first);
+  expect(uploads).toBe(1);
+  const restored = creationsFor(disk);
+  expect(
+    await restored.imageUpload({ ...scope, serverId: "other-host", image, upload }),
+  ).not.toEqual(first);
+  expect(
+    await restored.imageUpload({ ...scope, draftId: "new-creation", image, upload }),
+  ).not.toEqual(first);
+  expect(
+    await restored.imageUpload({ ...scope, image: { ...image, id: "different-image" }, upload }),
+  ).not.toEqual(first);
+  expect(uploads).toBe(4);
+});
+
+it("shares concurrent image upload identity across controllers and checkpoints before returning", async () => {
+  const disk = storage();
+  const gate = deferredValue<void>();
+  const started = deferredValue<void>();
+  const creations = creationsFor(disk);
+  let uploads = 0;
+  const upload = async () => {
+    const uploadNumber = ++uploads;
+    started.resolve();
+    await gate.promise;
+    return {
+      type: "uploaded_file" as const,
+      role: "image" as const,
+      id: `shared-upload-${uploadNumber}`,
+      path: `/uploads/shared-${uploadNumber}/image.png`,
+      fileName: "image.png",
+      mimeType: "image/png",
+      size: 4,
+    };
+  };
+  const input = { ...scope, image: { id: "shared-image" }, upload };
+  const first = creations.imageUpload(input);
+  const second = creations.imageUpload(input);
+  const peer = creationsFor(disk).imageUpload(input);
+  await started.promise;
+  gate.resolve();
+  expect(await first).toEqual(await second);
+  expect(await peer).toEqual(await first);
+  expect(await creationsFor(disk).imageUpload(input)).toEqual(await first);
+  expect(uploads).toBe(1);
+});
+
+it("rejects an image descriptor that could not be durably checkpointed", async () => {
+  const disk = {
+    getItem: async () => null,
+    setItem: async () => {
+      throw new Error("Image checkpoint failed");
+    },
+  };
+  await expect(
+    creationsFor(disk).imageUpload({
+      ...scope,
+      image: { id: "image" },
+      upload: async () => ({
+        type: "uploaded_file",
+        role: "image",
+        id: "volatile",
+        path: "/uploads/volatile/image.png",
+        fileName: "image.png",
+        mimeType: "image/png",
+        size: 4,
+      }),
+    }),
+  ).rejects.toThrow("Image checkpoint failed");
+});
+
+it.each([
+  { priorKind: "workspace", launch: "terminal" },
+  { priorKind: "workspace", launch: "empty" },
+  { priorKind: "agent", launch: "terminal" },
+  { priorKind: "agent", launch: "empty" },
+] as const)(
+  "retires completed $priorKind ownership after $launch reuse and reload",
+  async ({ priorKind, launch }) => {
+    const disk = storage();
+    await seedWorkspaceAttempt(disk, priorKind === "workspace");
+    if (priorKind === "agent") {
+      await creationsFor(disk).submit({
+        ...scope,
+        kind: "agent",
+        request: destinationRequest,
+        send: async () => undefined,
+      });
+    }
+    const restored = creationsFor(disk);
+    const workspaceOnlyRequest = {
+      source: handedOffRequest.source,
+      launchTarget: { kind: launch },
+    };
+    expect(
+      await restored.workspaceRetry({
+        ...scope,
+        request: workspaceOnlyRequest,
+        observe: async (kind, key, onEvent) => {
+          const snapshot: CreationSnapshot = {
+            ...failure({ kind, idempotencyKey: key, unknown: false }),
+            phase: "completed",
+            error: null,
+            workspace: handedOffWorkspace,
+            agent: recoveredAgent,
+          };
+          onEvent(snapshot);
+          return snapshot;
+        },
+      }),
+    ).toEqual({ kind: "reuse", workspace: handedOffWorkspace });
+    // Completion remains conclusive across another reload before Terminal/empty succeeds.
+    const reloaded = creationsFor(disk);
+    let retirements = 0;
+    const retirement = {
+      ...scope,
+      workspaceId: handedOffWorkspace.id,
+      retire: () => {
+        retirements++;
+      },
+    };
+    expect(await reloaded.retireWorkspace({ ...retirement, workspaceId: "unrelated" })).toBe(false);
+    expect(await reloaded.retireWorkspace(retirement)).toBe(true);
+    expect(retirements).toBe(1);
+  },
+);
+
+it("retains an earlier uncertain legacy admission when its replay recovers a workspace but sends no agent", async () => {
+  const initialRequest = {
+    ...handedOffRequest,
+    source: { kind: "directory" as const, path: "/repo" },
+  };
+  const durable = storage();
+  let loseWorkspaceCheckpoint = true;
+  const disk = {
+    getItem: durable.getItem,
+    setItem: async (key: string, value: string) => {
+      if (loseWorkspaceCheckpoint && JSON.parse(value).workspace)
+        throw new Error("Workspace checkpoint failed");
+      await durable.setItem(key, value);
+    },
+  };
+  let agentStarts = 0;
+  let rejectReplay = false;
+  const makeSdk = () =>
+    new CreationClient({
+      supports: () => false,
+      requestId: () => "legacy-replay",
+      request: async () => {
+        throw new Error("Modern creation must not run");
+      },
+      observe: () => () => {},
+      legacyWorkspace: async () => ({
+        requestId: "legacy",
+        workspace: handedOffWorkspace,
+        error: null,
+        setupTerminalId: null,
+      }),
+      legacyAgent: async () => {
+        if (rejectReplay) throw new NotSentError("Replay was not sent");
+        agentStarts++;
+        throw new Error("Original response lost");
+      },
+    });
+  const submit = (controller: ReturnType<typeof creationsFor>, sdk: CreationClient) =>
+    controller.submit({
+      ...scope,
+      kind: "workspace",
+      request: initialRequest,
+      send: (options) => sdk.createWorkspace({ ...initialRequest, ...options }),
+    });
+  await expect(submit(creationsFor(disk), makeSdk())).rejects.toThrow("Original response lost");
+  loseWorkspaceCheckpoint = false;
+  rejectReplay = true;
+  await expect(submit(creationsFor(disk), makeSdk())).rejects.toThrow("Replay was not sent");
+  const restored = creationsFor(disk);
+  const edited = { ...destinationRequest, initialPrompt: "An edited task" };
+  expect(
+    await restored.workspaceRetry({
+      ...scope,
+      request: {
+        ...initialRequest,
+        agent: edited,
+      },
+    }),
+  ).toEqual({ kind: "reuse", workspace: handedOffWorkspace });
+  let observations = 0;
+  await expect(
+    restored.reconcileWorkspace({
+      ...scope,
+      workspaceId: handedOffWorkspace.id,
+      request: edited,
+      observe: async () => {
+        observations++;
+        return null;
+      },
+    }),
+  ).rejects.toThrow(DraftCreationOutcomeUnknownError);
+  expect(observations).toBe(1);
+  await expect(
+    restored.submit({
+      ...scope,
+      kind: "agent",
+      request: edited,
+      send: async () => {
+        agentStarts++;
+        return undefined;
+      },
+    }),
+  ).rejects.toThrow(DraftCreationOutcomeUnknownError);
+  expect(agentStarts).toBe(1);
+});
+
+it("checks branch occupancy only for a fresh workspace, after retained creation reconciliation", async () => {
+  const creations = creationsFor(storage());
+  let checks = 0;
+  const validateNewWorkspace = () => {
+    checks++;
+    throw new Error("Branch is occupied");
+  };
+  await expect(
+    creations.workspaceRetry({ ...scope, request: worktreeRequest, validateNewWorkspace }),
+  ).rejects.toThrow("Branch is occupied");
+  expect(checks).toBe(1);
+  await expect(
+    creations.submit({
+      ...scope,
+      kind: "workspace",
+      request: worktreeRequest,
+      send: async ({ idempotencyKey, onEvent }) => {
+        onEvent({
+          ...failure({ kind: "workspace", idempotencyKey, unknown: false }),
+          workspace: handedOffWorkspace,
+        });
+        throw new Error("Agent startup failed");
+      },
+    }),
+  ).rejects.toThrow("Agent startup failed");
+  const edited = {
+    ...worktreeRequest,
+    agent: { ...worktreeRequest.agent, initialPrompt: "Retry the task" },
+  };
+  expect(
+    await creations.workspaceRetry({ ...scope, request: edited, validateNewWorkspace }),
+  ).toEqual({ kind: "reuse", workspace: handedOffWorkspace });
+  expect(checks).toBe(1);
+});
+
+it("lets an unchanged retained creation replay before checking occupancy when its workspace checkpoint was lost", async () => {
+  const disk = storage();
+  await creationsFor(disk).submit({
+    ...scope,
+    kind: "workspace",
+    request: worktreeRequest,
+    send: async () => undefined,
+  });
+  let checks = 0;
+  expect(
+    await creationsFor(disk).workspaceRetry({
+      ...scope,
+      request: worktreeRequest,
+      validateNewWorkspace: () => {
+        checks++;
+        throw new Error("Branch is occupied");
+      },
+    }),
+  ).toEqual({ kind: "create" });
+  expect(checks).toBe(0);
+});
+
+it("keeps modern admission across an unsent automatic replay and reload", async () => {
+  const disk = storage();
+  const makeController = () =>
+    createDraftCreations({
+      storage: disk,
+      outcomeUnknownMessage: () => "Previous start is uncertain",
+      isNotSent: (error) => error instanceof CreationNotSentError,
+      onPersistenceError: () => {},
+    });
+  let started!: () => void;
+  const firstRequest = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let transmissions = 0;
+  const sdk = new CreationClient({
+    supports: () => true,
+    requestId: () => "automatic-replay",
+    request: async () => {
+      if (++transmissions === 1) {
+        started();
+        throw Object.assign(new Error("Disconnected"), { code: "DAEMON_CONNECTION_LOST" });
+      }
+      throw new CreationNotSentError(new Error("Replay canceled"));
+    },
+    observe: (_kind, _key, next) => {
+      next(null);
+      return () => {};
+    },
+    legacyAgent: async () => {
+      throw new Error("Unexpected legacy call");
+    },
+    legacyWorkspace: async () => {
+      throw new Error("Unexpected legacy call");
+    },
+  });
+  const initialRequest = {
+    ...worktreeRequest,
+    source: { kind: "directory" as const, path: "/repo" },
+  };
+  const result = makeController().submit({
+    ...scope,
+    kind: "workspace",
+    request: initialRequest,
+    send: (options) => sdk.createWorkspace({ ...initialRequest, ...options }),
+  });
+  const rejected = expect(result).rejects.toThrow("Replay canceled");
+  await firstRequest;
+  await sdk.settleRequests();
+  sdk.reconnect();
+  await rejected;
+  await expect(
+    makeController().submit({
+      ...scope,
+      kind: "workspace",
+      request: {
+        ...initialRequest,
+        agent: { ...initialRequest.agent, initialPrompt: "Edited task" },
+      },
+      send: async () => {
+        throw new Error("Duplicate creation escaped admission");
+      },
+    }),
+  ).rejects.toThrow(DraftCreationOutcomeUnknownError);
+  expect(transmissions).toBe(2);
+  sdk.close();
+});
+
+it("refreshes a peer's cached failure before allowing an edited retry", async () => {
+  const disk = storage();
+  const a = creationsFor(disk);
+  const b = creationsFor(disk);
+  const original = { ...request, initialPrompt: "Original shared task" };
+  let sends = 0;
+  const fail = async ({
+    idempotencyKey,
+    onEvent,
+  }: {
+    idempotencyKey: string;
+    onEvent: (snapshot: CreationSnapshot) => void;
+  }) => {
+    sends++;
+    onEvent({ ...failure({ kind: "agent", idempotencyKey, unknown: false }), revision: sends * 2 });
+    throw new Error("Conclusive failure");
+  };
+  await expect(
+    a.submit({ ...scope, kind: "agent", request: original, send: fail }),
+  ).rejects.toThrow("Conclusive failure");
+  await expect(
+    b.submit({ ...scope, kind: "agent", request: original, send: fail }),
+  ).rejects.toThrow("Conclusive failure");
+  await expect(
+    a.submit({
+      ...scope,
+      kind: "agent",
+      request: original,
+      send: async () => {
+        sends++;
+        throw new Error("Response lost");
+      },
+    }),
+  ).rejects.toThrow("Response lost");
+  await expect(
+    b.submit({
+      ...scope,
+      kind: "agent",
+      request: { ...original, initialPrompt: "Edited shared task" },
+      send: async () => {
+        sends++;
+      },
+    }),
+  ).rejects.toThrow(DraftCreationOutcomeUnknownError);
+  expect(sends).toBe(3);
+});
+
+it("serializes concurrent admissions from independently mounted controllers", async () => {
+  const disk = storage();
+  const controllers = [creationsFor(disk), creationsFor(disk)];
+  let sends = 0;
+  const results = await Promise.allSettled(
+    controllers.map((controller, index) =>
+      controller.submit({
+        ...scope,
+        kind: "agent",
+        request: { ...request, initialPrompt: `Concurrent task ${index}` },
+        send: async () => {
+          sends++;
+          throw new Error("Response lost");
+        },
+      }),
+    ),
+  );
+  expect(sends).toBe(1);
+  expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+});
+
+it("does not let an older operation's progress replace a newer peer admission", async () => {
+  const disk = storage();
+  const a = creationsFor(disk);
+  const b = creationsFor(disk);
+  const released = deferredValue<void>();
+  const failed = deferredValue<void>();
+  let later!: () => void;
+  const first = a.submit({
+    ...scope,
+    kind: "agent",
+    request,
+    send: async ({ idempotencyKey, onEvent }) => {
+      onEvent(failure({ kind: "agent", idempotencyKey, unknown: false }));
+      failed.resolve();
+      later = () =>
+        onEvent({
+          ...failure({ kind: "agent", idempotencyKey, unknown: false }),
+          phase: "completed",
+          revision: 3,
+          error: null,
+        });
+      await released.promise;
+    },
+  });
+  await failed.promise;
+  // Reading in B waits for the failure checkpoint through the shared admission lock.
+  await a.worktreeSlug({ ...scope, proposed: "progress-barrier" });
+  await expect(
+    b.submit({
+      ...scope,
+      kind: "agent",
+      request: { ...request, initialPrompt: "Peer retry" },
+      send: async () => {
+        throw new Error("Peer response lost");
+      },
+    }),
+  ).rejects.toThrow("Peer response lost");
+  later();
+  released.resolve();
+  await first;
+  await expect(
+    creationsFor(disk).submit({
+      ...scope,
+      kind: "agent",
+      request: { ...request, initialPrompt: "Third idea" },
+      send: async () => "must not send",
+    }),
+  ).rejects.toThrow(DraftCreationOutcomeUnknownError);
+});
+
+it("does not roll back a peer's pending admission when an older local request was not sent", async () => {
+  const disk = storage();
+  const a = creationsFor(disk);
+  const b = creationsFor(disk);
+  const queued = deferredValue<void>();
+  const release = deferredValue<void>();
+  const first = a.submit({
+    ...scope,
+    kind: "agent",
+    request,
+    send: async () => {
+      queued.resolve();
+      await release.promise;
+      throw new NotSentError("Local frame canceled");
+    },
+  });
+  const rejected = expect(first).rejects.toThrow("Local frame canceled");
+  await queued.promise;
+  await expect(
+    b.submit({
+      ...scope,
+      kind: "agent",
+      request,
+      send: async () => {
+        throw new Error("Peer response lost");
+      },
+    }),
+  ).rejects.toThrow("Peer response lost");
+  release.resolve();
+  await rejected;
+  await expect(
+    creationsFor(disk).submit({
+      ...scope,
+      kind: "agent",
+      request: { ...request, initialPrompt: "Edited after cancellation" },
+      send: async () => "must not send",
+    }),
+  ).rejects.toThrow(DraftCreationOutcomeUnknownError);
+});
+
+it("retains shared completion when another tab's identical retry was not sent", async () => {
+  const disk = storage();
+  const a = creationsFor(disk);
+  const b = creationsFor(disk);
+  const active = deferredValue<void>();
+  const finish = deferredValue<void>();
+  const queued = deferredValue<void>();
+  const cancel = deferredValue<void>();
+  const first = a.submit({
+    ...scope,
+    kind: "agent",
+    request,
+    send: async ({ idempotencyKey, onEvent }) => {
+      active.resolve();
+      await finish.promise;
+      onEvent({
+        ...failure({ kind: "agent", idempotencyKey, unknown: false }),
+        phase: "completed",
+        revision: 3,
+        error: null,
+      });
+    },
+  });
+  await active.promise;
+  const second = b.submit({
+    ...scope,
+    kind: "agent",
+    request,
+    send: async () => {
+      queued.resolve();
+      await cancel.promise;
+      throw new NotSentError("Peer canceled");
+    },
+  });
+  const rejected = expect(second).rejects.toThrow("Peer canceled");
+  await queued.promise;
+  finish.resolve();
+  await first;
+  cancel.resolve();
+  await rejected;
+  const values = await disk.getItem(
+    `draft-creation:${JSON.stringify([scope.serverId, scope.draftId])}`,
+  );
+  expect(JSON.parse(values!).attempt.outcome).toBe("completed");
+});
+describe("automatic recovery after project re-registration", () => {
+  const original = {
+    ...worktreeRequest,
+    source: { ...worktreeRequest.source, projectId: "project" },
+  };
+  const changed = { ...original, source: { ...original.source, projectId: "new" } };
+  async function setup(unknown = false) {
+    const disk = storage();
+    await creationsFor(disk).submit({
+      ...scope,
+      kind: "workspace",
+      request: original,
+      send: async ({ idempotencyKey, onEvent }) => {
+        onEvent({
+          ...failure({ kind: "workspace", idempotencyKey, unknown }),
+          workspace: handedOffWorkspace,
+        });
+      },
+    });
+    const host = {
+      fetchWorkspace: vi.fn(async (): Promise<typeof handedOffWorkspace | null> => null),
+      listProjects: vi.fn(async () => ({
+        projects: [{ projectRootPath: "/repo", projectId: "new" }],
+      })),
+    };
+    return { disk, host, creations: creationsFor(disk) };
+  }
+  it("replaces a vanished workspace once, retaining the draft and a stable new receipt", async () => {
+    const { disk, host, creations } = await setup();
+    const input = { ...scope, request: changed, host };
+    expect(await creations.workspaceRetry(input)).toEqual({ kind: "create" });
+    const send = vi.fn(async ({ idempotencyKey }: { idempotencyKey: string }) => idempotencyKey);
+    const key = await creations.submit({ ...input, kind: "workspace", send });
+    expect(key).not.toEqual(draftCreationKey(scope.draftId, original));
+    expect(await creationsFor(disk).submit({ ...input, kind: "workspace", send })).toBe(key);
+    expect(host.fetchWorkspace).toHaveBeenCalledWith("workspace-1");
+  });
+  it("reuses a confirmed active placement without cloning it", async () => {
+    const { host, creations } = await setup();
+    const workspace = { ...handedOffWorkspace, projectId: "new" };
+    host.fetchWorkspace.mockResolvedValue(workspace);
+    expect(await creations.workspaceRetry({ ...scope, request: changed, host })).toEqual({
+      kind: "reuse",
+      workspace,
+    });
+  });
+  it("refuses ambiguous catalogs, changed branches and offline lookups", async () => {
+    const { host, creations } = await setup();
+    host.listProjects.mockResolvedValue({
+      projects: ["new", "project"].map((projectId) => ({ projectId, projectRootPath: "/repo" })),
+    });
+    await expect(creations.workspaceRetry({ ...scope, request: changed, host })).rejects.toThrow(
+      "placement",
+    );
+    await expect(
+      creations.workspaceRetry({
+        ...scope,
+        request: { ...changed, source: { ...changed.source, branchName: "elsewhere" } },
+        host,
+      }),
+    ).rejects.toThrow("placement");
+    host.fetchWorkspace.mockRejectedValue(new Error("offline"));
+    await expect(creations.workspaceRetry({ ...scope, request: changed, host })).rejects.toThrow(
+      "offline",
+    );
+  });
+  it("never resets uncertain starts on a missing receipt", async () => {
+    const { host, creations } = await setup(true);
+    const observe = vi.fn(async () => null);
+    await expect(
+      creations.workspaceRetry({ ...scope, request: changed, host, observe }),
+    ).rejects.toBeInstanceOf(DraftCreationOutcomeUnknownError);
+    expect(observe).toHaveBeenCalledOnce();
+    expect(host.fetchWorkspace).not.toHaveBeenCalled();
+  });
+});
+
+it("keeps the new key when the same project loses its failed workspace", async () => {
+  const disk = storage();
+  const source = { ...worktreeRequest.source, projectId: "project" };
+  const input = { ...scope, request: { ...worktreeRequest, source } };
+  const creations = creationsFor(disk);
+  const first = await creations.submit({
+    ...input,
+    kind: "workspace",
+    send: async ({ onEvent, idempotencyKey }) => {
+      onEvent({
+        ...failure({ kind: "workspace", idempotencyKey, unknown: false }),
+        workspace: handedOffWorkspace,
+      });
+      return idempotencyKey;
+    },
+  });
+  const host = {
+    fetchWorkspace: async () => null,
+    listProjects: async () => ({ projects: [{ projectRootPath: "/repo", projectId: "project" }] }),
+  };
+  expect(await creations.workspaceRetry({ ...input, host })).toEqual({ kind: "create" });
+  const retry = await creations.submit({
+    ...input,
+    kind: "workspace",
+    send: async ({ idempotencyKey }) => idempotencyKey,
+  });
+  expect(retry).not.toBe(first);
+  expect(
+    await creationsFor(disk).submit({
+      ...input,
+      kind: "workspace",
+      send: async ({ idempotencyKey }) => idempotencyKey,
+    }),
+  ).toBe(retry);
+});

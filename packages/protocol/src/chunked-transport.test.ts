@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChunkedTransport } from "./chunked-transport.js";
-import { FrameTransportCapacityError } from "./frame-transport.js";
+import { ChunkedTransport, ChunkedTransportCapacityError } from "./chunked-transport.js";
 
 describe("chunked transport", () => {
   it("delivers a large UTF-8 logical message once, preserving order", async () => {
@@ -143,7 +142,7 @@ it("bounds logical messages waiting behind a blocked writer", async () => {
   });
   const first = transport.send(new Uint8Array(100 * 1024 * 1024));
   try {
-    expect(() => transport.send("one more byte")).toThrow(FrameTransportCapacityError);
+    expect(() => transport.send("one more byte")).toThrow(ChunkedTransportCapacityError);
   } finally {
     drain();
     await first;
@@ -214,12 +213,12 @@ it("rejects queue overflow before admission and notifies the socket owner", asyn
     },
   });
   const first = transport.send(new Uint8Array(100 * 1024 * 1024));
-  expect(() => transport.send("extra")).toThrow(FrameTransportCapacityError);
+  expect(() => transport.send("extra")).toThrow(ChunkedTransportCapacityError);
   expect(writes).toBe(1);
   drain();
   await first;
   expect(failures).toHaveLength(1);
-  expect(failures[0]).toBeInstanceOf(FrameTransportCapacityError);
+  expect(failures[0]).toBeInstanceOf(ChunkedTransportCapacityError);
 });
 
 it("bounds retained reassembly memory for many one-byte chunks", async () => {
@@ -455,4 +454,106 @@ it("accounts for independently draining writes and a rejected admission", async 
   await first;
   expect(sender.queuedByteLength).toBe(0);
   await sender.send("usable");
+});
+
+it("reports write ownership only after a logical frame leaves the queue", async () => {
+  let rejectWrite!: (error: Error) => void;
+  const firstWrite = new Promise<void>((_, reject) => {
+    rejectWrite = reject;
+  });
+  const started: string[] = [];
+  const transport = new ChunkedTransport({
+    frameBytes: 1024,
+    send: () => firstWrite,
+    deliver() {},
+  });
+  const active = transport
+    .send("active", { onWriteStart: () => started.push("active") })
+    .catch((error: unknown) => error);
+  const queued = transport
+    .send("queued", { onWriteStart: () => started.push("queued") })
+    .catch((error: unknown) => error);
+  expect(started).toEqual(["active"]);
+  rejectWrite(new Error("Write failed"));
+  expect(await active).toBeInstanceOf(Error);
+  expect(await queued).toBeInstanceOf(Error);
+  expect(started).toEqual(["active"]);
+});
+
+it("reports a routed logical write only when its first chunk reaches the origin writer", async () => {
+  const frames: (string | Uint8Array)[] = [];
+  let release!: () => void;
+  const origin = new ChunkedTransport({
+    frameBytes: 32,
+    send(frame) {
+      frames.push(frame);
+      if (frames.length === 1)
+        return new Promise<void>((resolve) => {
+          release = resolve;
+        });
+    },
+    deliver: () => {},
+  });
+  const route = new ChunkedTransport({
+    frameBytes: 8,
+    ownsWriteStart: true,
+    send: (frame, _waitForDrain, onWriteStart) => origin.send(frame, { onWriteStart }),
+    deliver: () => {},
+  });
+  route.enabled = true;
+  const blocking = origin.send("blocking");
+  let writesStarted = 0;
+  const creation = route.send("a chunked creation", {
+    onWriteStart: () => {
+      writesStarted++;
+    },
+  });
+  expect(writesStarted).toBe(0);
+  expect(frames).toEqual(["blocking"]);
+  release();
+  await blocking;
+  await creation;
+  expect(writesStarted).toBe(1);
+  expect(frames).toHaveLength(6);
+});
+
+it("keeps a routed channel usable after cancellation in the origin queue", async () => {
+  const frames: (string | Uint8Array)[] = [];
+  const failures: unknown[] = [];
+  let release!: () => void;
+  const origin = new ChunkedTransport({
+    frameBytes: 32,
+    send(frame) {
+      frames.push(frame);
+      if (frames.length === 1)
+        return new Promise<void>((resolve) => {
+          release = resolve;
+        });
+    },
+    deliver: () => {},
+  });
+  const route = new ChunkedTransport({
+    frameBytes: 8,
+    ownsWriteStart: true,
+    send: (frame, _waitForDrain, onWriteStart) => origin.send(frame, { onWriteStart }),
+    onFailure(error) {
+      failures.push(error);
+      route.close();
+    },
+    deliver: () => {},
+  });
+  const blocking = origin.send("blocking");
+  const canceled = new Error("Creation deadline expired");
+  const creation = route.send("creation", {
+    onWriteStart: () => {
+      throw canceled;
+    },
+  });
+  const rejected = expect(creation).rejects.toBe(canceled);
+  release();
+  await blocking;
+  await rejected;
+  expect(failures).toEqual([]);
+  await route.send("healthy");
+  expect(frames).toEqual(["blocking", "healthy"]);
 });

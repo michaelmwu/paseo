@@ -266,6 +266,7 @@ export const en = {
       removeReview: "Remove review attachment",
     },
     errors: {
+      draftLoadFailed: "Could not load the saved draft.",
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       messageLookupFailed:
         "Could not refresh the conversation. Delivery is still unconfirmed. Reconnect and try finding the message again.",

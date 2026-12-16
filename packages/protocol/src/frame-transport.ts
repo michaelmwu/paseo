@@ -16,7 +16,13 @@ export const DEFAULT_FRAME_COMPRESSION_MIN_BYTES = 1024;
 /** A malformed wire frame or codec decode violation, distinct from a consumer delivery failure. */
 export class FrameTransportProtocolError extends Error {}
 
-export class FrameTransportCapacityError extends Error {}
+/** Local output admission failed before this frame reached the physical writer. */
+export class FrameTransportCapacityError extends Error {
+  constructor() {
+    super("Logical output queue exceeded its byte limit");
+    this.name = "FrameTransportCapacityError";
+  }
+}
 
 // Reserved outside the application binary opcode space. Version, kind, flags follow.
 const OPCODE = 0x31;
@@ -74,9 +80,15 @@ export class FrameTransport {
       supportsDrain?: boolean;
       /** Writes are admitted synchronously in order; promises track only their drain. */
       supportsConcurrentWrites?: boolean;
+      /** Routed writers report when the final queue admits the first write. */
+      ownsWriteStart?: boolean;
       minCompressBytes?: number;
       maxMessageBytes?: number;
-      send: (frame: TransportFrame, waitForDrain: boolean) => void | Promise<void>;
+      send: (
+        frame: TransportFrame,
+        waitForDrain: boolean,
+        onWriteStart?: () => void,
+      ) => void | Promise<void>;
       deliver: (frame: TransportFrame) => void;
       onActivity?: () => void;
       onFailure?: (error: unknown) => void;
@@ -98,11 +110,10 @@ export class FrameTransport {
 
   send(
     frame: TransportFrame,
-    options: { waitForDrain?: boolean; byteLength?: number } = {},
+    options: { waitForDrain?: boolean; byteLength?: number; onWriteStart?: () => void } = {},
   ): Promise<void> {
     const byteLength = options.byteLength ?? frameByteLength(frame);
-    if (byteLength > this.maxMessageBytes)
-      throw new FrameTransportCapacityError("Logical message too large");
+    if (byteLength > this.maxMessageBytes) throw new Error("Logical message too large");
     if (this.closed) throw new Error("Transport closed");
     const canChunk = this.enabled && this.io.supportsDrain !== false;
     const codec = this.codec;
@@ -111,6 +122,11 @@ export class FrameTransport {
     const willChunkRaw = !shouldEncode && canChunk && byteLength > this.io.frameBytes;
     let needsBarrier = willChunkRaw || !this.io.supportsConcurrentWrites;
     let started = false;
+    let admitted = false;
+    const beginWrite = () => {
+      options.onWriteStart?.();
+      admitted = true;
+    };
 
     const dispatchRaw = (rawFrame: TransportFrame, rawBytes?: Uint8Array): void | Promise<void> => {
       if (canChunk && byteLength > this.io.frameBytes) {
@@ -118,9 +134,14 @@ export class FrameTransport {
         const bytes =
           rawBytes ??
           (typeof rawFrame === "string" ? new TextEncoder().encode(rawFrame) : rawFrame);
-        return this.sendChunks(bytes, typeof rawFrame === "string", false);
+        return this.sendChunks(bytes, typeof rawFrame === "string", false, beginWrite);
       }
-      return this.io.send(rawFrame, options.waitForDrain === true);
+      if (!this.io.ownsWriteStart) beginWrite();
+      return this.io.send(
+        rawFrame,
+        options.waitForDrain === true,
+        this.io.ownsWriteStart ? beginWrite : undefined,
+      );
     };
 
     const dispatchEncoded = (
@@ -136,10 +157,15 @@ export class FrameTransport {
         const wire = new Uint8Array(HEADER + encoded.byteLength);
         wire.set([OPCODE, VERSION, isText ? 0 : 1, FLAG_START | FLAG_END | FLAG_ENCODED]);
         wire.set(encoded, HEADER);
-        return this.io.send(wire, options.waitForDrain === true);
+        if (!this.io.ownsWriteStart) beginWrite();
+        return this.io.send(
+          wire,
+          options.waitForDrain === true,
+          this.io.ownsWriteStart ? beginWrite : undefined,
+        );
       }
       needsBarrier = true;
-      return this.sendChunks(encoded, isText, true);
+      return this.sendChunks(encoded, isText, true, beginWrite);
     };
 
     const write = (): void | Promise<void> => {
@@ -152,7 +178,7 @@ export class FrameTransport {
         const result = dispatchRaw(frame);
         if (!result) return;
         return result.catch((error) => {
-          this.fail(error);
+          if (admitted) this.fail(error);
           throw error;
         });
       }
@@ -165,7 +191,7 @@ export class FrameTransport {
           const result = dispatchEncoded(encodedBytes, rawBytes, isText);
           if (!result) return;
           return result.catch((error) => {
-            this.fail(error);
+            if (admitted) this.fail(error);
             throw error;
           });
         });
@@ -173,14 +199,15 @@ export class FrameTransport {
       const result = dispatchEncoded(encodedOrPromise, rawBytes, isText);
       if (!result) return;
       return result.catch((error) => {
-        this.fail(error);
+        if (admitted) this.fail(error);
         throw error;
       });
     };
 
     if (this.queuedBytes + byteLength > this.maxMessageBytes) {
-      const error = new FrameTransportCapacityError("Logical output queue exceeded its byte limit");
+      const error = new FrameTransportCapacityError();
       this.fail(error);
+      // Classify this rejected admission before connection shutdown rejects active requests.
       throw error;
     }
     this.queuedBytes += byteLength;
@@ -222,7 +249,12 @@ export class FrameTransport {
     return completion;
   }
 
-  private sendChunks(bytes: Uint8Array, text: boolean, encoded: boolean): Promise<void> {
+  private sendChunks(
+    bytes: Uint8Array,
+    text: boolean,
+    encoded: boolean,
+    onWriteStart?: () => void,
+  ): Promise<void> {
     const capacity = this.io.frameBytes - HEADER;
     const encodedBit = encoded ? FLAG_ENCODED : 0;
     const writeChunk = (offset: number) => {
@@ -236,7 +268,12 @@ export class FrameTransport {
         (offset === 0 ? FLAG_START : 0) | (end === bytes.byteLength ? FLAG_END : 0) | encodedBit,
       ]);
       wire.set(bytes.subarray(offset, end), HEADER);
-      return this.io.send(wire, true);
+      if (offset === 0 && !this.io.ownsWriteStart) onWriteStart?.();
+      return this.io.send(
+        wire,
+        true,
+        offset === 0 && this.io.ownsWriteStart ? onWriteStart : undefined,
+      );
     };
     const first = writeChunk(0);
     return (async () => {
@@ -409,8 +446,7 @@ export class FrameTransport {
 
   private appendAssemblyChunk(payload: Uint8Array): void {
     this.size += payload.byteLength;
-    if (this.size > this.maxMessageBytes)
-      throw new FrameTransportCapacityError("Logical message too large");
+    if (this.size > this.maxMessageBytes) throw new Error("Logical message too large");
     if (this.assembly!.byteLength < this.size) {
       const capacity = Math.min(
         this.maxMessageBytes,
@@ -433,8 +469,7 @@ export class FrameTransport {
 
     // Fast path for a single-frame encoded message: avoid temporary growth buffer copy.
     if (start && end && encoded) {
-      if (payload.byteLength > this.maxMessageBytes)
-        throw new FrameTransportCapacityError("Logical message too large");
+      if (payload.byteLength > this.maxMessageBytes) throw new Error("Logical message too large");
       return { encoded: true, kind, data: payload, wireBytes: payload.byteLength };
     }
 

@@ -268,6 +268,7 @@ export const ar: TranslationResources = {
       removeReview: "إزالة مرفق المراجعة",
     },
     errors: {
+      draftLoadFailed: "تعذر تحميل المسودة المحفوظة.",
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       messageLookupFailed:
         "تعذر تحديث المحادثة. لا يزال التسليم غير مؤكد. أعد الاتصال وحاول البحث عن الرسالة مرة أخرى.",

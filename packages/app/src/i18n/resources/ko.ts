@@ -269,6 +269,7 @@ export const ko: TranslationResources = {
       removeReview: "리뷰 첨부 제거",
     },
     errors: {
+      draftLoadFailed: "저장된 초안을 불러올 수 없습니다.",
       removePluginCommandAttachments: "/{{command}} 명령을 실행하려면 첨부 파일을 제거하세요.",
       messageLookupFailed:
         "대화를 새로 고칠 수 없습니다. 전달 여부는 아직 확인되지 않았습니다. 다시 연결한 후 메시지를 찾아보세요.",

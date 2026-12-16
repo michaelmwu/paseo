@@ -270,6 +270,7 @@ export const ja: TranslationResources = {
       removeReview: "レビュー添付ファイルを削除",
     },
     errors: {
+      draftLoadFailed: "保存された下書きを読み込めませんでした。",
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       messageLookupFailed:
         "会話を更新できませんでした。配信はまだ確認できていません。再接続してメッセージをもう一度探してください。",

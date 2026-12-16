@@ -270,6 +270,7 @@ export const es: TranslationResources = {
       removeReview: "Eliminar archivo adjunto de reseña",
     },
     errors: {
+      draftLoadFailed: "No se pudo cargar el borrador guardado.",
       removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       messageLookupFailed:
         "No se pudo actualizar la conversación. La entrega sigue sin confirmarse. Vuelve a conectarte e intenta buscar el mensaje de nuevo.",

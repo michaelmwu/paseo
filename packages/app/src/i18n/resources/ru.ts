@@ -270,6 +270,7 @@ export const ru: TranslationResources = {
       removeReview: "Удалить вложение проверки",
     },
     errors: {
+      draftLoadFailed: "Не удалось загрузить сохранённый черновик.",
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       messageLookupFailed:
         "Не удалось обновить разговор. Доставка ещё не подтверждена. Подключитесь снова и повторите поиск сообщения.",
