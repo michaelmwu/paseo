@@ -6,7 +6,7 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { getServerId } from "../support/helpers/server-id";
-import { addConnectedHostAndReload } from "../support/helpers/hosts";
+import { addConnectedHostAndReload, waitForConnectedHost } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import {
   openCommandCenter,
@@ -370,6 +370,11 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
       label: "Mac Demo",
       primaryLabel: "Linux Demo",
     });
+    await waitForConnectedHost(page, {
+      serverId: remote.serverId,
+      endpoint: `localhost:${remote.port}`,
+    });
+    await expect(sidebarRow(page, primary.workspaceId)).toBeVisible();
     const originalUrl = page.url();
     await openCommandCenterWithShortcut(page);
     const panel = page.getByTestId("command-center-panel");
@@ -382,14 +387,14 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
     await expect(projects).toHaveCount(2);
     await expect(projects.filter({ hasText: "Linux Demo" })).toHaveCount(1);
     await expect(projects.filter({ hasText: "Mac Demo" })).toHaveCount(1);
-    await page.screenshot({ path: testInfo.outputPath("projects-all-hosts.png") });
+    await panel.screenshot({ path: testInfo.outputPath("projects-all-hosts.png") });
 
     await page.keyboard.press("F2");
     await expect(page.getByTestId(`command-center-host-${remote.serverId}`)).toBeVisible();
     await page.getByTestId(`command-center-host-${remote.serverId}`).click();
     await expect(projects).toHaveCount(1);
     await expect(projects.first()).toContainText("Mac Demo");
-    await page.screenshot({ path: testInfo.outputPath("projects-mac-host.png") });
+    await panel.screenshot({ path: testInfo.outputPath("projects-mac-host.png") });
 
     await page.keyboard.press("Shift+Tab");
     await expect(input).toHaveAttribute("placeholder", "Search workspaces...");
