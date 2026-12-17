@@ -1690,16 +1690,29 @@ describe("ScheduleService", () => {
     expect(completedTurns).toBe(3);
   });
 
-  test("retains a qualified OMP alias after catalog drift", async () => {
+  test.each([
+    { name: "changed catalog default", model: undefined, capturedBeforeResolution: false },
+    {
+      name: "explicit hook selection",
+      model: "openrouter:requested",
+      capturedBeforeResolution: false,
+    },
+    {
+      name: "explicit hook selection with a creation-time key",
+      model: "openrouter:requested",
+      capturedBeforeResolution: true,
+    },
+  ])("retains a qualified OMP alias ($name)", async ({ model, capturedBeforeResolution }) => {
     const { workspaceRegistry, createDirectoryWorkspace } =
       await createRegistryBackedScheduleWorkspaceDeps(tempDir);
     const savedModel = "openrouter:chosen";
     const runtimeModel = "openrouter/chosen";
     let catalogModel = savedModel;
     let liveModel = runtimeModel;
+    let reportsCanonicalModel = !capturedBeforeResolution;
     const onStartTurn = vi.fn();
     const client = createTestAgentClient("omp", { onStartTurn });
-    mockCanonicalRuntimeModel(client, () => true, runtimeModel);
+    mockCanonicalRuntimeModel(client, () => reportsCanonicalModel, runtimeModel);
     vi.spyOn(client, "fetchCatalog").mockImplementation(async () => ({
       models: [{ id: catalogModel, label: catalogModel }],
       modes: [],
@@ -1707,8 +1720,8 @@ describe("ScheduleService", () => {
     const resumeSession = client.resumeSession.bind(client);
     client.resumeSession = async (...args) => {
       const session = await resumeSession(...args);
-      session.matchesConfiguredModel = (model) =>
-        model === savedModel && liveModel === runtimeModel;
+      session.matchesConfiguredModel = (selection) =>
+        selection === savedModel && liveModel === runtimeModel;
       return session;
     };
     const makeManager = () =>
@@ -1727,6 +1740,18 @@ describe("ScheduleService", () => {
         createDirectoryWorkspace,
         getWorkspace: (id) => workspaceRegistry.get(id),
         now: () => now,
+        createAgent: model
+          ? (input) =>
+              createAgentCommand(
+                {
+                  agentManager,
+                  agentStorage,
+                  logger: createTestLogger(),
+                  providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY as ProviderSnapshotManager,
+                },
+                { ...input, provider: `omp/${savedModel}` },
+              )
+          : undefined,
       });
     const manager = makeManager();
     const service = makeService(manager);
@@ -1737,7 +1762,13 @@ describe("ScheduleService", () => {
       cadence: { type: "every", everyMs: 60_000 },
       target: {
         type: "new-agent",
-        config: { provider: "omp", cwd: tempDir, modeId: "default", sessionPolicy: "shared-agent" },
+        config: {
+          provider: "omp",
+          model,
+          cwd: tempDir,
+          modeId: "default",
+          sessionPolicy: "shared-agent",
+        },
       },
       runOnCreate: false,
     });
@@ -1746,7 +1777,7 @@ describe("ScheduleService", () => {
     const agentId = first.agentId!;
     const agent = manager.getAgent(agentId)!;
     expect(agent.config.model).toBe(savedModel);
-    expect(agent.runtimeInfo?.model).toBe(runtimeModel);
+    expect(agent.runtimeInfo?.model).toBe(capturedBeforeResolution ? savedModel : runtimeModel);
     const legacyKey = legacyRetainedSettingsKey(agent);
     await service.stop();
     await manager.closeAgent(agentId);
@@ -1757,6 +1788,7 @@ describe("ScheduleService", () => {
       retainedSession: { ...record.retainedSession!, runtimeKey: legacyKey },
     }));
     catalogModel = "openrouter:new-default";
+    reportsCanonicalModel = true;
     onStartTurn.mockClear();
     const restartedManager = makeManager();
     const restarted = makeService(restartedManager);
@@ -1769,6 +1801,7 @@ describe("ScheduleService", () => {
     expect(onStartTurn).toHaveBeenCalledTimes(0);
     expect((await store.get(id))?.retainedSession?.runtimeKey).toBe(legacyKey);
 
+    expect(restartedManager.getAgent(agentId)?.runtimeInfo?.model).toBe(runtimeModel);
     liveModel = runtimeModel;
     const upgraded = await run();
     expect(upgraded.status, upgraded.error ?? "").toBe("succeeded");
