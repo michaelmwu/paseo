@@ -6,6 +6,12 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
 import { AgentManager, type ManagedAgent } from "../agent/agent-manager.js";
 import { AgentStorage } from "../agent/agent-storage.js";
+import { ACPAgentSession } from "../agent/providers/acp-agent.js";
+import { OmpAgentClient } from "../agent/providers/omp/agent.js";
+import { FakeOmp, type FakeOmpSession } from "../agent/providers/omp/test-utils/fake-omp.js";
+import { PiRpcAgentClient } from "../agent/providers/pi/agent.js";
+import type { PiModel } from "../agent/providers/pi/rpc-types.js";
+import { FakePi } from "../agent/providers/pi/test-utils/fake-pi.js";
 import { createAgentCommand } from "../agent/create-agent/create.js";
 import type {
   AgentCapabilityFlags,
@@ -22,7 +28,7 @@ import type {
   AgentSessionConfig,
   AgentStreamEvent,
 } from "../agent/agent-sdk-types.js";
-import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
+import { createTestAgentClient, createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import type { ProviderSnapshotManager } from "../agent/provider-snapshot-manager.js";
 import { createWorkspaceProvisioningService } from "../session/workspace-provisioning/workspace-provisioning-service.js";
@@ -122,12 +128,16 @@ function legacyRetainedSettingsKey(agent: ManagedAgent): string {
     .digest("hex");
 }
 
-function mockCanonicalRuntimeModel(client: AgentClient, isResolved: () => boolean) {
+function mockCanonicalRuntimeModel(
+  client: AgentClient,
+  isResolved: () => boolean,
+  model = "canonical-model",
+) {
   const withCanonicalModel = (session: AgentSession) => {
     const getRuntimeInfo = session.getRuntimeInfo.bind(session);
     vi.spyOn(session, "getRuntimeInfo").mockImplementation(async () => {
       const info = await getRuntimeInfo();
-      return isResolved() ? { ...info, model: "canonical-model" } : info;
+      return isResolved() ? { ...info, model } : info;
     });
     return session;
   };
@@ -139,6 +149,52 @@ function mockCanonicalRuntimeModel(client: AgentClient, isResolved: () => boolea
   vi.spyOn(client, "resumeSession").mockImplementation(async (...args) =>
     withCanonicalModel(await resumeSession(...args)),
   );
+}
+
+function holdNextOmpStateRead(session: FakeOmpSession, release: Promise<void>) {
+  const getState = session.getState.bind(session);
+  vi.spyOn(session, "getState").mockImplementationOnce(() => release.then(getState));
+}
+
+function configureScheduleOmpSession({
+  session,
+  provider,
+  prompt,
+}: {
+  session: FakeOmpSession;
+  provider: string;
+  prompt: string;
+}) {
+  session.state = { ...session.state, model: { provider, id: "shared" } };
+  const send = session.prompt.bind(session);
+  vi.spyOn(session, "prompt").mockImplementation(async (input) => {
+    const ack = await send(input);
+    if (input.message === prompt) {
+      setImmediate(() => {
+        session.beginTurn();
+        session.acceptPrompt(prompt);
+        session.finishTurn(
+          { role: "assistant", content: [{ type: "text", text: "Done" }] },
+          { isTerminal: true },
+        );
+      });
+    }
+    return ack;
+  });
+}
+
+function createRetainedSchedulePiRuntime({ model, prompt }: { model: PiModel; prompt: string }) {
+  const runtime = new FakePi();
+  runtime.queueSessionSetup((session) => {
+    session.state = { ...session.state, model };
+    const sendPrompt = session.prompt.bind(session);
+    vi.spyOn(session, "prompt").mockImplementation(async (...args) => {
+      const ack = await sendPrompt(...args);
+      if (args[0] === prompt) setImmediate(() => session.finishTurn());
+      return ack;
+    });
+  });
+  return runtime;
 }
 
 let workspaceArchiveInProgress = false;
@@ -1515,11 +1571,69 @@ describe("ScheduleService", () => {
         expect(switchedDuringPrepare.error).toMatch(/settings changed/);
         expect(startTurn).not.toHaveBeenCalled();
         expect(original.config.model).toBe("test-model");
+        activeModel = original.config.model;
+        let observedMode = mode;
+        session.matchesObservedMode = (modeId) => modeId === observedMode;
+        const emit = (event: AgentStreamEvent) =>
+          (session as unknown as { emitEvent(event: AgentStreamEvent): Promise<void> }).emitEvent(
+            event,
+          );
+        const modeEvent = (currentModeId: string): AgentStreamEvent => ({
+          type: "mode_changed",
+          provider: original.provider,
+          currentModeId,
+          availableModes: [],
+        });
+        prepare.mockImplementationOnce(async () => {
+          observedMode = "plan";
+          await emit(modeEvent(observedMode));
+          expect(manager.getAgent(agentId)?.currentModeId).toBe(mode);
+        });
+        const providerModeChanged = (await service.runOnce(created.id)).runs.at(-1)!;
+        expect(providerModeChanged).toMatchObject({ agentId, status: "failed" });
+        expect(providerModeChanged.error).toMatch(/settings changed/);
+        expect(startTurn).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(manager.getAgent(agentId)?.currentModeId).toBe("plan"));
+        observedMode = mode;
+        await emit(modeEvent(mode));
+        await vi.waitFor(() => expect(manager.getAgent(agentId)?.currentModeId).toBe(mode));
+
+        const request: AgentPermissionRequest = {
+          id: "synthetic-prepare-permission",
+          provider: original.provider,
+          name: "Synthetic approval",
+          kind: "other",
+        };
+        let pending: AgentPermissionRequest[] = [];
+        const permissions = vi
+          .spyOn(session, "getPendingPermissions")
+          .mockImplementation(() => pending);
+        prepare.mockImplementationOnce(async () => {
+          pending = [request];
+          await emit({ type: "permission_requested", provider: original.provider, request });
+          expect(manager.hasPendingPermissions(agentId)).toBe(false);
+        });
+        const providerPermission = (await service.runOnce(created.id)).runs.at(-1)!;
+        expect(providerPermission).toMatchObject({ agentId, status: "failed" });
+        expect(providerPermission.error).toMatch(/waiting for permission/);
+        expect(startTurn).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(manager.hasPendingPermissions(agentId)).toBe(true));
+
+        pending = [];
+        await emit({
+          type: "permission_resolved",
+          provider: original.provider,
+          requestId: request.id,
+          resolution: { behavior: "deny" },
+        });
+        await vi.waitFor(() => expect(manager.hasPendingPermissions(agentId)).toBe(false));
+        permissions.mockRestore();
         prepare.mockRestore();
 
-        activeModel = original.config.model;
         const restoredMode = (await service.runOnce(created.id)).runs.at(-1)!;
         expectSuccess(restoredMode);
+        expect(restoredMode.agentId).toBe(agentId);
+        expect(restoredMode.workspaceId).toBe(resumed.workspaceId);
         expect(startTurn).toHaveBeenCalledTimes(1);
         startTurn.mockRestore();
 
@@ -1728,6 +1842,530 @@ describe("ScheduleService", () => {
     expect(changedMode.error).toMatch(/settings changed/);
     expect(providerStarts).toBe(1);
     expect(completedTurns).toBe(3);
+  });
+
+  test.each([
+    { name: "changed catalog default", model: undefined, capturedBeforeResolution: false },
+    {
+      name: "explicit hook selection",
+      model: "openrouter:requested",
+      capturedBeforeResolution: false,
+    },
+    {
+      name: "explicit hook selection with a creation-time key",
+      model: "openrouter:requested",
+      capturedBeforeResolution: true,
+    },
+  ])("retains a qualified OMP alias ($name)", async ({ model, capturedBeforeResolution }) => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const savedModel = "openrouter:chosen";
+    const runtimeModel = "openrouter/chosen";
+    let catalogModel = savedModel;
+    let liveModel = runtimeModel;
+    let reportsCanonicalModel = !capturedBeforeResolution;
+    const onStartTurn = vi.fn();
+    const client = createTestAgentClient("omp", { onStartTurn });
+    mockCanonicalRuntimeModel(client, () => reportsCanonicalModel, runtimeModel);
+    vi.spyOn(client, "fetchCatalog").mockImplementation(async () => ({
+      models: [{ id: catalogModel, label: catalogModel }],
+      modes: [],
+    }));
+    const resumeSession = client.resumeSession.bind(client);
+    client.resumeSession = async (...args) => {
+      const session = await resumeSession(...args);
+      session.matchesConfiguredModel = (selection) =>
+        selection === savedModel && liveModel === runtimeModel;
+      return session;
+    };
+    const makeManager = () =>
+      new AgentManager({
+        logger: createTestLogger(),
+        clients: { omp: client },
+        registry: agentStorage,
+      });
+    const makeService = (agentManager: AgentManager) =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger: createTestLogger(),
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (id) => workspaceRegistry.get(id),
+        now: () => now,
+        createAgent: model
+          ? (input) =>
+              createAgentCommand(
+                {
+                  agentManager,
+                  agentStorage,
+                  logger: createTestLogger(),
+                  providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY as ProviderSnapshotManager,
+                },
+                { ...input, provider: `omp/${savedModel}` },
+              )
+          : undefined,
+      });
+    const manager = makeManager();
+    const service = makeService(manager);
+    await service.start();
+    onTestFinished(() => service.stop());
+    const { id } = await service.create({
+      prompt: "Review synthetic project status",
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "omp",
+          model,
+          cwd: tempDir,
+          modeId: "default",
+          sessionPolicy: "shared-agent",
+        },
+      },
+      runOnCreate: false,
+    });
+    const first = (await service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    const agent = manager.getAgent(agentId)!;
+    expect(agent.config.model).toBe(savedModel);
+    expect(agent.runtimeInfo?.model).toBe(capturedBeforeResolution ? savedModel : runtimeModel);
+    const legacyKey = legacyRetainedSettingsKey(agent);
+    await service.stop();
+    await manager.closeAgent(agentId);
+
+    const store = new ScheduleStore(join(tempDir, "schedules"), createTestLogger());
+    await store.update(id, (record) => ({
+      ...record,
+      retainedSession: { ...record.retainedSession!, runtimeKey: legacyKey },
+    }));
+    catalogModel = "openrouter:new-default";
+    reportsCanonicalModel = true;
+    onStartTurn.mockClear();
+    const restartedManager = makeManager();
+    const restarted = makeService(restartedManager);
+    await restarted.start();
+    onTestFinished(() => restarted.stop());
+    const run = async () => (await restarted.runOnce(id)).runs.at(-1)!;
+
+    liveModel = "other-provider/chosen";
+    expect((await run()).error).toMatch(/settings changed/);
+    expect(onStartTurn).toHaveBeenCalledTimes(0);
+    expect((await store.get(id))?.retainedSession?.runtimeKey).toBe(legacyKey);
+
+    expect(restartedManager.getAgent(agentId)?.runtimeInfo?.model).toBe(runtimeModel);
+    liveModel = runtimeModel;
+    const upgraded = await run();
+    expect(upgraded.status, upgraded.error ?? "").toBe("succeeded");
+    expect(upgraded).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+    expect((await store.get(id))?.retainedSession?.runtimeKey).toMatch(/^v2:/);
+
+    liveModel = "openrouter/different-model";
+    expect((await run()).error).toMatch(/settings changed/);
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+    liveModel = runtimeModel;
+    await restartedManager.setAgentMode(agentId, "bypassPermissions");
+    expect((await run()).error).toMatch(/settings changed/);
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+
+    await restartedManager.setAgentMode(agentId, "default");
+    const recovered = await run();
+    expect(recovered.status, recovered.error ?? "").toBe("succeeded");
+    expect(recovered).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(onStartTurn).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    { name: "bare selection", model: "shared", baseline: "current", compatible: true },
+    { name: "legacy default", model: undefined, baseline: "legacy", compatible: true },
+    { name: "unqualified v2 key", model: "shared", baseline: "v2", compatible: false },
+    { name: "unreported runtime", model: undefined, baseline: "unreported", compatible: false },
+    { name: "qualified selection", model: "first/shared", baseline: "current", compatible: true },
+  ])(
+    "retains only a proven OMP provider identity ($name)",
+    async ({ model, baseline, compatible }) => {
+      const { workspaceRegistry, createDirectoryWorkspace } =
+        await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+      const runtimeModel = "first/shared";
+      let liveModel: string | null = runtimeModel;
+      const logger = createTestLogger();
+      const onStartTurn = vi.fn();
+      const client = createTestAgentClient("omp", { onStartTurn });
+      vi.spyOn(client, "fetchCatalog").mockResolvedValue({ models: [], modes: [] });
+      const attachModelState = (session: AgentSession) => {
+        const getRuntimeInfo = session.getRuntimeInfo.bind(session);
+        vi.spyOn(session, "getRuntimeInfo").mockImplementation(async () => ({
+          ...(await getRuntimeInfo()),
+          model: liveModel,
+        }));
+        session.matchesConfiguredModel = (selection) =>
+          liveModel !== null && (selection === liveModel || liveModel.endsWith(`/${selection}`));
+        return session;
+      };
+      const createSession = client.createSession.bind(client);
+      const resumeSession = client.resumeSession.bind(client);
+      client.createSession = async (...args) => attachModelState(await createSession(...args));
+      client.resumeSession = async (...args) => attachModelState(await resumeSession(...args));
+      const makeManager = () =>
+        new AgentManager({ logger, clients: { omp: client }, registry: agentStorage });
+      const makeService = (agentManager: AgentManager) =>
+        createScheduleService({
+          paseoHome: tempDir,
+          logger,
+          agentManager,
+          agentStorage,
+          providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+          createDirectoryWorkspace,
+          getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+          now: () => now,
+        });
+      const manager = makeManager();
+      const service = makeService(manager);
+      await service.start();
+      onTestFinished(() => service.stop());
+      const { id } = await service.create({
+        prompt: "Review synthetic OMP project status",
+        cadence: { type: "every", everyMs: 60_000 },
+        target: {
+          type: "new-agent",
+          config: { provider: "omp", model, cwd: tempDir, sessionPolicy: "shared-agent" },
+        },
+        runOnCreate: false,
+      });
+      const first = (await service.runOnce(id)).runs.at(-1)!;
+      expect(first.status, first.error ?? "").toBe("succeeded");
+      const agentId = first.agentId!;
+      const agent = manager.getAgent(agentId)!;
+      expect(agent.config.model).toBe(model);
+      const store = new ScheduleStore(join(tempDir, "schedules"), createTestLogger());
+      const record = (await store.get(id))!;
+      const keys = {
+        current: record.retainedSession?.runtimeKey,
+        legacy: legacyRetainedSettingsKey(agent),
+        v2: `v2:${legacyRetainedSettingsKey({ ...agent, runtimeInfo: { ...agent.runtimeInfo!, model: null } })}`,
+        unreported: record.retainedSession?.runtimeKey,
+      };
+      const key = keys[baseline as keyof typeof keys];
+      await store.update(id, (schedule) => ({
+        ...schedule,
+        retainedSession: { ...schedule.retainedSession!, runtimeKey: key },
+      }));
+      await service.stop();
+      await manager.closeAgent(agentId);
+      onStartTurn.mockClear();
+
+      liveModel = baseline === "unreported" ? null : "second/shared";
+      const restartedManager = makeManager();
+      const restarted = makeService(restartedManager);
+      await restarted.start();
+      onTestFinished(() => restarted.stop());
+      const run = async () => (await restarted.runOnce(id)).runs.at(-1)!;
+      const blocked = await run();
+      expect(onStartTurn).toHaveBeenCalledTimes(0);
+      expect(blocked.error).toMatch(/settings changed/);
+      expect((await store.get(id))?.retainedSession?.runtimeKey).toBe(key);
+
+      if (baseline !== "unreported") {
+        await restartedManager.closeAgent(agentId);
+        liveModel = runtimeModel;
+        const restored = await run();
+        expect(onStartTurn).toHaveBeenCalledTimes(compatible ? 1 : 0);
+        if (compatible) {
+          expect(restored).toMatchObject({
+            status: "succeeded",
+            agentId,
+            workspaceId: first.workspaceId,
+          });
+          const prepare = vi.spyOn(
+            restartedManager as unknown as { settleOpenRewind: () => Promise<void> },
+            "settleOpenRewind",
+          );
+          prepare.mockImplementationOnce(async () => {
+            liveModel = "second/shared";
+          });
+          expect((await run()).error).toMatch(/settings changed/);
+          expect(onStartTurn).toHaveBeenCalledTimes(1);
+        } else {
+          expect(restored.error).toMatch(/settings changed/);
+        }
+      }
+      await restartedManager.closeAgent(agentId);
+    },
+  );
+
+  test.each([
+    { caseName: "stale model notification", replace: false, compatible: false },
+    { caseName: "replacement model mismatch", replace: true, compatible: false },
+    { caseName: "compatible replacement", replace: true, compatible: true },
+  ])("guards restored OMP dispatch with $caseName", async ({ replace, compatible }) => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const prompt = "Review synthetic guarded OMP project status";
+    const runtime = new FakeOmp();
+    const queueSession = (provider: string) => {
+      runtime.queueSessionSetup((session) =>
+        configureScheduleOmpSession({ session, provider, prompt }),
+      );
+    };
+    queueSession("first");
+    const logger = createTestLogger();
+    const client = new OmpAgentClient({ logger, runtime });
+    vi.spyOn(client, "isAvailable").mockResolvedValue(true);
+    const makeManager = () =>
+      new AgentManager({ logger, clients: { omp: client }, registry: agentStorage });
+    const makeService = (agentManager: AgentManager) =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger,
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+        now: () => now,
+      });
+    const manager = makeManager();
+    const service = makeService(manager);
+    await service.start();
+    onTestFinished(() => service.stop());
+    const { id } = await service.create({
+      prompt,
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "omp",
+          model: "first/shared",
+          cwd: tempDir,
+          sessionPolicy: "shared-agent",
+        },
+      },
+      runOnCreate: false,
+    });
+    const first = (await service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    await service.stop();
+    await manager.closeAgent(agentId);
+
+    queueSession("first");
+    const restartedManager = makeManager();
+    const restarted = makeService(restartedManager);
+    await restarted.start();
+    onTestFinished(() => restarted.stop());
+    const releaseState = Promise.withResolvers<void>();
+    onTestFinished(() => releaseState.resolve());
+    const prepare = vi.spyOn(
+      restartedManager as unknown as { settleOpenRewind: () => Promise<void> },
+      "settleOpenRewind",
+    );
+    prepare.mockImplementationOnce(async () => {
+      const resumed = runtime.latestSession();
+      if (replace) {
+        queueSession(compatible ? "first" : "second");
+        resumed.emit({
+          type: "process_exit",
+          error: "Synthetic idle OMP exit",
+          stopTimedOut: true,
+        });
+        return;
+      }
+      holdNextOmpStateRead(resumed, releaseState.promise);
+      resumed.state = { ...resumed.state, model: { provider: "second", id: "shared" } };
+      resumed.emit({ type: "model_changed" });
+    });
+
+    const result = (await restarted.runOnce(id)).runs.at(-1)!;
+    const prompts = runtime
+      .allSessions()
+      .slice(1)
+      .flatMap((session) => session.prompts);
+    expect(prompts.filter((sent) => sent.message === prompt)).toHaveLength(compatible ? 1 : 0);
+    expect(result).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    if (compatible) {
+      expect(result.status, result.error ?? "").toBe("succeeded");
+    } else {
+      expect(result.error).toMatch(/settings changed/);
+    }
+    if (replace) expect(runtime.allSessions()).toHaveLength(3);
+    releaseState.resolve();
+    await restartedManager.closeAgent(agentId);
+  });
+
+  test("retained Pi schedules block a resumed fallback model", async () => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const savedModel = { provider: "fixture", id: "saved" };
+    const fallbackModel = { provider: "other", id: "saved" };
+    const prompt = "Review synthetic Pi project status";
+    const startService = async (runtime: FakePi) => {
+      const logger = createTestLogger();
+      const client = new PiRpcAgentClient({ logger, runtime });
+      vi.spyOn(client, "isAvailable").mockResolvedValue(true);
+      const agentManager = new AgentManager({
+        logger,
+        clients: { pi: client },
+        registry: agentStorage,
+      });
+      const service = createScheduleService({
+        paseoHome: tempDir,
+        logger,
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+        now: () => now,
+      });
+      await service.start();
+      onTestFinished(() => service.stop());
+      return { agentManager, service };
+    };
+    const originalRuntime = createRetainedSchedulePiRuntime({ model: savedModel, prompt });
+    const original = await startService(originalRuntime);
+    const { id } = await original.service.create({
+      prompt,
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "pi",
+          model: "fixture:saved",
+          cwd: tempDir,
+          sessionPolicy: "shared-agent",
+        },
+      },
+      runOnCreate: false,
+    });
+    const first = (await original.service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    const store = new ScheduleStore(join(tempDir, "schedules"), createTestLogger());
+    expect((await store.get(id))?.retainedSession?.runtimeKey).toMatch(/^v2:/);
+    await original.service.stop();
+    await original.agentManager.closeAgent(agentId);
+
+    const fallback = createRetainedSchedulePiRuntime({ model: fallbackModel, prompt });
+    fallback.removeModel("fixture/saved");
+    const resumed = await startService(fallback);
+    const blocked = (await resumed.service.runOnce(id)).runs.at(-1)!;
+    expect(resumed.agentManager.getAgent(agentId)?.runtimeInfo?.model).toBe("other/saved");
+    expect(resumed.agentManager.getAgent(agentId)?.config.model).toBe("fixture:saved");
+    expect(fallback.latestSession().prompts.filter((sent) => sent.message === prompt)).toHaveLength(
+      0,
+    );
+    expect(blocked.error).toMatch(/settings changed/);
+    await resumed.service.stop();
+    await resumed.agentManager.closeAgent(agentId);
+
+    const recoveredRuntime = createRetainedSchedulePiRuntime({ model: savedModel, prompt });
+    const recovered = await startService(recoveredRuntime);
+    const accepted = (await recovered.service.runOnce(id)).runs.at(-1)!;
+    expect(accepted.status, accepted.error ?? "").toBe("succeeded");
+    expect(accepted).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(
+      recoveredRuntime.latestSession().prompts.filter((sent) => sent.message === prompt),
+    ).toHaveLength(1);
+    await recovered.agentManager.closeAgent(agentId);
+  });
+
+  test("restores a retained ACP schedule when the provider does not report its model", async () => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const provider = "deepseek-tui";
+    const model = "deepseek/v4";
+    const logger = createTestLogger();
+    const onStartTurn = vi.fn();
+    const client = createTestAgentClient(provider, { onStartTurn });
+    const adapter = new ACPAgentSession(
+      { provider, cwd: tempDir, model },
+      {
+        provider,
+        logger,
+        defaultCommand: [provider],
+        defaultModes: [],
+        capabilities: client.capabilities,
+      },
+    );
+    const { applySessionState } = adapter as unknown as {
+      applySessionState(response: { models?: { currentModelId: string } }): void;
+    };
+    const reportModel = applySessionState.bind(adapter);
+    reportModel({});
+    const resumeSession = client.resumeSession.bind(client);
+    client.resumeSession = async (...args) => {
+      const session = await resumeSession(...args);
+      session.matchesConfiguredModel = adapter.matchesConfiguredModel.bind(adapter);
+      const getRuntimeInfo = session.getRuntimeInfo.bind(session);
+      vi.spyOn(session, "getRuntimeInfo").mockImplementation(async () => ({
+        ...(await getRuntimeInfo()),
+        model: (await adapter.getRuntimeInfo()).model,
+      }));
+      return session;
+    };
+    const makeManager = () =>
+      new AgentManager({ logger, clients: { [provider]: client }, registry: agentStorage });
+    const makeService = (agentManager: AgentManager) =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger,
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+        now: () => now,
+      });
+    const manager = makeManager();
+    const service = makeService(manager);
+    await service.start();
+    onTestFinished(() => service.stop());
+    const { id } = await service.create({
+      prompt: "Review synthetic ACP project status",
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: { provider, model, cwd: tempDir, sessionPolicy: "shared-agent" },
+      },
+      runOnCreate: false,
+    });
+    const first = (await service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    await service.stop();
+    await manager.closeAgent(agentId);
+    onStartTurn.mockClear();
+
+    const restartedManager = makeManager();
+    const restarted = makeService(restartedManager);
+    await restarted.start();
+    onTestFinished(() => restarted.stop());
+    const run = async () => (await restarted.runOnce(id)).runs.at(-1)!;
+    const unreported = await run();
+    expect(unreported.status, unreported.error ?? "").toBe("succeeded");
+    expect(unreported).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+
+    const prepare = vi.spyOn(
+      restartedManager as unknown as { settleOpenRewind: () => Promise<void> },
+      "settleOpenRewind",
+    );
+    prepare.mockImplementationOnce(async () => {
+      reportModel({ models: { currentModelId: "deepseek/other" } });
+    });
+    const mismatched = await run();
+    expect(mismatched.error).toMatch(/settings changed/);
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+
+    reportModel({ models: { currentModelId: model } });
+    const recovered = await run();
+    expect(recovered.status, recovered.error ?? "").toBe("succeeded");
+    expect(recovered).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(onStartTurn).toHaveBeenCalledTimes(2);
+    await restartedManager.closeAgent(agentId);
   });
 
   test("an uncertain provisioning failure requires an explicit reset", async () => {
