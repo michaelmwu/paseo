@@ -1842,6 +1842,124 @@ describe("ScheduleService", () => {
     expect(onStartTurn).toHaveBeenCalledTimes(2);
   });
 
+  test.each([
+    { name: "bare selection", model: "shared", baseline: "current", compatible: true },
+    { name: "legacy default", model: undefined, baseline: "legacy", compatible: true },
+    { name: "unqualified v2 key", model: "shared", baseline: "v2", compatible: false },
+    { name: "unreported runtime", model: undefined, baseline: "unreported", compatible: false },
+    { name: "qualified selection", model: "first/shared", baseline: "current", compatible: true },
+  ])(
+    "retains only a proven OMP provider identity ($name)",
+    async ({ model, baseline, compatible }) => {
+      const { workspaceRegistry, createDirectoryWorkspace } =
+        await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+      const runtimeModel = "first/shared";
+      let liveModel: string | null = runtimeModel;
+      const logger = createTestLogger();
+      const onStartTurn = vi.fn();
+      const client = createTestAgentClient("omp", { onStartTurn });
+      vi.spyOn(client, "fetchCatalog").mockResolvedValue({ models: [], modes: [] });
+      const attachModelState = (session: AgentSession) => {
+        const getRuntimeInfo = session.getRuntimeInfo.bind(session);
+        vi.spyOn(session, "getRuntimeInfo").mockImplementation(async () => ({
+          ...(await getRuntimeInfo()),
+          model: liveModel,
+        }));
+        session.matchesConfiguredModel = (selection) =>
+          liveModel !== null && (selection === liveModel || liveModel.endsWith(`/${selection}`));
+        return session;
+      };
+      const createSession = client.createSession.bind(client);
+      const resumeSession = client.resumeSession.bind(client);
+      client.createSession = async (...args) => attachModelState(await createSession(...args));
+      client.resumeSession = async (...args) => attachModelState(await resumeSession(...args));
+      const makeManager = () =>
+        new AgentManager({ logger, clients: { omp: client }, registry: agentStorage });
+      const makeService = (agentManager: AgentManager) =>
+        createScheduleService({
+          paseoHome: tempDir,
+          logger,
+          agentManager,
+          agentStorage,
+          providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+          createDirectoryWorkspace,
+          getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+          now: () => now,
+        });
+      const manager = makeManager();
+      const service = makeService(manager);
+      await service.start();
+      onTestFinished(() => service.stop());
+      const { id } = await service.create({
+        prompt: "Review synthetic OMP project status",
+        cadence: { type: "every", everyMs: 60_000 },
+        target: {
+          type: "new-agent",
+          config: { provider: "omp", model, cwd: tempDir, sessionPolicy: "shared-agent" },
+        },
+        runOnCreate: false,
+      });
+      const first = (await service.runOnce(id)).runs.at(-1)!;
+      expect(first.status, first.error ?? "").toBe("succeeded");
+      const agentId = first.agentId!;
+      const agent = manager.getAgent(agentId)!;
+      expect(agent.config.model).toBe(model);
+      const store = new ScheduleStore(join(tempDir, "schedules"), createTestLogger());
+      const record = (await store.get(id))!;
+      const keys = {
+        current: record.retainedSession?.runtimeKey,
+        legacy: legacyRetainedSettingsKey(agent),
+        v2: `v2:${legacyRetainedSettingsKey({ ...agent, runtimeInfo: { ...agent.runtimeInfo!, model: null } })}`,
+        unreported: record.retainedSession?.runtimeKey,
+      };
+      const key = keys[baseline as keyof typeof keys];
+      await store.update(id, (schedule) => ({
+        ...schedule,
+        retainedSession: { ...schedule.retainedSession!, runtimeKey: key },
+      }));
+      await service.stop();
+      await manager.closeAgent(agentId);
+      onStartTurn.mockClear();
+
+      liveModel = baseline === "unreported" ? null : "second/shared";
+      const restartedManager = makeManager();
+      const restarted = makeService(restartedManager);
+      await restarted.start();
+      onTestFinished(() => restarted.stop());
+      const run = async () => (await restarted.runOnce(id)).runs.at(-1)!;
+      const blocked = await run();
+      expect(onStartTurn).toHaveBeenCalledTimes(0);
+      expect(blocked.error).toMatch(/settings changed/);
+      expect((await store.get(id))?.retainedSession?.runtimeKey).toBe(key);
+
+      if (baseline !== "unreported") {
+        await restartedManager.closeAgent(agentId);
+        liveModel = runtimeModel;
+        const restored = await run();
+        expect(onStartTurn).toHaveBeenCalledTimes(compatible ? 1 : 0);
+        if (compatible) {
+          expect(restored).toMatchObject({
+            status: "succeeded",
+            agentId,
+            workspaceId: first.workspaceId,
+          });
+          const prepare = vi.spyOn(
+            restartedManager as unknown as { settleOpenRewind: () => Promise<void> },
+            "settleOpenRewind",
+          );
+          prepare.mockImplementationOnce(async () => {
+            liveModel = "second/shared";
+          });
+          expect((await run()).error).toMatch(/settings changed/);
+          expect(onStartTurn).toHaveBeenCalledTimes(1);
+        } else {
+          expect(restored.error).toMatch(/settings changed/);
+        }
+      }
+      await restartedManager.closeAgent(agentId);
+    },
+  );
+
   test("retained Pi schedules block a resumed fallback model", async () => {
     const { workspaceRegistry, createDirectoryWorkspace } =
       await createRegistryBackedScheduleWorkspaceDeps(tempDir);

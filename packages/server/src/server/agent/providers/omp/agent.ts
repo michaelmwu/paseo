@@ -428,6 +428,10 @@ function parseModelReference(modelId: string | null): OmpModelReference | null {
   return { id: modelId };
 }
 
+export function isProviderQualifiedOmpModel(modelId: string | null | undefined): boolean {
+  return parseModelReference(modelId ?? null)?.provider !== undefined;
+}
+
 function parsePersistenceMetadata(metadata: AgentMetadata | undefined): OmpPersistenceMetadata {
   if (!metadata) {
     return { bridgedTools: new Map() };
