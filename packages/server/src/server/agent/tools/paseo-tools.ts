@@ -86,6 +86,7 @@ import {
 import {
   ScheduleRunSchema,
   ScheduleSummarySchema,
+  ScheduleSessionPolicySchema,
   StoredScheduleSchema,
   type ScheduleCadence,
   type UpdateScheduleInput,
@@ -485,7 +486,24 @@ function resolveScheduleUpdateProviderAndModel(params: {
   };
 }
 
+const schedulePolicyInput = ScheduleSessionPolicySchema.optional().describe(
+  "fresh starts a new workspace each run. shared-workspace starts a new agent each run. shared-agent reuses both. Shared targets stay active.",
+);
+const scheduleWorkspaceInput = z
+  .string()
+  .trim()
+  .min(1)
+  .describe(
+    "Active workspace ID under the project root specified by cwd. Requires a shared policy.",
+  );
+const scheduleAgentInput = z
+  .guid()
+  .describe("Active agent in workspaceId. Requires shared-agent. Uses the agent's own settings.");
+
 interface ScheduleUpdateToolInput {
+  sessionPolicy?: z.infer<typeof ScheduleSessionPolicySchema>;
+  workspaceId?: string | null;
+  agentId?: string | null;
   id: string;
   every?: string;
   cron?: string;
@@ -627,6 +645,9 @@ function buildScheduleUpdateInput(input: ScheduleUpdateToolInput): UpdateSchedul
     model: input.model,
   });
   const newAgentConfig = {
+    ...(input.sessionPolicy !== undefined ? { sessionPolicy: input.sessionPolicy } : {}),
+    ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
+    ...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
     ...(providerModelPatch.provider !== undefined ? { provider: providerModelPatch.provider } : {}),
     ...(providerModelPatch.model !== undefined ? { model: providerModelPatch.model } : {}),
     ...(input.mode !== undefined ? { modeId: input.mode } : {}),
@@ -3382,7 +3403,7 @@ function createToolCatalog(
     "create_schedule",
     {
       title: "Create schedule",
-      description: "Create a recurring schedule that starts a new agent on a cron cadence.",
+      description: "Create a recurring cron schedule with fresh or reused workspaces and agents.",
       inputSchema: z
         .object({
           prompt: z.string().trim().min(1, "prompt is required"),
@@ -3399,6 +3420,9 @@ function createToolCatalog(
           ),
           cwd: z.string().optional(),
           isolation: z.enum(["local", "worktree"]).optional(),
+          sessionPolicy: schedulePolicyInput,
+          workspaceId: scheduleWorkspaceInput.optional(),
+          agentId: scheduleAgentInput.optional(),
           archiveOnFinish: z
             .boolean()
             .optional()
@@ -3419,6 +3443,9 @@ function createToolCatalog(
       provider,
       cwd,
       isolation,
+      sessionPolicy,
+      workspaceId,
+      agentId,
       archiveOnFinish,
       maxRuns,
       expiresIn,
@@ -3428,13 +3455,22 @@ function createToolCatalog(
       }
 
       const expiresAt = buildScheduleExpiry(expiresIn);
+      const target = resolveNewAgentScheduleTarget({ provider, cwd, isolation, archiveOnFinish });
       const schedule = await scheduleService.createOrReplace({
         prompt: prompt.trim(),
         cadence: buildCronScheduleCadence({
           cron,
           ...(timezone !== undefined ? { timezone } : {}),
         }),
-        target: resolveNewAgentScheduleTarget({ provider, cwd, isolation, archiveOnFinish }),
+        target: {
+          ...target,
+          config: {
+            ...target.config,
+            ...(sessionPolicy ? { sessionPolicy } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(agentId ? { agentId } : {}),
+          },
+        },
         ...(name?.trim() ? { name: name.trim() } : {}),
         ...(maxRuns === undefined ? {} : { maxRuns }),
         ...(expiresAt === undefined ? {} : { expiresAt }),
@@ -3754,6 +3790,15 @@ function createToolCatalog(
             .optional()
             .describe("New mode for new-agent target (null to clear)."),
           cwd: z.string().trim().min(1).optional().describe("New cwd for new-agent target."),
+          sessionPolicy: schedulePolicyInput,
+          workspaceId: scheduleWorkspaceInput
+            .nullable()
+            .optional()
+            .describe("Active workspace ID, or null to clear. Set cwd to its project root."),
+          agentId: scheduleAgentInput
+            .nullable()
+            .optional()
+            .describe("Agent in workspaceId, or null to clear. Requires shared-agent."),
           archiveOnFinish: z
             .boolean()
             .optional()

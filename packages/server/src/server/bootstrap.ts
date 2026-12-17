@@ -1638,6 +1638,10 @@ async function assemblePaseoDaemon({
     createAgent,
     createDirectoryWorkspace: createScheduleLocalWorkspaceExternal,
     createPaseoWorktreeWorkspace: createSchedulePaseoWorktreeExternal,
+    getProjectRoot: async (id) => {
+      const project = await projectRegistry.get(id);
+      return project && !project.archivedAt ? project.rootPath : null;
+    },
     getWorkspace: async (id) => {
       const workspace = await workspaceRegistry.get(id);
       if (workspaceArchiveOperations.getArchivingAt(id)) {

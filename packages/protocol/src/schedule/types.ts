@@ -33,6 +33,8 @@ export const ScheduleTargetSchema = z.discriminatedUnion("type", [
       modeId: z.string().trim().min(1).optional(),
       model: z.string().trim().min(1).optional(),
       thinkingOptionId: z.string().trim().min(1).optional(),
+      workspaceId: z.string().trim().min(1).optional(),
+      agentId: z.guid().optional(),
       sessionPolicy: ScheduleSessionPolicySchema.optional(),
       archiveOnFinish: z.boolean().optional(),
       isolation: z.enum(["local", "worktree"]).optional(),
@@ -110,6 +112,8 @@ export interface UpdateScheduleNewAgentConfig {
   model?: string | null;
   modeId?: string | null;
   thinkingOptionId?: string | null;
+  workspaceId?: string | null;
+  agentId?: string | null;
   sessionPolicy?: ScheduleSessionPolicy;
   archiveOnFinish?: boolean;
   isolation?: "local" | "worktree";
