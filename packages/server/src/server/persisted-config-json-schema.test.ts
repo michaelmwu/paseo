@@ -37,6 +37,19 @@ test("editors accept the daemon's browser, profile, plugin and metadata configur
   expect(valid).toBe(true);
 });
 
+test("editors accept optional Loop presence enrollment", () => {
+  const config = {
+    version: 1,
+    daemon: {
+      loopPresence: { clientIds: ["cid_fixture01"], readTokenSha256: "a".repeat(64) },
+    },
+  };
+  expect(PersistedConfigSchema.parse(config)).toEqual(config);
+  const validate = new Ajv({ allErrors: true, strict: false }).compile(publishedSchema);
+  expect(validate(config), JSON.stringify(validate.errors)).toBe(true);
+  expect(validate({ version: 1, daemon: {} })).toBe(true);
+});
+
 test("the published schema stays current with the daemon's configuration schema", () => {
   const generated = z.toJSONSchema(PersistedConfigSchema, {
     target: "draft-07",
@@ -71,6 +84,8 @@ test("editors retain trustedProxies help and mark deprecated serviceProxy fields
 
 test.each([
   { daemon: { browserTools: { enabled: "yes" } } },
+  { daemon: { loopPresence: { clientIds: [], readTokenSha256: "a".repeat(64) } } },
+  { daemon: { loopPresence: { clientIds: ["cid_fixture01"], readTokenSha256: "invalid" } } },
   { daemon: { terminalProfiles: "default" } },
   { daemon: { agentProfiles: "default" } },
   { pluginsEnabled: "yes" },
