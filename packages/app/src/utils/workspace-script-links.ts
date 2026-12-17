@@ -1,10 +1,15 @@
 import { parseHostPort } from "@getpaseo/protocol/daemon-endpoints";
-import type { WorkspaceScriptPayload } from "@getpaseo/protocol/messages";
+import type {
+  WorkspaceLaunchEndpointPayload,
+  WorkspaceScriptPayload,
+} from "@getpaseo/protocol/messages";
 import type { ActiveConnection } from "@/runtime/host-runtime";
 
 export interface WorkspaceScriptLinkTarget {
   label: string;
   url: string;
+  /** Host-local URL for Electron's browser proxy when the direct route was learned. */
+  proxiedUrl?: string;
 }
 
 function isLoopbackHost(host: string): boolean {
@@ -51,5 +56,40 @@ export function resolveWorkspaceScriptLink(input: {
 
   const url = buildLocalServiceUrl(activeConnection, script.port);
   if (!url) return null;
-  return { label: stripUrlProtocol(url), url };
+  const proxiedUrl =
+    activeConnection?.type === "directTcp" &&
+    activeConnection.learnedFromConnectionId &&
+    script.port !== null
+      ? `http://localhost:${script.port}`
+      : null;
+  return {
+    label: stripUrlProtocol(url),
+    url,
+    ...(proxiedUrl ? { proxiedUrl } : {}),
+  };
+}
+
+export type WorkspaceScriptLinkKind = "direct" | "paseo" | "public";
+export interface WorkspaceLaunchLinkTarget extends WorkspaceScriptLinkTarget {
+  kind: WorkspaceScriptLinkKind;
+}
+
+export function resolveWorkspaceLaunchEndpointLink(input: {
+  endpoint: WorkspaceLaunchEndpointPayload;
+  activeConnection: ActiveConnection | null;
+  inAppRemotePreview?: boolean;
+}): { primary: WorkspaceLaunchLinkTarget | null; targets: WorkspaceLaunchLinkTarget[] } {
+  const { endpoint, activeConnection, inAppRemotePreview } = input;
+  if (endpoint.protocol === "tcp") return { primary: null, targets: [] };
+  const requiresBrowser =
+    activeConnection?.type === "relay" ||
+    activeConnection?.type === "remoteSsh" ||
+    activeConnection?.type === "routed";
+  if (requiresBrowser && !inAppRemotePreview) return { primary: null, targets: [] };
+  const url = inAppRemotePreview
+    ? `http://localhost:${endpoint.port}`
+    : buildLocalServiceUrl(activeConnection, endpoint.port);
+  if (!url) return { primary: null, targets: [] };
+  const target = { kind: "direct" as const, url, label: stripUrlProtocol(url) };
+  return { primary: target, targets: [target] };
 }

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyStreamEvent,
+  findSubmittedUserMessage,
   createUserMessage,
   handoffCreatedAgentUserMessageToStream,
   hydrateStreamState,
@@ -2747,4 +2748,20 @@ it("keeps deterministic item.id for tool-result image assistant_messages across 
     "tool-image:call-42:0",
     "msg-after",
   ]);
+});
+
+it("locates a submitted message by identity across both timeline lanes", () => {
+  const first = createUserMessage({
+    clientMessageId: "first",
+    text: "same text",
+    timestamp: new Date(0),
+  });
+  const second = createUserMessage({
+    clientMessageId: "second",
+    text: "same text",
+    timestamp: new Date(1),
+  });
+  expect(findSubmittedUserMessage([first], [second], "second")).toBe(second);
+  expect(findSubmittedUserMessage([first], [second], "first")).toBe(first);
+  expect(findSubmittedUserMessage([first], [second], "absent")).toBeUndefined();
 });

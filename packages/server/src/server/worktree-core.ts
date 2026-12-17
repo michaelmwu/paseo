@@ -46,6 +46,7 @@ export interface CreateWorktreeCoreInput {
   worktreeSlug?: string;
   branchName?: string;
   refName?: string;
+  refMode?: "exact";
   /**
    * Where a new branch starts when the request names no `refName`. Only a branch-off without a
    * change request reads it: a checkout or a change request names its own target.
@@ -211,6 +212,7 @@ function toIntentInput(
     return {
       action: "checkout",
       refName: input.refName,
+      refMode: input.refMode,
       checkoutSource: input.checkoutSource,
       githubPrNumber: input.githubPrNumber,
       worktreeSlug: requestedWorktreeSlug,
@@ -311,7 +313,12 @@ function describeCreationRequest(
       ...(intent.startPoint ? { startPoint: intent.startPoint } : {}),
     };
   if (intent.kind === "checkout-branch")
-    return { ...placement, kind: intent.kind, branch: intent.branchName };
+    return {
+      ...placement,
+      kind: intent.kind,
+      branch: intent.branchName,
+      ...(intent.remoteRef ? { remoteRef: intent.remoteRef } : {}),
+    };
   const { localBranchName, baseRefName, ...facts } = intent;
   return {
     ...placement,
@@ -336,9 +343,15 @@ function creationIntentFromRequest(
     };
   }
   if (request.kind === "checkout-branch") {
+    // A hook that changes the branch also replaces the selected remote's branch identity.
+    const remoteRef =
+      original.kind === "checkout-branch" && original.branchName === request.branch
+        ? original.remoteRef
+        : undefined;
     return {
       kind: request.kind,
       branchName: request.branch,
+      ...(remoteRef ? { remoteRef } : {}),
     };
   }
   const {

@@ -6,7 +6,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import type { PaseoConfig } from "@getpaseo/protocol/paseo-config-schema";
 import { readPaseoConfigOrLastKnown } from "../utils/paseo-config-file.js";
-import { getScriptConfigs, isServiceScript } from "../utils/worktree.js";
+import { getScriptConfigs, getWorkspaceLaunchConfigs, isServiceScript } from "../utils/worktree.js";
 import type { ScriptHealthEntry, ScriptHealthState } from "./script-health-monitor.js";
 import {
   buildServiceTunnelExposureId,
@@ -25,6 +25,7 @@ interface BuildWorkspaceScriptPayloadsOptions {
   runtimeStore: WorkspaceScriptRuntimeStore;
   tunnelManager?: Pick<TunnelManager, "getExposure"> | null;
   resolveHealth?: (scriptName: string) => ScriptHealthState | null;
+  suppressedScriptNames?: ReadonlySet<string>;
 }
 
 export async function readPaseoConfigForProjection(
@@ -176,6 +177,9 @@ export function buildWorkspaceScriptPayloads(
 ): WorkspaceScriptPayload[] {
   const workspaceId = options.workspaceId;
   const scriptConfigs = getScriptConfigs(options.paseoConfig);
+  for (const scriptName of options.suppressedScriptNames ?? []) {
+    scriptConfigs.delete(scriptName);
+  }
   const runtimeEntries = new Map(
     options.runtimeStore
       .listForWorkspace(workspaceId)
@@ -195,7 +199,11 @@ export function buildWorkspaceScriptPayloads(
   }
 
   for (const runtimeEntry of runtimeEntries.values()) {
-    if (scriptConfigs.has(runtimeEntry.scriptName) || runtimeEntry.lifecycle !== "running") {
+    if (
+      scriptConfigs.has(runtimeEntry.scriptName) ||
+      options.suppressedScriptNames?.has(runtimeEntry.scriptName) ||
+      runtimeEntry.lifecycle !== "running"
+    ) {
       continue;
     }
     payloads.push(buildOrphanRuntimePayload(runtimeEntry, ctx));
@@ -223,6 +231,8 @@ export function createScriptStatusEmitter({
   tunnelManager,
   resolveWorkspaceDirectory,
   resolveHealth,
+  getProjectConfigDirectory,
+  emitWorkspaceSnapshot,
   logger,
 }: {
   sessions: () => SessionEmitter[];
@@ -230,6 +240,8 @@ export function createScriptStatusEmitter({
   tunnelManager?: Pick<TunnelManager, "getExposure"> | null;
   resolveWorkspaceDirectory: (workspaceId: string) => string | null | Promise<string | null>;
   resolveHealth?: (workspaceId: string, scriptName: string) => ScriptHealthState | null;
+  getProjectConfigDirectory?: (workspaceId: string) => Promise<string | null>;
+  emitWorkspaceSnapshot?: (workspaceId: string) => Promise<void>;
   logger: Logger;
 }): (workspaceId: string, scripts?: ScriptHealthEntry[]) => Promise<void> {
   return async (workspaceId, scripts) => {
@@ -239,6 +251,10 @@ export function createScriptStatusEmitter({
         return;
       }
 
+      const projectConfigDirectory =
+        (await getProjectConfigDirectory?.(workspaceId)) ?? workspaceDirectory;
+      const projectConfig = await readPaseoConfigForProjection(projectConfigDirectory, logger);
+      const suppressedScriptNames = new Set(getWorkspaceLaunchConfigs(projectConfig).keys());
       const scriptHealthByName = scripts
         ? new Map(scripts.map((script) => [script.scriptName, script.health] as const))
         : null;
@@ -246,6 +262,7 @@ export function createScriptStatusEmitter({
       const projected = buildWorkspaceScriptPayloads({
         workspaceId,
         paseoConfig: await readPaseoConfigForProjection(workspaceDirectory, logger),
+        suppressedScriptNames,
         runtimeStore,
         tunnelManager,
         resolveHealth: (scriptName) =>
@@ -261,6 +278,15 @@ export function createScriptStatusEmitter({
 
       for (const session of sessions()) {
         session.emit(message);
+      }
+
+      try {
+        await emitWorkspaceSnapshot?.(workspaceId);
+      } catch (error) {
+        logger.warn(
+          { err: error, workspaceId },
+          "Failed to emit workspace update after script health changed",
+        );
       }
     } catch (error) {
       logger.warn({ err: error, workspaceId }, "Failed to project workspace script status");

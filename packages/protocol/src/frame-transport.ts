@@ -16,6 +16,8 @@ export const DEFAULT_FRAME_COMPRESSION_MIN_BYTES = 1024;
 /** A malformed wire frame or codec decode violation, distinct from a consumer delivery failure. */
 export class FrameTransportProtocolError extends Error {}
 
+export class FrameTransportCapacityError extends Error {}
+
 // Reserved outside the application binary opcode space. Version, kind, flags follow.
 const OPCODE = 0x31;
 const VERSION = 1;
@@ -99,7 +101,8 @@ export class FrameTransport {
     options: { waitForDrain?: boolean; byteLength?: number } = {},
   ): Promise<void> {
     const byteLength = options.byteLength ?? frameByteLength(frame);
-    if (byteLength > this.maxMessageBytes) throw new Error("Logical message too large");
+    if (byteLength > this.maxMessageBytes)
+      throw new FrameTransportCapacityError("Logical message too large");
     if (this.closed) throw new Error("Transport closed");
     const canChunk = this.enabled && this.io.supportsDrain !== false;
     const codec = this.codec;
@@ -176,11 +179,9 @@ export class FrameTransport {
     };
 
     if (this.queuedBytes + byteLength > this.maxMessageBytes) {
-      const error = new Error("Logical output queue exceeded its byte limit");
+      const error = new FrameTransportCapacityError("Logical output queue exceeded its byte limit");
       this.fail(error);
-      const rejected = Promise.reject<void>(error);
-      void rejected.catch(() => {});
-      return rejected;
+      throw error;
     }
     this.queuedBytes += byteLength;
     let result: void | Promise<void>;
@@ -408,7 +409,8 @@ export class FrameTransport {
 
   private appendAssemblyChunk(payload: Uint8Array): void {
     this.size += payload.byteLength;
-    if (this.size > this.maxMessageBytes) throw new Error("Logical message too large");
+    if (this.size > this.maxMessageBytes)
+      throw new FrameTransportCapacityError("Logical message too large");
     if (this.assembly!.byteLength < this.size) {
       const capacity = Math.min(
         this.maxMessageBytes,
@@ -431,7 +433,8 @@ export class FrameTransport {
 
     // Fast path for a single-frame encoded message: avoid temporary growth buffer copy.
     if (start && end && encoded) {
-      if (payload.byteLength > this.maxMessageBytes) throw new Error("Logical message too large");
+      if (payload.byteLength > this.maxMessageBytes)
+        throw new FrameTransportCapacityError("Logical message too large");
       return { encoded: true, kind, data: payload, wireBytes: payload.byteLength };
     }
 

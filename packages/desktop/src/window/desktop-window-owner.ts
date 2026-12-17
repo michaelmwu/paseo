@@ -20,7 +20,7 @@ interface DesktopWindowOwnerPort<TNavigationTarget> {
   }): Promise<OwnedDesktopWindow<TNavigationTarget>>;
   windows(): OwnedDesktopWindow<TNavigationTarget>[];
   focusedWindow(): OwnedDesktopWindow<TNavigationTarget> | null;
-  navigationRoute(target: TNavigationTarget): string;
+  navigationRoute(target: TNavigationTarget): string | null;
   deliverNavigation(webContentsId: number, target: TNavigationTarget): TNavigationTarget | null;
 }
 
@@ -80,15 +80,15 @@ export function createDesktopWindowOwner<TNavigationTarget>(
         windows[0];
       if (!window || window.isDestroyed()) {
         if (!navigationWindowCreation) {
-          navigationWindowCreation = owner
-            .openPrimary({ initialRoute: port.navigationRoute(target) })
-            .finally(() => {
-              navigationWindowCreation = null;
-            });
+          const initialRoute = port.navigationRoute(target);
+          navigationWindowCreation = owner.openPrimary({ initialRoute }).finally(() => {
+            navigationWindowCreation = null;
+          });
           await navigationWindowCreation;
-          return;
+          if (initialRoute !== null) return;
+        } else {
+          await navigationWindowCreation;
         }
-        await navigationWindowCreation;
         await owner.openOrFocusNavigation(target, options);
         return;
       }
