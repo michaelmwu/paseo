@@ -241,7 +241,7 @@ const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
   {
     name: "launch",
     args: [],
-    description: "Manage workspace launches",
+    description: "Manage configured workspace launches",
     load: async () => (await import("./commands/launch/index.js")).createLaunchCommand(),
   },
   {
