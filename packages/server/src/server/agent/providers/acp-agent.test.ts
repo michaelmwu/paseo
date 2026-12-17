@@ -1436,6 +1436,7 @@ describe("ACPAgentSession Zed parity", () => {
       });
 
     await expect(internals.applyConfiguredOverrides()).resolves.toBeUndefined();
+    expect(session.matchesConfiguredModel("deepseek/v4")).toBeUndefined();
     expect(unstableSetSessionModel).not.toHaveBeenCalled();
     expect(setSessionConfigOption).not.toHaveBeenCalled();
     expect(childLogger.warn).toHaveBeenCalledWith(

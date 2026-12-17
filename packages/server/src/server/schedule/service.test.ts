@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
 import { AgentManager, type ManagedAgent } from "../agent/agent-manager.js";
 import { AgentStorage } from "../agent/agent-storage.js";
+import { ACPAgentSession } from "../agent/providers/acp-agent.js";
 import { PiRpcAgentClient } from "../agent/providers/pi/agent.js";
 import type { PiModel } from "../agent/providers/pi/rpc-types.js";
 import { FakePi } from "../agent/providers/pi/test-utils/fake-pi.js";
@@ -1916,6 +1917,102 @@ describe("ScheduleService", () => {
       recoveredRuntime.latestSession().prompts.filter((sent) => sent.message === prompt),
     ).toHaveLength(1);
     await recovered.agentManager.closeAgent(agentId);
+  });
+
+  test("restores a retained ACP schedule when the provider does not report its model", async () => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const provider = "deepseek-tui";
+    const model = "deepseek/v4";
+    const logger = createTestLogger();
+    const onStartTurn = vi.fn();
+    const client = createTestAgentClient(provider, { onStartTurn });
+    const adapter = new ACPAgentSession(
+      { provider, cwd: tempDir, model },
+      {
+        provider,
+        logger,
+        defaultCommand: [provider],
+        defaultModes: [],
+        capabilities: client.capabilities,
+      },
+    );
+    const { applySessionState } = adapter as unknown as {
+      applySessionState(response: { models?: { currentModelId: string } }): void;
+    };
+    const reportModel = applySessionState.bind(adapter);
+    reportModel({});
+    const resumeSession = client.resumeSession.bind(client);
+    client.resumeSession = async (...args) => {
+      const session = await resumeSession(...args);
+      session.matchesConfiguredModel = adapter.matchesConfiguredModel.bind(adapter);
+      const getRuntimeInfo = session.getRuntimeInfo.bind(session);
+      vi.spyOn(session, "getRuntimeInfo").mockImplementation(async () => ({
+        ...(await getRuntimeInfo()),
+        model: (await adapter.getRuntimeInfo()).model,
+      }));
+      return session;
+    };
+    const makeManager = () =>
+      new AgentManager({ logger, clients: { [provider]: client }, registry: agentStorage });
+    const makeService = (agentManager: AgentManager) =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger,
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+        now: () => now,
+      });
+    const manager = makeManager();
+    const service = makeService(manager);
+    await service.start();
+    onTestFinished(() => service.stop());
+    const { id } = await service.create({
+      prompt: "Review synthetic ACP project status",
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: { provider, model, cwd: tempDir, sessionPolicy: "shared-agent" },
+      },
+      runOnCreate: false,
+    });
+    const first = (await service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    await service.stop();
+    await manager.closeAgent(agentId);
+    onStartTurn.mockClear();
+
+    const restartedManager = makeManager();
+    const restarted = makeService(restartedManager);
+    await restarted.start();
+    onTestFinished(() => restarted.stop());
+    const run = async () => (await restarted.runOnce(id)).runs.at(-1)!;
+    const unreported = await run();
+    expect(unreported.status, unreported.error ?? "").toBe("succeeded");
+    expect(unreported).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+
+    const prepare = vi.spyOn(
+      restartedManager as unknown as { settleOpenRewind: () => Promise<void> },
+      "settleOpenRewind",
+    );
+    prepare.mockImplementationOnce(async () => {
+      reportModel({ models: { currentModelId: "deepseek/other" } });
+    });
+    const mismatched = await run();
+    expect(mismatched.error).toMatch(/settings changed/);
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+
+    reportModel({ models: { currentModelId: model } });
+    const recovered = await run();
+    expect(recovered.status, recovered.error ?? "").toBe("succeeded");
+    expect(recovered).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(onStartTurn).toHaveBeenCalledTimes(2);
+    await restartedManager.closeAgent(agentId);
   });
 
   test("an uncertain provisioning failure requires an explicit reset", async () => {
