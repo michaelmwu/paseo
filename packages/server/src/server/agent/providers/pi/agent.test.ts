@@ -2400,6 +2400,11 @@ describe("PiRpcAgentSession", () => {
       model: "kimi-coding/kimi-k3",
     });
     expect(session.describePersistence()?.metadata?.model).toBe("kimi-coding/kimi-k3");
+    expect(session.matchesConfiguredModel?.("9router/deepseek-v4-flash")).toBe(false);
+    expect(session.matchesConfiguredModel?.("other/kimi-k3")).toBe(false);
+    expect(session.matchesConfiguredModel?.("kimi-coding/kimi-k3")).toBe(true);
+    expect(session.matchesConfiguredModel?.("kimi-coding:kimi-k3")).toBe(true);
+    expect(session.matchesConfiguredModel?.("kimi-k3")).toBe(true);
   });
 
   test("resumes a session on the requested model when it differs from the session's", async () => {

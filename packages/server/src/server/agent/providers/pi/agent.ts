@@ -1611,6 +1611,17 @@ export class PiRpcAgentSession implements AgentSession {
     };
   }
 
+  matchesConfiguredModel(modelId: string): boolean {
+    const reference = parseModelReference(modelId);
+    const active = this.state.model;
+    return Boolean(
+      reference &&
+      active &&
+      reference.id === active.id &&
+      (reference.provider === undefined || reference.provider === active.provider),
+    );
+  }
+
   async getAvailableModes(): Promise<AgentMode[]> {
     return [];
   }
