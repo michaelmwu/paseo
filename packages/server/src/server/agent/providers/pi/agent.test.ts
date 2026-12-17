@@ -4053,8 +4053,13 @@ describe("PiRpcAgentClient", () => {
     fakeSession.compactCompletion = compactionFinished.promise;
     const handler = session.tryHandleOutOfBand("/compact");
     const compaction = handler!.run({ emit: () => {} });
-    const { turnId } = await session.startTurn("continue after compaction");
+    fakeSession.holdNextPrompt();
+    const starting = session.startTurn("continue after compaction");
+    const onSettled = vi.fn();
+    void starting.then(onSettled, onSettled);
     await flushTurnScheduling();
+    expect(fakeSession.compactRequests).toEqual([{}]);
+    expect(fakeSession.prompts).toEqual([]);
 
     // A session_compact handler calling pi.sendMessage() while Pi is idle appends the message
     // before Pi answers the compact request.
@@ -4062,12 +4067,17 @@ describe("PiRpcAgentClient", () => {
       type: "message_end",
       message: { role: "custom", display: false, content: [{ type: "text", text: "Context" }] },
     });
+    expect(events.turnLifecycleEvents()).toEqual([]);
+    expect(onSettled).not.toHaveBeenCalled();
     compactionFinished.resolve();
     await compaction;
     await flushTurnScheduling();
     expect(fakeSession.prompts).toEqual([{ message: "continue after compaction", imageCount: 0 }]);
     expect(events.turnLifecycleEvents()).toEqual([]);
 
+    expect(onSettled).not.toHaveBeenCalled();
+    await fakeSession.answerHeldPrompt();
+    const { turnId } = await starting;
     fakeSession.finishTurn();
     expect(await events.nextTurnCompletion()).toMatchObject({ type: "turn_completed", turnId });
   });
