@@ -86,6 +86,24 @@ export const BUILTIN_TOOL_METADATA = {
   capture_terminal: { group: "orchestration", scope: "both", permission: "workspace.read" },
   send_terminal_keys: { group: "orchestration", scope: "both", permission: "workspace.write" },
 
+  list_instruction_targets: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  send_host_instruction: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+  get_host_instruction_status: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  cancel_host_instruction: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
+  reply_host_instruction: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+
   // Schedules & agent-scoped heartbeats
   create_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
   create_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },

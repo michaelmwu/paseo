@@ -2,7 +2,7 @@ import { runGitCommand, type RunGitCommand } from "./run-git-command.js";
 import { buildBackgroundFetchEnvOverlay } from "../server/workspace-git-fetch.js";
 import { branchNameFromRef } from "./worktree-metadata.js";
 
-const conventional = ["main", "master", "trunk", "develop"];
+export const CONVENTIONAL_DEFAULT_BRANCH_NAMES = ["main", "master", "trunk", "develop"];
 interface Snapshot {
   refs: Set<string>;
   upstreams: Map<string, string>;
@@ -91,7 +91,7 @@ async function defaultRef(cwd: string, s: Snapshot, git: RunGitCommand): Promise
   if (s.heads.size > 1) {
     const current = await currentBranch(cwd, git);
     const preferred = new Set(
-      [...conventional, ...(current ? [current] : [])]
+      [...CONVENTIONAL_DEFAULT_BRANCH_NAMES, ...(current ? [current] : [])]
         .map((branch) => tracked(s, branch))
         .map(
           (ref) =>
@@ -106,12 +106,14 @@ async function defaultRef(cwd: string, s: Snapshot, git: RunGitCommand): Promise
       s.heads.get("upstream") ?? [...s.heads.entries()].sort(([a], [b]) => a.localeCompare(b))[0][1]
     );
   }
-  for (const branch of conventional) {
+  for (const branch of CONVENTIONAL_DEFAULT_BRANCH_NAMES) {
     const ref = tracked(s, branch) ?? remoteForBranch(s, branch);
     if (ref) return ref;
   }
   const locals = [...s.refs].filter((ref) => ref.startsWith("refs/heads/"));
-  const conventionalLocal = conventional.find((branch) => s.refs.has(`refs/heads/${branch}`));
+  const conventionalLocal = CONVENTIONAL_DEFAULT_BRANCH_NAMES.find((branch) =>
+    s.refs.has(`refs/heads/${branch}`),
+  );
   let selected: string | null = null;
   if (conventionalLocal) selected = `refs/heads/${conventionalLocal}`;
   else if (locals.length === 1) selected = locals[0];
