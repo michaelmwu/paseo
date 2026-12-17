@@ -245,6 +245,8 @@ export interface PlanReviewTurn {
 }
 
 export interface AgentRunOptions {
+  /** Recheck guarded starts on providers that can replace their native runtime before submission. */
+  validateBeforeProviderPrompt?: () => void;
   planReview?: PlanReviewTurn;
   outputSchema?: unknown;
   resumeFrom?: AgentPersistenceHandle;

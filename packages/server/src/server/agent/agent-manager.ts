@@ -5353,14 +5353,20 @@ export class AgentManager {
     if (this.lifecycleMutationTails.has(agent.id)) {
       throw new Error(`Agent ${agent.id} has a settings mutation in progress`);
     }
-    return this.runLifecycleMutation(agent.id, async () => {
+    const validateStart = () => {
       if (pendingRun.settled || this.agents.get(agent.id) !== agent) {
         throw new Error(`Agent ${agent.id} became unavailable before the guarded run started`);
       }
       if (pendingRun.cancelRequested) throw new AgentTurnStartCanceledError();
       options?.planReview?.signal.throwIfAborted();
       validate();
-      return start();
+    };
+    return this.runLifecycleMutation(agent.id, async () => {
+      validateStart();
+      return agent.session.startTurn(prompt, {
+        ...toProviderRunOptions(options),
+        validateBeforeProviderPrompt: validateStart,
+      });
     });
   }
 

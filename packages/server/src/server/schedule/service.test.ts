@@ -7,6 +7,8 @@ import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
 import { AgentManager, type ManagedAgent } from "../agent/agent-manager.js";
 import { AgentStorage } from "../agent/agent-storage.js";
 import { ACPAgentSession } from "../agent/providers/acp-agent.js";
+import { OmpAgentClient } from "../agent/providers/omp/agent.js";
+import { FakeOmp, type FakeOmpSession } from "../agent/providers/omp/test-utils/fake-omp.js";
 import { PiRpcAgentClient } from "../agent/providers/pi/agent.js";
 import type { PiModel } from "../agent/providers/pi/rpc-types.js";
 import { FakePi } from "../agent/providers/pi/test-utils/fake-pi.js";
@@ -147,6 +149,38 @@ function mockCanonicalRuntimeModel(
   vi.spyOn(client, "resumeSession").mockImplementation(async (...args) =>
     withCanonicalModel(await resumeSession(...args)),
   );
+}
+
+function holdNextOmpStateRead(session: FakeOmpSession, release: Promise<void>) {
+  const getState = session.getState.bind(session);
+  vi.spyOn(session, "getState").mockImplementationOnce(() => release.then(getState));
+}
+
+function configureScheduleOmpSession({
+  session,
+  provider,
+  prompt,
+}: {
+  session: FakeOmpSession;
+  provider: string;
+  prompt: string;
+}) {
+  session.state = { ...session.state, model: { provider, id: "shared" } };
+  const send = session.prompt.bind(session);
+  vi.spyOn(session, "prompt").mockImplementation(async (input) => {
+    const ack = await send(input);
+    if (input.message === prompt) {
+      setImmediate(() => {
+        session.beginTurn();
+        session.acceptPrompt(prompt);
+        session.finishTurn(
+          { role: "assistant", content: [{ type: "text", text: "Done" }] },
+          { isTerminal: true },
+        );
+      });
+    }
+    return ack;
+  });
 }
 
 function createRetainedSchedulePiRuntime({ model, prompt }: { model: PiModel; prompt: string }) {
@@ -1959,6 +1993,105 @@ describe("ScheduleService", () => {
       await restartedManager.closeAgent(agentId);
     },
   );
+
+  test.each([
+    { caseName: "stale model notification", replace: false, compatible: false },
+    { caseName: "replacement model mismatch", replace: true, compatible: false },
+    { caseName: "compatible replacement", replace: true, compatible: true },
+  ])("guards restored OMP dispatch with $caseName", async ({ replace, compatible }) => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const prompt = "Review synthetic guarded OMP project status";
+    const runtime = new FakeOmp();
+    const queueSession = (provider: string) => {
+      runtime.queueSessionSetup((session) =>
+        configureScheduleOmpSession({ session, provider, prompt }),
+      );
+    };
+    queueSession("first");
+    const logger = createTestLogger();
+    const client = new OmpAgentClient({ logger, runtime });
+    vi.spyOn(client, "isAvailable").mockResolvedValue(true);
+    const makeManager = () =>
+      new AgentManager({ logger, clients: { omp: client }, registry: agentStorage });
+    const makeService = (agentManager: AgentManager) =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger,
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+        now: () => now,
+      });
+    const manager = makeManager();
+    const service = makeService(manager);
+    await service.start();
+    onTestFinished(() => service.stop());
+    const { id } = await service.create({
+      prompt,
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "omp",
+          model: "first/shared",
+          cwd: tempDir,
+          sessionPolicy: "shared-agent",
+        },
+      },
+      runOnCreate: false,
+    });
+    const first = (await service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    await service.stop();
+    await manager.closeAgent(agentId);
+
+    queueSession("first");
+    const restartedManager = makeManager();
+    const restarted = makeService(restartedManager);
+    await restarted.start();
+    onTestFinished(() => restarted.stop());
+    const releaseState = Promise.withResolvers<void>();
+    onTestFinished(() => releaseState.resolve());
+    const prepare = vi.spyOn(
+      restartedManager as unknown as { settleOpenRewind: () => Promise<void> },
+      "settleOpenRewind",
+    );
+    prepare.mockImplementationOnce(async () => {
+      const resumed = runtime.latestSession();
+      if (replace) {
+        queueSession(compatible ? "first" : "second");
+        resumed.emit({
+          type: "process_exit",
+          error: "Synthetic idle OMP exit",
+          stopTimedOut: true,
+        });
+        return;
+      }
+      holdNextOmpStateRead(resumed, releaseState.promise);
+      resumed.state = { ...resumed.state, model: { provider: "second", id: "shared" } };
+      resumed.emit({ type: "model_changed" });
+    });
+
+    const result = (await restarted.runOnce(id)).runs.at(-1)!;
+    const prompts = runtime
+      .allSessions()
+      .slice(1)
+      .flatMap((session) => session.prompts);
+    expect(prompts.filter((sent) => sent.message === prompt)).toHaveLength(compatible ? 1 : 0);
+    expect(result).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    if (compatible) {
+      expect(result.status, result.error ?? "").toBe("succeeded");
+    } else {
+      expect(result.error).toMatch(/settings changed/);
+    }
+    if (replace) expect(runtime.allSessions()).toHaveLength(3);
+    releaseState.resolve();
+    await restartedManager.closeAgent(agentId);
+  });
 
   test("retained Pi schedules block a resumed fallback model", async () => {
     const { workspaceRegistry, createDirectoryWorkspace } =
