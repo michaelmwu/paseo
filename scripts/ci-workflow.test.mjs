@@ -434,7 +434,13 @@ test("Docker image installs the daemon closure traced from the lockfile tree", (
   const finalStage = stages.at(-1);
 
   assert.doesNotMatch(dockerfile, /npm install\b/, "no install resolves dependencies afresh");
-  assert.doesNotMatch(dockerfile, /npm pack\b|paseo-packs/, "no workspace tarballs");
+  // The personal Linux archive export is a separate build target.
+  const imageStages = stages.filter((stage) => !/\bAS source-pack$/.test(stage.split("\n", 1)[0]));
+  assert.doesNotMatch(
+    imageStages.join("\n"),
+    /npm pack\b|paseo-packs|\bsource-pack\b/,
+    "the image does not produce or consume workspace tarballs",
+  );
   assert.match(dockerfile, /^RUN .*\bnpm ci\b/m, "dependencies come from package-lock.json");
   assert.match(
     dockerfile,
