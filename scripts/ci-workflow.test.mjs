@@ -428,26 +428,104 @@ test("browser and desktop tests have exclusive, directory-owned suites", () => {
   ]);
 });
 
+function splitDockerStages(dockerfile) {
+  return dockerfile.split(/^[ \t]*FROM[ \t]+/im).slice(1);
+}
+
+function assertNoRuntimeWorkspaceTarballs(stages) {
+  assert.ok(stages.length, "Dockerfile has a final image stage");
+
+  const aliases = new Map();
+  const bases = stages.map((stage, index) => {
+    const header = stage.split("\n", 1)[0].trim();
+    const match = /^(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?$/i.exec(header);
+    assert.ok(match, `Expected a Docker FROM header: ${header}`);
+    const [, base, alias] = match;
+    if (alias) aliases.set(alias.toLowerCase(), index);
+    return base.toLowerCase();
+  });
+
+  // A build target feeds the final image only through a stage dependency.
+  const runtime = new Set([stages.length - 1]);
+  for (const index of runtime) {
+    const stage = stages[index];
+    const base = aliases.get(bases[index]);
+    if (base !== undefined) runtime.add(base);
+    for (const [, instruction, flags] of stage.matchAll(
+      /^[ \t]*(COPY|RUN)[ \t]+((?:--\S+[ \t]+)+)/gim,
+    )) {
+      for (const flag of flags.trim().split(/\s+/)) {
+        const from =
+          instruction.toUpperCase() === "COPY"
+            ? /^--from=(.+)$/.exec(flag)?.[1]
+            : /^--mount=(?:[^,]+,)*from=([^,]+)(?:,|$)/.exec(flag)?.[1];
+        if (!from) continue;
+        const dependency = /^\d+$/.test(from) ? Number(from) : aliases.get(from.toLowerCase());
+        if (dependency !== undefined && dependency < stages.length) runtime.add(dependency);
+      }
+    }
+    assert.doesNotMatch(
+      stage,
+      /npm pack\b|paseo-packs/,
+      "the image does not produce or consume workspace tarballs",
+    );
+  }
+}
+
+const dockerArchiveStages = [
+  "FROM scratch AS build",
+  "FROM build AS source-pack",
+  "RUN npm pack --pack-destination /tmp/paseo-packs",
+].join("\n");
+
+test("Docker runtime stage contract rejects numeric and named archive dependencies", () => {
+  for (const reference of ["1", "source-pack"]) {
+    const stages = splitDockerStages(`${dockerArchiveStages}
+FROM scratch
+COPY --from=${reference} /tmp/ /opt/paseo/archive-inputs/`);
+    assert.throws(() => assertNoRuntimeWorkspaceTarballs(stages), /workspace tarballs/);
+  }
+});
+
+test("Docker runtime stage contract detects packing in a lowercase FROM dependency", () => {
+  const stages = splitDockerStages(`${dockerArchiveStages}
+from build as archive-prep
+RUN npm pack
+FROM archive-prep AS closure
+FROM scratch
+COPY --from=closure /opt/paseo /opt/paseo`);
+  assert.throws(() => assertNoRuntimeWorkspaceTarballs(stages), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract rejects archive dependencies through a build mount", () => {
+  const stages = splitDockerStages(`${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,from=1,target=/archives cp -r /archives/tmp /archive-inputs`);
+  assert.throws(() => assertNoRuntimeWorkspaceTarballs(stages), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract allows separate archive output stages", () => {
+  const stages = splitDockerStages(`${dockerArchiveStages}
+FROM scratch AS archive-output
+COPY --from=source-pack /tmp/paseo-packs/ /
+FROM build`);
+  assertNoRuntimeWorkspaceTarballs(stages);
+});
+
 test("Docker image installs the daemon closure traced from the lockfile tree", () => {
-  const dockerfile = readFileSync(dockerfilePath, "utf8").replace(/\\\n/g, " ");
-  const stages = dockerfile.split(/^FROM /m).slice(1);
+  const dockerfile = readFileSync(dockerfilePath, "utf8").replace(/\\\r?\n/g, " ");
+  const stages = splitDockerStages(dockerfile);
   const finalStage = stages.at(-1);
 
   assert.doesNotMatch(dockerfile, /npm install\b/, "no install resolves dependencies afresh");
-  // The personal Linux archive export is a separate build target.
-  const imageStages = stages.filter((stage) => !/\bAS source-pack$/.test(stage.split("\n", 1)[0]));
-  assert.doesNotMatch(
-    imageStages.join("\n"),
-    /npm pack\b|paseo-packs|\bsource-pack\b/,
-    "the image does not produce or consume workspace tarballs",
-  );
+  assertNoRuntimeWorkspaceTarballs(stages);
   assert.match(dockerfile, /^RUN .*\bnpm ci\b/m, "dependencies come from package-lock.json");
   assert.match(
     dockerfile,
     /scripts\/trace-daemon\.mjs/,
     "the closure is traced like the Nix package",
   );
-  const closureStage = stages.find((stage) => /\bAS closure\b/.test(stage.split("\n", 1)[0]));
+  const closureStage = stages.find((stage) => /\bAS closure\b/i.test(stage.split("\n", 1)[0]));
   assert.ok(closureStage, "a closure stage assembles the runtime tree");
   assert.doesNotMatch(
     closureStage.split("\n", 1)[0],
