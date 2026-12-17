@@ -5324,8 +5324,36 @@ export class AgentManager {
     return prependHandoffAttachment(prompt, handoff.attachment);
   }
 
-  private validateForegroundPromptStart(promptStart?: ForegroundPromptStart): void {
-    promptStart?.validateBeforeStart?.();
+  private startPreparedForegroundTurn(
+    agent: ActiveManagedAgent,
+    pendingRun: PendingForegroundRun,
+    prompt: AgentPromptInput,
+    options?: AgentPromptSubmissionOptions,
+    promptStart?: ForegroundPromptStart,
+  ) {
+    const start = () => agent.session.startTurn(prompt, toProviderRunOptions(options));
+    const validate = promptStart?.validateBeforeStart;
+    if (!validate) return start();
+
+    // A settings mutation can be waiting for this pending run to settle.
+    if (this.lifecycleMutationTails.has(agent.id)) {
+      throw new Error(`Agent ${agent.id} has a settings mutation in progress`);
+    }
+    const validateStart = () => {
+      if (pendingRun.settled || this.agents.get(agent.id) !== agent) {
+        throw new Error(`Agent ${agent.id} became unavailable before the guarded run started`);
+      }
+      if (pendingRun.cancelRequested) throw new AgentTurnStartCanceledError();
+      options?.planReview?.signal.throwIfAborted();
+      validate();
+    };
+    return this.runLifecycleMutation(agent.id, async () => {
+      validateStart();
+      return agent.session.startTurn(prompt, {
+        ...toProviderRunOptions(options),
+        validateBeforeProviderPrompt: validateStart,
+      });
+    });
   }
 
   private trackPendingSubmittedPrompt(
@@ -5345,6 +5373,31 @@ export class AgentManager {
     }
   }
 
+  private queueRejectedGuardedStartControls(
+    agent: ActiveManagedAgent,
+    pendingRun: PendingForegroundRun,
+    promptStart: ForegroundPromptStart | undefined,
+  ): void {
+    if (!promptStart?.validateBeforeStart || this.agents.get(agent.id) !== agent) {
+      return;
+    }
+
+    // Queue before yielding to preserve provider event order, but wait for the
+    // rejected turn's terminal handling, which clears old pending permissions.
+    this.enqueueSessionQueueItem(agent.id, { kind: "barrier", wait: pendingRun.settledPromise });
+
+    // These updates belong to the session independently of the rejected prompt.
+    for (const event of pendingRun.stagedEvents.splice(0)) {
+      if (
+        event.type === "mode_changed" ||
+        event.type === "permission_requested" ||
+        event.type === "permission_resolved"
+      ) {
+        this.enqueueSessionEvent(agent.id, event);
+      }
+    }
+  }
+
   private async startPendingForegroundTurn(params: {
     agent: ActiveManagedAgent;
     agentId: string;
@@ -5360,7 +5413,6 @@ export class AgentManager {
     }
     let effectivePrompt = prompt;
     try {
-      this.validateForegroundPromptStart(promptStart);
       // A rewind still open from an earlier failure must settle before the conversation moves on.
       await this.settleOpenRewind(agent, { judge: false });
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
@@ -5413,6 +5465,7 @@ export class AgentManager {
         error: errorMsg,
         ...(error instanceof Error ? { cause: error } : {}),
       });
+      this.queueRejectedGuardedStartControls(agent, pendingRun, promptStart);
       try {
         // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
         await this.recordFailedForegroundPrompt(
@@ -5457,9 +5510,10 @@ export class AgentManager {
       pendingRun,
       prompt,
       options,
+      promptStart,
     }: Pick<
       Parameters<AgentManager["startPendingForegroundTurn"]>[0],
-      "agent" | "pendingRun" | "prompt" | "options"
+      "agent" | "pendingRun" | "prompt" | "options" | "promptStart"
     >,
     acceptancePrompt: AgentPromptInput,
   ) {
@@ -5470,7 +5524,13 @@ export class AgentManager {
       if (pendingRun.settled) return null;
       if (pendingRun.cancelRequested) throw new AgentTurnStartCanceledError();
       options?.planReview?.signal.throwIfAborted();
-      const result = await agent.session.startTurn(prompt, toProviderRunOptions(options));
+      const result = await this.startPreparedForegroundTurn(
+        agent,
+        pendingRun,
+        prompt,
+        options,
+        promptStart,
+      );
       if (this.messageAcceptanceStore)
         await this.persistMessageAcceptances({
           agentId: agent.id,
@@ -9865,7 +9925,9 @@ export class AgentManager {
     }
   }
 
-  private async resolveDefaultModelId(config: AgentSessionConfig): Promise<string | undefined> {
+  async resolveDefaultModelId(
+    config: Pick<AgentSessionConfig, "provider" | "cwd">,
+  ): Promise<string | undefined> {
     const client = this.clients.get(config.provider);
     if (!client) {
       return undefined;

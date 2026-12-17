@@ -1,4 +1,8 @@
-import { expect, test, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { describeHookWorkspace, validateBeforeResult, PluginHookHandlers } from "./index.js";
@@ -398,18 +402,37 @@ test("checkout-branch hooks preserve remoteRef across old hooks", async () => {
   ).resolves.toEqual({ ...oldRequest, branch: "other" });
 });
 
-test("checkout-branch hooks reject a branch-off baseRef", async () => {
-  const request = {
+test("checkout-branch hook invocation strips baseRef and preserves remoteRef", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "paseo-checkout-hook-"));
+  onTestFinished(() => rm(scratch, { recursive: true, force: true }));
+  const repoRoot = await realpath(scratch);
+  execFileSync("git", ["init", "--quiet", repoRoot]);
+  const input = {
     kind: "checkout-branch" as const,
-    repoRoot: "/repo",
-    sourceCheckout: "/repo",
+    repoRoot,
+    sourceCheckout: repoRoot,
     branch: "feature",
     slug: "feature",
-    path: "/work/feature",
+    path: join(repoRoot, "work", "feature"),
+    remoteRef: "refs/remotes/origin/feature",
   };
-  await expect(
-    validateBeforeResult("worktree.create.before", request, { ...request, baseRef: "main" }),
-  ).rejects.toThrow(/baseRef/);
+  const hooks = new PluginHookHandlers(() => {});
+  hooks.addHook("worktree.create.before", async ({ request }) => ({ ...request, baseRef: "main" }));
+  const downstream = vi.fn();
+  hooks.addHook("worktree.create.before", async ({ request }) => {
+    downstream(request);
+  });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => {
+    warn.mockRestore();
+  });
+  await expect(hooks.invoke("checkout", "worktree.create.before", input, paseo)).resolves.toEqual(
+    input,
+  );
+  expect(downstream).toHaveBeenCalledExactlyOnceWith(input);
+  expect(warn).toHaveBeenCalledWith(
+    "[Plugins] worktree.create.before (checkout-branch) ignored unknown fields: baseRef",
+  );
 });
 
 test("session-open instructions compose, survive old hooks, and are ignored for history", async () => {

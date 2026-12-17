@@ -2400,6 +2400,11 @@ describe("PiRpcAgentSession", () => {
       model: "kimi-coding/kimi-k3",
     });
     expect(session.describePersistence()?.metadata?.model).toBe("kimi-coding/kimi-k3");
+    expect(session.matchesConfiguredModel?.("9router/deepseek-v4-flash")).toBe(false);
+    expect(session.matchesConfiguredModel?.("other/kimi-k3")).toBe(false);
+    expect(session.matchesConfiguredModel?.("kimi-coding/kimi-k3")).toBe(true);
+    expect(session.matchesConfiguredModel?.("kimi-coding:kimi-k3")).toBe(true);
+    expect(session.matchesConfiguredModel?.("kimi-k3")).toBe(true);
   });
 
   test("resumes a session on the requested model when it differs from the session's", async () => {
@@ -4048,8 +4053,13 @@ describe("PiRpcAgentClient", () => {
     fakeSession.compactCompletion = compactionFinished.promise;
     const handler = session.tryHandleOutOfBand("/compact");
     const compaction = handler!.run({ emit: () => {} });
-    const { turnId } = await session.startTurn("continue after compaction");
+    fakeSession.holdNextPrompt();
+    const starting = session.startTurn("continue after compaction");
+    const onSettled = vi.fn();
+    void starting.then(onSettled, onSettled);
     await flushTurnScheduling();
+    expect(fakeSession.compactRequests).toEqual([{}]);
+    expect(fakeSession.prompts).toEqual([]);
 
     // A session_compact handler calling pi.sendMessage() while Pi is idle appends the message
     // before Pi answers the compact request.
@@ -4057,12 +4067,17 @@ describe("PiRpcAgentClient", () => {
       type: "message_end",
       message: { role: "custom", display: false, content: [{ type: "text", text: "Context" }] },
     });
+    expect(events.turnLifecycleEvents()).toEqual([]);
+    expect(onSettled).not.toHaveBeenCalled();
     compactionFinished.resolve();
     await compaction;
     await flushTurnScheduling();
     expect(fakeSession.prompts).toEqual([{ message: "continue after compaction", imageCount: 0 }]);
     expect(events.turnLifecycleEvents()).toEqual([]);
 
+    expect(onSettled).not.toHaveBeenCalled();
+    await fakeSession.answerHeldPrompt();
+    const { turnId } = await starting;
     fakeSession.finishTurn();
     expect(await events.nextTurnCompletion()).toMatchObject({ type: "turn_completed", turnId });
   });
