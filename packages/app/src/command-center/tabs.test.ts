@@ -17,10 +17,24 @@ function walk(available: readonly CommandCenterTab[], direction: "next" | "previ
 }
 
 describe("command center tabs", () => {
-  it("walks All, Workspaces, Archived, Actions and wraps in both directions", () => {
-    expect(TABS).toEqual(["all", "workspaces", "archived", "actions"]);
-    expect(walk(TABS, "next")).toEqual(["all", "workspaces", "archived", "actions", "all"]);
-    expect(walk(TABS, "previous")).toEqual(["all", "actions", "archived", "workspaces", "all"]);
+  it("walks All, Workspaces, Archived, Messages, Actions and wraps in both directions", () => {
+    expect(TABS).toEqual(["all", "workspaces", "archived", "messages", "actions"]);
+    expect(walk(TABS, "next")).toEqual([
+      "all",
+      "workspaces",
+      "archived",
+      "messages",
+      "actions",
+      "all",
+    ]);
+    expect(walk(TABS, "previous")).toEqual([
+      "all",
+      "actions",
+      "messages",
+      "archived",
+      "workspaces",
+      "all",
+    ]);
   });
 
   it("opens a requested tab only when it is on offer", () => {

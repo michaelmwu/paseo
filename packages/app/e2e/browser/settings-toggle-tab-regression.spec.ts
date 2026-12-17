@@ -299,7 +299,7 @@ async function sendDraftWithShortcut(
   await composer.fill(draft);
   await composer.press(shortcut);
   await expect(composer).toHaveValue("");
-  await expect(page.getByText(draft, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("user-message").getByText(draft, { exact: true })).toBeVisible();
 }
 
 test("send shortcut selection persists and controls the composer", async ({ page }, testInfo) => {

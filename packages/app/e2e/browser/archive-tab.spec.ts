@@ -9,6 +9,7 @@ import {
   closeActiveAgentWithShortcut,
   archiveAgentFromDaemon,
   createIdleAgent,
+  createMockIdleAgent,
   expectWorkspaceArchiveOutcome,
   expectWorkspaceTabHidden,
   fetchAgentArchivedAt,
@@ -149,12 +150,12 @@ test.describe("Archive tab reconciliation", () => {
   });
 
   test("opening an archived agent navigates without unarchiving it", async ({ page }) => {
-    const archived = await createIdleAgent(client, {
+    const archived = await createMockIdleAgent(client, {
       cwd: tempRepo.path,
       workspaceId,
       title: `unarchive-archived-${randomUUID().slice(0, 8)}`,
     });
-    const surviving = await createIdleAgent(client, {
+    const surviving = await createMockIdleAgent(client, {
       cwd: tempRepo.path,
       workspaceId,
       title: `unarchive-control-${randomUUID().slice(0, 8)}`,
