@@ -22,7 +22,7 @@ import type {
   AgentSessionConfig,
   AgentStreamEvent,
 } from "../agent/agent-sdk-types.js";
-import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
+import { createTestAgentClient, createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import type { ProviderSnapshotManager } from "../agent/provider-snapshot-manager.js";
 import { createWorkspaceProvisioningService } from "../session/workspace-provisioning/workspace-provisioning-service.js";
@@ -122,12 +122,16 @@ function legacyRetainedSettingsKey(agent: ManagedAgent): string {
     .digest("hex");
 }
 
-function mockCanonicalRuntimeModel(client: AgentClient, isResolved: () => boolean) {
+function mockCanonicalRuntimeModel(
+  client: AgentClient,
+  isResolved: () => boolean,
+  model = "canonical-model",
+) {
   const withCanonicalModel = (session: AgentSession) => {
     const getRuntimeInfo = session.getRuntimeInfo.bind(session);
     vi.spyOn(session, "getRuntimeInfo").mockImplementation(async () => {
       const info = await getRuntimeInfo();
-      return isResolved() ? { ...info, model: "canonical-model" } : info;
+      return isResolved() ? { ...info, model } : info;
     });
     return session;
   };
@@ -1684,6 +1688,107 @@ describe("ScheduleService", () => {
     expect(changedMode.error).toMatch(/settings changed/);
     expect(providerStarts).toBe(1);
     expect(completedTurns).toBe(3);
+  });
+
+  test("retains a qualified OMP alias after catalog drift", async () => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const savedModel = "openrouter:chosen";
+    const runtimeModel = "openrouter/chosen";
+    let catalogModel = savedModel;
+    let liveModel = runtimeModel;
+    const onStartTurn = vi.fn();
+    const client = createTestAgentClient("omp", { onStartTurn });
+    mockCanonicalRuntimeModel(client, () => true, runtimeModel);
+    vi.spyOn(client, "fetchCatalog").mockImplementation(async () => ({
+      models: [{ id: catalogModel, label: catalogModel }],
+      modes: [],
+    }));
+    const resumeSession = client.resumeSession.bind(client);
+    client.resumeSession = async (...args) => {
+      const session = await resumeSession(...args);
+      session.matchesConfiguredModel = (model) =>
+        model === savedModel && liveModel === runtimeModel;
+      return session;
+    };
+    const makeManager = () =>
+      new AgentManager({
+        logger: createTestLogger(),
+        clients: { omp: client },
+        registry: agentStorage,
+      });
+    const makeService = (agentManager: AgentManager) =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger: createTestLogger(),
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (id) => workspaceRegistry.get(id),
+        now: () => now,
+      });
+    const manager = makeManager();
+    const service = makeService(manager);
+    await service.start();
+    onTestFinished(() => service.stop());
+    const { id } = await service.create({
+      prompt: "Review synthetic project status",
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: { provider: "omp", cwd: tempDir, modeId: "default", sessionPolicy: "shared-agent" },
+      },
+      runOnCreate: false,
+    });
+    const first = (await service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    const agent = manager.getAgent(agentId)!;
+    expect(agent.config.model).toBe(savedModel);
+    expect(agent.runtimeInfo?.model).toBe(runtimeModel);
+    const legacyKey = legacyRetainedSettingsKey(agent);
+    await service.stop();
+    await manager.closeAgent(agentId);
+
+    const store = new ScheduleStore(join(tempDir, "schedules"), createTestLogger());
+    await store.update(id, (record) => ({
+      ...record,
+      retainedSession: { ...record.retainedSession!, runtimeKey: legacyKey },
+    }));
+    catalogModel = "openrouter:new-default";
+    onStartTurn.mockClear();
+    const restartedManager = makeManager();
+    const restarted = makeService(restartedManager);
+    await restarted.start();
+    onTestFinished(() => restarted.stop());
+    const run = async () => (await restarted.runOnce(id)).runs.at(-1)!;
+
+    liveModel = "other-provider/chosen";
+    expect((await run()).error).toMatch(/settings changed/);
+    expect(onStartTurn).toHaveBeenCalledTimes(0);
+    expect((await store.get(id))?.retainedSession?.runtimeKey).toBe(legacyKey);
+
+    liveModel = runtimeModel;
+    const upgraded = await run();
+    expect(upgraded.status, upgraded.error ?? "").toBe("succeeded");
+    expect(upgraded).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+    expect((await store.get(id))?.retainedSession?.runtimeKey).toMatch(/^v2:/);
+
+    liveModel = "openrouter/different-model";
+    expect((await run()).error).toMatch(/settings changed/);
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+    liveModel = runtimeModel;
+    await restartedManager.setAgentMode(agentId, "bypassPermissions");
+    expect((await run()).error).toMatch(/settings changed/);
+    expect(onStartTurn).toHaveBeenCalledTimes(1);
+
+    await restartedManager.setAgentMode(agentId, "default");
+    const recovered = await run();
+    expect(recovered.status, recovered.error ?? "").toBe("succeeded");
+    expect(recovered).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(onStartTurn).toHaveBeenCalledTimes(2);
   });
 
   test("an uncertain provisioning failure requires an explicit reset", async () => {
