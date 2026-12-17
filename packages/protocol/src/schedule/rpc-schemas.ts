@@ -84,6 +84,8 @@ const ScheduleUpdateNewAgentConfigSchema = z.object({
   model: z.string().trim().min(1).nullable().optional(),
   modeId: z.string().trim().min(1).nullable().optional(),
   thinkingOptionId: z.string().trim().min(1).nullable().optional(),
+  workspaceId: z.string().trim().min(1).nullable().optional(),
+  agentId: z.guid().nullable().optional(),
   sessionPolicy: ScheduleSessionPolicySchema.optional(),
   archiveOnFinish: z.boolean().optional(),
   isolation: z.enum(["local", "worktree"]).optional(),
