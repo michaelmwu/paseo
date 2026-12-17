@@ -478,7 +478,7 @@ function assertDockerRuntimeClosure(dockerfile) {
       for (const flag of flags.trim().split(/\s+/)) {
         const from =
           instruction.toUpperCase() === "COPY"
-            ? /^--from=(.+)$/.exec(flag)?.[1]
+            ? /^--from=(.+)$/.exec(flag)?.[1].replace(/^(["'])(.+)\1$/, "$2")
             : /^--mount=(?:[^,]+,)*from=([^,]+)(?:,|$)/.exec(flag)?.[1];
         if (!from) continue;
         const dependency = /^\d+$/.test(from) ? Number(from) : aliases.get(from.toLowerCase());
@@ -532,6 +532,15 @@ FROM scratch AS archive-output
 COPY --from=source-pack /tmp/paseo-packs/ /
 FROM build`;
   assertDockerRuntimeClosure(dockerfile);
+});
+
+test("Docker runtime stage contract follows quoted COPY references", () => {
+  for (const reference of ['"source-pack"', '"1"']) {
+    const dockerfile = `${dockerArchiveStages}
+FROM scratch
+COPY --from=${reference} /tmp/ /opt/paseo/archive-inputs/`;
+    assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+  }
 });
 
 test("Docker review fixture rejects heredocs before their contents can split stages", () => {
