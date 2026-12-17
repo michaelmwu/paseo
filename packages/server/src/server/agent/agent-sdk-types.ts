@@ -899,8 +899,8 @@ export interface AgentSession {
   subscribe(callback: (event: AgentStreamEvent) => void): () => void;
   streamHistory(): AsyncGenerator<AgentStreamEvent>;
   getRuntimeInfo(): Promise<AgentRuntimeInfo>;
-  /** Compare an explicit selection against live provider state without starting a turn. */
-  matchesConfiguredModel?(modelId: string): boolean;
+  /** Compare an explicit selection against live provider state. Undefined means the live model is unavailable. */
+  matchesConfiguredModel?(modelId: string): boolean | undefined;
   /** Compare the observed mode synchronously at guarded dispatch. */
   matchesObservedMode?(modeId: string | null): boolean;
   getAvailableModes(): Promise<AgentMode[]>;
