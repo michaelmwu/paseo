@@ -430,12 +430,16 @@ test("browser and desktop tests have exclusive, directory-owned suites", () => {
 
 function assertDockerRuntimeClosure(dockerfile) {
   // Full-line comments do not end a continued Docker instruction.
-  const source = dockerfile.replace(/^[ \t]*#.*(?:\r?\n|$)/gm, "").replace(/\\\r?\n/g, " ");
-  assert.doesNotMatch(
-    source,
-    /^[ \t]*(?:ADD|COPY|RUN)[ \t]+[^\r\n]*<</im,
-    "Docker closure contract: heredoc instructions are unsupported",
-  );
+  const source = dockerfile.replace(/^[ \t]*#.*(?:\r?\n|$)/gm, "").replace(/\\\r?\n/g, "");
+  for (const [instruction] of source.matchAll(/^[ \t]*(?:ADD|COPY|RUN)[ \t]+[^\r\n]*/gim)) {
+    // Keep a placeholder so quoted delimiters still count after a heredoc operator.
+    const unquoted = instruction.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, "quoted");
+    assert.doesNotMatch(
+      unquoted,
+      /(?:^|[\s;&|()])\d*<<-?(?!<)[ \t]*[^\s<]/,
+      "Docker closure contract: heredoc instructions are unsupported",
+    );
+  }
   assert.doesNotMatch(
     source,
     /^[ \t]*ONBUILD[ \t]+/im,
@@ -476,11 +480,12 @@ function assertDockerRuntimeClosure(dockerfile) {
       /^[ \t]*(COPY|RUN)[ \t]+((?:--\S+[ \t]+)+)/gim,
     )) {
       for (const flag of flags.trim().split(/\s+/)) {
-        const from =
+        const rawFrom =
           instruction.toUpperCase() === "COPY"
-            ? /^--from=(.+)$/.exec(flag)?.[1].replace(/^(["'])(.+)\1$/, "$2")
+            ? /^--from=(.+)$/.exec(flag)?.[1]
             : /^--mount=(?:[^,]+,)*from=([^,]+)(?:,|$)/.exec(flag)?.[1];
-        if (!from) continue;
+        if (!rawFrom) continue;
+        const from = rawFrom.replace(/^(["'])(.+)\1$/, "$2");
         const dependency = /^\d+$/.test(from) ? Number(from) : aliases.get(from.toLowerCase());
         if (dependency !== undefined && dependency < stages.length) runtime.add(dependency);
       }
@@ -541,6 +546,39 @@ FROM scratch
 COPY --from=${reference} /tmp/ /opt/paseo/archive-inputs/`;
     assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
   }
+});
+
+test("Docker runtime stage contract follows quoted mount sources", () => {
+  for (const reference of ['"source-pack"', '"1"']) {
+    const dockerfile = `${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,from=${reference},target=/archives cp -r /archives/tmp /archive-inputs`;
+    assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+  }
+});
+
+test("Docker runtime stage contract joins a stage alias across continued lines", () => {
+  const dockerfile = [
+    dockerArchiveStages,
+    "FROM scratch",
+    "COPY --from=source-\\",
+    "pack /tmp/ /opt/paseo/archive-inputs/",
+  ].join("\n");
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract distinguishes quoted text from heredocs", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM build AS archive-output
+RUN printf '%s\\n' 'x<<y'
+FROM build`;
+  assertDockerRuntimeClosure(dockerfile);
+  const heredoc = `${dockerArchiveStages}
+FROM build
+RUN cat <<'EOF'
+FROM scratch
+EOF`;
+  assert.throws(() => assertDockerRuntimeClosure(heredoc), /heredoc instructions are unsupported/);
 });
 
 test("Docker image installs the daemon closure traced from the lockfile tree", () => {
