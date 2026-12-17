@@ -1,9 +1,26 @@
+import type { AgentDirectoryEntry } from "@/types/agent-directory";
 import type { ProjectSummary } from "@/utils/projects";
 import { shortenPath } from "@/utils/shorten-path";
 
 export const PROJECT_OPTION_PREFIX = "project:";
 
+export interface ScheduleAgentOption {
+  id: string;
+  value: string;
+  label: string;
+  description: string;
+  provider: string;
+}
+export interface ScheduleWorkspaceOption {
+  id: string;
+  value: string;
+  label: string;
+  description: string;
+  agents: ScheduleAgentOption[];
+}
+
 export interface ScheduleProjectTarget {
+  workspaces?: ScheduleWorkspaceOption[];
   optionId: string;
   serverId: string;
   serverName: string;
@@ -24,8 +41,26 @@ export function buildProjectOptionId(serverId: string, projectViewKey: string): 
  */
 export function buildScheduleProjectTargets(
   projects: readonly ProjectSummary[],
+  agents?: readonly Pick<
+    AgentDirectoryEntry,
+    "id" | "workspaceId" | "serverId" | "title" | "archivedAt" | "provider"
+  >[],
 ): ScheduleProjectTarget[] {
   const targets: ScheduleProjectTarget[] = [];
+  const byWorkspace = new Map<string, ScheduleAgentOption[]>();
+  for (const agent of agents ?? []) {
+    if (agent.archivedAt || !agent.workspaceId) continue;
+    const key = JSON.stringify([agent.serverId, agent.workspaceId]);
+    const list = byWorkspace.get(key) ?? [];
+    list.push({
+      id: agent.id,
+      value: agent.id,
+      label: agent.title?.trim() || "Untitled agent",
+      description: agent.provider + " · " + agent.id.slice(0, 8),
+      provider: agent.provider,
+    });
+    byWorkspace.set(key, list);
+  }
   for (const project of projects) {
     for (const host of project.hosts) {
       const cwd = host.repoRoot.trim();
@@ -33,6 +68,17 @@ export function buildScheduleProjectTargets(
         continue;
       }
       targets.push({
+        workspaces:
+          agents &&
+          host.workspaces
+            .filter((w) => !w.archivingAt)
+            .map((w) => ({
+              id: w.id,
+              value: w.id,
+              label: w.title?.trim() || w.name,
+              description: [w.currentBranch, w.id].filter(Boolean).join(" · "),
+              agents: byWorkspace.get(JSON.stringify([host.serverId, w.id])) ?? [],
+            })),
         optionId: buildProjectOptionId(host.serverId, project.viewKey),
         serverId: host.serverId,
         serverName: host.serverName,

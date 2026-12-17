@@ -2791,6 +2791,7 @@ export class VoiceAssistantWebSocketServer {
         checkoutRefresh: true,
         // COMPAT(scheduleSessionReuse): added after v0.21.5, remove when the host floor supports it.
         scheduleSessionReuse: true,
+        scheduleExistingTargets: true,
         // COMPAT(workspaceMultiplicity): added in v0.1.97, drop the gate when floor >= v0.1.97
         workspaceMultiplicity: true,
         // COMPAT(projectRemove): added in v0.1.97, drop the gate when floor >= v0.1.97.

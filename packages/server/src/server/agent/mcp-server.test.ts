@@ -7270,6 +7270,43 @@ describe("update_schedule MCP tool", () => {
     } as unknown as ScheduleService;
   }
 
+  it("passes selected schedule targets through create and clears them on update", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    const createOrReplace = vi.fn(async (input: CreateScheduleInput) =>
+      createStoredSchedule(input),
+    );
+    const update = vi.fn(async (_input: UpdateScheduleInput) => makeStoredSchedule());
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      scheduleService: Object.assign(scheduleServiceWithUpdate(update), { createOrReplace }),
+      logger,
+    });
+    const selection = {
+      sessionPolicy: "shared-agent",
+      workspaceId: "wks_review",
+      agentId: "11111111-1111-4111-8111-111111111111",
+    };
+    await invokeToolWithParsedInput(registeredTool(server, "create_schedule"), {
+      prompt: "review",
+      cron: "0 9 * * *",
+      provider: "claude",
+      cwd: "/repo",
+      ...selection,
+    });
+    expect(createOrReplace.mock.calls[0]?.[0].target).toMatchObject({
+      type: "new-agent",
+      config: selection,
+    });
+    const patch = { sessionPolicy: "shared-workspace", workspaceId: null, agentId: null };
+    await invokeToolWithParsedInput(registeredTool(server, "update_schedule"), {
+      id: "schedule-1",
+      ...patch,
+    });
+    expect(update).toHaveBeenCalledWith({ id: "schedule-1", newAgentConfig: patch });
+  });
+
   it("calls scheduleService.update with correct input", async () => {
     const { agentManager, agentStorage } = createTestDeps();
     const stored = makeStoredSchedule();

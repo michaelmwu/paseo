@@ -1250,6 +1250,108 @@ describe("ScheduleService", () => {
     expect(await workspaceRegistry.listAll()).toEqual([]);
   });
 
+  test("pins a workspace and an optional existing agent without replacing archived selections", async () => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const makeManager = () =>
+      new AgentManager({
+        logger: createTestLogger(),
+        clients: createTestAgentClients(),
+        registry: agentStorage,
+      });
+    const makeService = (manager: AgentManager) =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger: createTestLogger(),
+        agentManager: manager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        getWorkspace: (id) => workspaceRegistry.get(id),
+        getProjectRoot: async () => tempDir,
+        createDirectoryWorkspace,
+        now: () => now,
+      });
+    let manager = makeManager();
+    let service = makeService(manager);
+    await service.start();
+    onTestFinished(() => service.stop());
+    const workspace = await createDirectoryWorkspace({
+      cwd: tempDir,
+      firstAgentContext: { prompt: "Review" },
+    });
+    const workspaceId = workspace.workspaceId;
+    const created = await service.create({
+      prompt: "Review",
+      cadence: { type: "every", everyMs: 60000 },
+      runOnCreate: false,
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "claude",
+          model: "test-model",
+          cwd: tempDir,
+          workspaceId,
+          sessionPolicy: "shared-workspace",
+        },
+      },
+    });
+    const id = created.id;
+    expect(await service.isWorkspaceRetained(workspaceId)).toBe(true);
+    const run = async () => (await service.runOnce(id)).runs.at(-1)!;
+    const first = await run();
+    expect(first, first.error ?? "").toMatchObject({ workspaceId, status: "succeeded" });
+    const agentId = first.agentId!;
+    const second = await run();
+    expect(second).toMatchObject({ workspaceId, status: "succeeded" });
+    expect(second.agentId).not.toBe(agentId);
+    await expect(service.update({ id, newAgentConfig: { cwd: "/other" } })).rejects.toThrow(
+      /project/,
+    );
+    await expect(service.update({ id, newAgentConfig: { agentId } })).rejects.toThrow(
+      /shared-agent/,
+    );
+    const other = await createDirectoryWorkspace({
+      cwd: tempDir,
+      firstAgentContext: { prompt: "Other" },
+    });
+    await expect(
+      service.update({
+        id,
+        newAgentConfig: { workspaceId: other.workspaceId, sessionPolicy: "shared-agent", agentId },
+      }),
+    ).rejects.toThrow(/outside the selected workspace/);
+    await service.update({ id, newAgentConfig: { sessionPolicy: "shared-agent", agentId } });
+    const busy = vi.spyOn(manager, "hasInFlightRun").mockReturnValue(true);
+    expect((await run()).error).toMatch(/busy/);
+    busy.mockRestore();
+    expect(await run()).toMatchObject({ workspaceId, agentId, status: "succeeded" });
+    await manager.closeAgent(agentId);
+    await service.stop();
+    await manager.closeAgent(second.agentId!);
+    manager = makeManager();
+    service = makeService(manager);
+    await service.start();
+    expect(await run()).toMatchObject({ workspaceId, agentId, status: "succeeded" });
+    await manager.closeAgent(agentId);
+    const record = (await agentStorage.get(agentId))!;
+    await agentStorage.upsert({ ...record, archivedAt: now.toISOString() });
+    expect((await run()).error).toMatch(/Selected agent/);
+    await service.update({ id, newAgentConfig: { agentId: null } });
+    const replacement = await run();
+    expect(replacement).toMatchObject({ workspaceId, status: "succeeded" });
+    expect(replacement.agentId).not.toBe(agentId);
+    expect(await run()).toMatchObject({
+      workspaceId,
+      agentId: replacement.agentId,
+      status: "succeeded",
+    });
+    await workspaceRegistry.archive(workspaceId, now.toISOString());
+    expect((await run()).error).toMatch(/Selected workspace/);
+    expect(await workspaceRegistry.listAll()).toHaveLength(2);
+    await service.update({ id, newAgentConfig: { workspaceId: null, sessionPolicy: "fresh" } });
+    expect(await service.isWorkspaceRetained(workspaceId)).toBe(false);
+  });
+
   test.each(["shared-workspace", "shared-agent"] as const)(
     "%s retains its owned workspace through restart and handles collisions and edits",
     async (sessionPolicy) => {

@@ -210,6 +210,57 @@ describe("schedule form model", () => {
     expect(form.getState().submitSessionPolicy).toBe("shared-workspace");
   });
 
+  it("requires scoped selections, hydrates fixed targets and clears stale IDs", () => {
+    const schedule = scheduleOnHost({
+      serverId: "host-a",
+      serverName: "Host A",
+      cwd: "/repo/a",
+      model: "model-a",
+    });
+    if (schedule.target.type !== "new-agent") throw new Error("Expected agent config");
+    Object.assign(schedule.target.config, {
+      workspaceId: "w",
+      agentId: "a",
+      sessionPolicy: "shared-agent",
+    });
+    const project = {
+      ...PROJECT_TARGETS[0]!,
+      workspaces: [
+        {
+          id: "w",
+          value: "w",
+          label: "Review",
+          description: "main",
+          agents: [{ id: "a", value: "a", label: "Report", description: "mock", provider: "mock" }],
+        },
+      ],
+    };
+    const form = openWithHosts({
+      mode: "edit",
+      schedule,
+      hosts: [{ ...HOSTS[0], supportsScheduleSessionReuse: true, supportsExistingTargets: true }],
+      defaults: { projectTargets: [project] },
+    });
+    expect(form.getState()).toMatchObject({
+      canSubmit: true,
+      disclosure: {
+        showModelField: false,
+        showIsolationField: false,
+        showArchiveOnFinishField: false,
+      },
+    });
+    form.applyProjectTargets([{ ...project, workspaces: [] }]);
+    expect(form.getState().canSubmit).toBe(false);
+    form.applyProjectTargets([project]);
+    form.setWorkspaceId("");
+    expect(form.getState()).toMatchObject({ agentId: null, canSubmit: false });
+    form.setWorkspaceId("w");
+    form.setAgentId("unknown");
+    expect(form.getState().canSubmit).toBe(false);
+    form.setSessionPolicy("fresh");
+    expect(form.getState()).toMatchObject({ agentId: null, workspaceId: null });
+  });
+
   it("keeps Ultra Code available in the schedule effort picker", () => {
     const model = "claude-opus-4-8";
     const form = open({
