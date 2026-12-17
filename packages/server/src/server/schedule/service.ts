@@ -12,6 +12,7 @@ import { ForegroundPromptStart } from "../agent/agent-run-state.js";
 import { startAgentRun, type AgentRunController } from "../agent/agent-prompt.js";
 import { resolveCreateAgentTitles } from "../agent/create-agent-title.js";
 import { type BoundCreateAgentCommand, formatProviderModel } from "../agent/create-agent/create.js";
+import { isProviderQualifiedOmpModel } from "../agent/providers/omp/agent.js";
 import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
 import type { CreatePaseoWorktreeWorkflowResult } from "../worktree-session.js";
 import { canonicalize, InvalidScheduleIdError, ScheduleStore } from "./store.js";
@@ -44,17 +45,48 @@ function settingsKey(value: unknown): string {
     .digest("hex");
 }
 
-function effectiveAgentSettingsKey(agent: ManagedAgent): string {
+function agentSettingsKey(agent: ManagedAgent, model: string | null): string {
   return settingsKey({
     provider: agent.provider,
     cwd: agent.cwd,
     mode: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null,
-    model: agent.runtimeInfo?.model ?? agent.config.model ?? null,
+    model,
     thinking: agent.runtimeInfo?.thinkingOptionId ?? agent.config.thinkingOptionId ?? null,
     options: agent.effectiveOptions ?? agent.config.providerOptions ?? {},
     toolPolicy: agent.config.toolPolicy ?? null,
   });
 }
+
+function usesResolvedOmpModel(agent: ManagedAgent): boolean {
+  return agent.provider === "omp" && !isProviderQualifiedOmpModel(agent.config.model);
+}
+
+function matchesQualifiedOmpAlias(agent: ManagedAgent): boolean {
+  // A qualified selection can be provider:model at creation and provider/model on resume.
+  const model = agent.config.model;
+  return (
+    agent.provider === "omp" &&
+    model !== undefined &&
+    /^[^/:]+:[^/]+$/.test(model) &&
+    model.replace(":", "/") === agent.runtimeInfo?.model &&
+    agent.session?.matchesConfiguredModel?.(model) === true
+  );
+}
+
+function effectiveAgentSettingsKey(agent: ManagedAgent): string | undefined {
+  const configuredModel = agent.config.model ?? null;
+  if (usesResolvedOmpModel(agent)) {
+    // An omitted or bare selection cannot identify the provider on resume.
+    const runtimeModel = agent.runtimeInfo?.model;
+    if (!runtimeModel || !isProviderQualifiedOmpModel(runtimeModel)) return undefined;
+    return `v3:${settingsKey({ configuredModel, runtimeKey: agentSettingsKey(agent, runtimeModel) })}`;
+  }
+  // Provider discovery can update runtimeInfo.model without changing the selection.
+  return `v2:${agentSettingsKey(agent, configuredModel)}`;
+}
+
+const RETAINED_SETTINGS_CHANGED =
+  "Schedule-owned agent settings changed. Restore its model and approval settings or archive the agent.";
 
 function retainsWorkspace(config: NewAgentConfig): boolean {
   return config.sessionPolicy === "shared-workspace" || config.sessionPolicy === "shared-agent";
@@ -288,6 +320,7 @@ type ScheduleAgentManager = Pick<
     AgentManager,
     | "createAgentFromRecord"
     | "getRegisteredProviderIds"
+    | "resolveDefaultModelId"
     | "getLatestTimelineItem"
     | "resumeAgentFromPersistence"
     | "runAgent"
@@ -1297,7 +1330,13 @@ export class ScheduleService {
       }
 
       const promptStart = retainWorkspace
-        ? await this.retainedPromptStart(schedule.id, workspace.workspaceId, agentId, runtimeKey)
+        ? await this.retainedPromptStart(
+            schedule.id,
+            workspace.workspaceId,
+            agentId,
+            config.model,
+            runtimeKey,
+          )
         : undefined;
       return await this.runScheduledAgent(agentId, schedule.prompt, promptStart);
     } finally {
@@ -1385,6 +1424,7 @@ export class ScheduleService {
     scheduleId: string,
     workspaceId: string,
     agentId: string,
+    configuredModel: string | undefined,
     runtimeKey?: string,
   ): Promise<ForegroundPromptStart> {
     const workspace = await this.getRetainedWorkspace(workspaceId);
@@ -1393,23 +1433,108 @@ export class ScheduleService {
     const record = await this.requireOwnedAgent(scheduleId, workspaceId, agentId);
     if (record.archivedAt) throw new Error("Schedule-owned agent was archived before dispatch");
     this.assertRetainedAgentIdle(agentId);
-    const validateSettings = () => {
-      const agent = this.agentManager.getAgent(agentId);
-      if (
-        !agent ||
-        agent.workspaceId !== workspaceId ||
-        effectiveAgentSettingsKey(agent) !== runtimeKey
-      ) {
-        throw new Error(
-          "Schedule-owned agent settings changed. Restore its model and approval settings or archive the agent.",
-        );
+    const agent = this.agentManager.getAgent(agentId);
+    if (!agent || agent.workspaceId !== workspaceId) throw new Error(RETAINED_SETTINGS_CHANGED);
+    const expectedKey = effectiveAgentSettingsKey(agent);
+    if (!expectedKey) throw new Error(RETAINED_SETTINGS_CHANGED);
+    const resolvedOmpModel = usesResolvedOmpModel(agent) ? agent.runtimeInfo?.model : undefined;
+    const expectedMode =
+      agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null;
+    const validateModel = (current: ManagedAgent) => {
+      const model = current.config.model;
+      if (model && current.session?.matchesConfiguredModel?.(model) === false) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
       }
-      if (this.agentManager.hasPendingPermissions(agentId)) {
+      if (
+        resolvedOmpModel &&
+        current.session?.matchesConfiguredModel?.(resolvedOmpModel) !== true
+      ) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+    };
+    validateModel(agent);
+    if (runtimeKey !== expectedKey) {
+      await this.upgradeRetainedSettingsKey({
+        scheduleId,
+        workspaceId,
+        agent,
+        configuredModel,
+        runtimeKey,
+        expectedKey,
+      });
+    }
+    const validateSettings = () => {
+      const currentAgent = this.agentManager.getAgent(agentId);
+      if (
+        !currentAgent ||
+        currentAgent.workspaceId !== workspaceId ||
+        effectiveAgentSettingsKey(currentAgent) !== expectedKey
+      ) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      validateModel(currentAgent);
+      // Provider updates can already be live while the manager holds their events
+      // behind the foreground-start boundary.
+      const session = currentAgent.session;
+      if (session?.matchesObservedMode?.(expectedMode) === false) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      if (
+        this.agentManager.hasPendingPermissions(agentId) ||
+        session?.getPendingPermissions().length
+      ) {
         throw new Error(`Schedule-owned agent ${agentId} is waiting for permission`);
       }
     };
     validateSettings();
     return new ForegroundPromptStart(agentId, undefined, undefined, validateSettings);
+  }
+
+  private async upgradeRetainedSettingsKey({
+    scheduleId,
+    workspaceId,
+    agent,
+    configuredModel,
+    runtimeKey,
+    expectedKey,
+  }: {
+    scheduleId: string;
+    workspaceId: string;
+    agent: ManagedAgent;
+    configuredModel: string | undefined;
+    runtimeKey: string | undefined;
+    expectedKey: string;
+  }): Promise<void> {
+    const model = agent.config.model ?? null;
+    const runtimeModel = agent.runtimeInfo?.model ?? model;
+    const legacyKey = agentSettingsKey(agent, runtimeModel);
+    const configuredKey = agentSettingsKey(agent, model);
+
+    const matchesSavedOmpAlias = matchesQualifiedOmpAlias(agent);
+    if (runtimeKey !== legacyKey && !(matchesSavedOmpAlias && runtimeKey === configuredKey)) {
+      throw new Error(RETAINED_SETTINGS_CHANGED);
+    }
+
+    // An exact legacy runtime hash already proves the qualified identity.
+    // An unqualified v2 key cannot match that hash and cannot be upgraded.
+    if (legacyKey !== configuredKey && !matchesSavedOmpAlias && !usesResolvedOmpModel(agent)) {
+      const selection = configuredModel?.trim();
+      const expectedModel =
+        selection && selection !== "default"
+          ? selection
+          : await this.agentManager.resolveDefaultModelId(agent);
+      if (model !== (expectedModel ?? null)) throw new Error(RETAINED_SETTINGS_CHANGED);
+    }
+    await this.updateRetainedSession(scheduleId, (session) => {
+      if (
+        session.agentId !== agent.id ||
+        session.workspaceId !== workspaceId ||
+        session.runtimeKey !== runtimeKey
+      ) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      return { ...session, runtimeKey: expectedKey };
+    });
   }
 
   private async requireOwnedAgent(scheduleId: string, workspaceId: string, agentId: string) {

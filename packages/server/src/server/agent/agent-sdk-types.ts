@@ -245,6 +245,8 @@ export interface PlanReviewTurn {
 }
 
 export interface AgentRunOptions {
+  /** Recheck guarded starts on providers that can replace their native runtime before submission. */
+  validateBeforeProviderPrompt?: () => void;
   planReview?: PlanReviewTurn;
   outputSchema?: unknown;
   resumeFrom?: AgentPersistenceHandle;
@@ -899,6 +901,10 @@ export interface AgentSession {
   subscribe(callback: (event: AgentStreamEvent) => void): () => void;
   streamHistory(): AsyncGenerator<AgentStreamEvent>;
   getRuntimeInfo(): Promise<AgentRuntimeInfo>;
+  /** Compare an explicit selection against live provider state. Undefined means the live model is unavailable. */
+  matchesConfiguredModel?(modelId: string): boolean | undefined;
+  /** Compare the observed mode synchronously at guarded dispatch. */
+  matchesObservedMode?(modeId: string | null): boolean;
   getAvailableModes(): Promise<AgentMode[]>;
   getCurrentMode(): Promise<string | null>;
   setMode(modeId: string): Promise<void | AgentProviderNotice>;
