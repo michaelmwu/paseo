@@ -1476,29 +1476,28 @@ export class ScheduleService {
     const model = agent.config.model ?? null;
     const runtimeModel = agent.runtimeInfo?.model ?? model;
     const legacyKey = agentSettingsKey(agent, runtimeModel);
-    if (runtimeKey !== legacyKey) throw new Error(RETAINED_SETTINGS_CHANGED);
+    const configuredKey = agentSettingsKey(agent, model);
 
-    // When the saved hash proves the configured selection, the current catalog and
-    // the pre-hook request are irrelevant. Only a runtime alias needs corroboration.
-    if (legacyKey !== agentSettingsKey(agent, model)) {
+    // A qualified OMP selection can be reported as provider:model at creation
+    // and provider/model on resume. Confirm the identity with the live session
+    // before accepting either legacy key without re-resolving the selection.
+    const matchesSavedOmpAlias =
+      agent.provider === "omp" &&
+      model !== null &&
+      /^[^/:]+:[^/]+$/.test(model) &&
+      model.replace(":", "/") === runtimeModel &&
+      agent.session?.matchesConfiguredModel?.(model) === true;
+    if (runtimeKey !== legacyKey && !(matchesSavedOmpAlias && runtimeKey === configuredKey)) {
+      throw new Error(RETAINED_SETTINGS_CHANGED);
+    }
+
+    if (legacyKey !== configuredKey && !matchesSavedOmpAlias) {
       const selection = configuredModel?.trim();
-      const usesDefault = !selection || selection === "default";
-      // OMP reports provider/model for a saved provider:model selection. A legacy
-      // key proving that qualified runtime ID survives a later catalog reorder.
-      const matchesSavedOmpAlias =
-        usesDefault &&
-        agent.provider === "omp" &&
-        model !== null &&
-        model.includes(":") &&
-        !model.includes("/") &&
-        model.replace(":", "/") === runtimeModel &&
-        agent.session?.matchesConfiguredModel?.(model) === true;
-      if (!matchesSavedOmpAlias) {
-        const expectedModel = usesDefault
-          ? await this.agentManager.resolveDefaultModelId(agent)
-          : selection;
-        if (model !== (expectedModel ?? null)) throw new Error(RETAINED_SETTINGS_CHANGED);
-      }
+      const expectedModel =
+        selection && selection !== "default"
+          ? selection
+          : await this.agentManager.resolveDefaultModelId(agent);
+      if (model !== (expectedModel ?? null)) throw new Error(RETAINED_SETTINGS_CHANGED);
     }
     await this.updateRetainedSession(scheduleId, (session) => {
       if (
