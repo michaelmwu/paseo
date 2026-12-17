@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
 import { AgentManager, type ManagedAgent } from "../agent/agent-manager.js";
 import { AgentStorage } from "../agent/agent-storage.js";
+import { PiRpcAgentClient } from "../agent/providers/pi/agent.js";
+import type { PiModel } from "../agent/providers/pi/rpc-types.js";
+import { FakePi } from "../agent/providers/pi/test-utils/fake-pi.js";
 import { createAgentCommand } from "../agent/create-agent/create.js";
 import type {
   AgentCapabilityFlags,
@@ -143,6 +146,20 @@ function mockCanonicalRuntimeModel(
   vi.spyOn(client, "resumeSession").mockImplementation(async (...args) =>
     withCanonicalModel(await resumeSession(...args)),
   );
+}
+
+function createRetainedSchedulePiRuntime({ model, prompt }: { model: PiModel; prompt: string }) {
+  const runtime = new FakePi();
+  runtime.queueSessionSetup((session) => {
+    session.state = { ...session.state, model };
+    const sendPrompt = session.prompt.bind(session);
+    vi.spyOn(session, "prompt").mockImplementation(async (...args) => {
+      const ack = await sendPrompt(...args);
+      if (args[0] === prompt) setImmediate(() => session.finishTurn());
+      return ack;
+    });
+  });
+  return runtime;
 }
 
 let workspaceArchiveInProgress = false;
@@ -1822,6 +1839,83 @@ describe("ScheduleService", () => {
     expect(recovered.status, recovered.error ?? "").toBe("succeeded");
     expect(recovered).toMatchObject({ agentId, workspaceId: first.workspaceId });
     expect(onStartTurn).toHaveBeenCalledTimes(2);
+  });
+
+  test("retained Pi schedules block a resumed fallback model", async () => {
+    const { workspaceRegistry, createDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const savedModel = { provider: "fixture", id: "saved" };
+    const fallbackModel = { provider: "other", id: "saved" };
+    const prompt = "Review synthetic Pi project status";
+    const startService = async (runtime: FakePi) => {
+      const logger = createTestLogger();
+      const client = new PiRpcAgentClient({ logger, runtime });
+      vi.spyOn(client, "isAvailable").mockResolvedValue(true);
+      const agentManager = new AgentManager({
+        logger,
+        clients: { pi: client },
+        registry: agentStorage,
+      });
+      const service = createScheduleService({
+        paseoHome: tempDir,
+        logger,
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        createDirectoryWorkspace,
+        getWorkspace: (workspaceId) => workspaceRegistry.get(workspaceId),
+        now: () => now,
+      });
+      await service.start();
+      onTestFinished(() => service.stop());
+      return { agentManager, service };
+    };
+    const originalRuntime = createRetainedSchedulePiRuntime({ model: savedModel, prompt });
+    const original = await startService(originalRuntime);
+    const { id } = await original.service.create({
+      prompt,
+      cadence: { type: "every", everyMs: 60_000 },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "pi",
+          model: "fixture:saved",
+          cwd: tempDir,
+          sessionPolicy: "shared-agent",
+        },
+      },
+      runOnCreate: false,
+    });
+    const first = (await original.service.runOnce(id)).runs.at(-1)!;
+    expect(first.status, first.error ?? "").toBe("succeeded");
+    const agentId = first.agentId!;
+    const store = new ScheduleStore(join(tempDir, "schedules"), createTestLogger());
+    expect((await store.get(id))?.retainedSession?.runtimeKey).toMatch(/^v2:/);
+    await original.service.stop();
+    await original.agentManager.closeAgent(agentId);
+
+    const fallback = createRetainedSchedulePiRuntime({ model: fallbackModel, prompt });
+    fallback.removeModel("fixture/saved");
+    const resumed = await startService(fallback);
+    const blocked = (await resumed.service.runOnce(id)).runs.at(-1)!;
+    expect(resumed.agentManager.getAgent(agentId)?.runtimeInfo?.model).toBe("other/saved");
+    expect(resumed.agentManager.getAgent(agentId)?.config.model).toBe("fixture:saved");
+    expect(fallback.latestSession().prompts.filter((sent) => sent.message === prompt)).toHaveLength(
+      0,
+    );
+    expect(blocked.error).toMatch(/settings changed/);
+    await resumed.service.stop();
+    await resumed.agentManager.closeAgent(agentId);
+
+    const recoveredRuntime = createRetainedSchedulePiRuntime({ model: savedModel, prompt });
+    const recovered = await startService(recoveredRuntime);
+    const accepted = (await recovered.service.runOnce(id)).runs.at(-1)!;
+    expect(accepted.status, accepted.error ?? "").toBe("succeeded");
+    expect(accepted).toMatchObject({ agentId, workspaceId: first.workspaceId });
+    expect(
+      recoveredRuntime.latestSession().prompts.filter((sent) => sent.message === prompt),
+    ).toHaveLength(1);
+    await recovered.agentManager.closeAgent(agentId);
   });
 
   test("an uncertain provisioning failure requires an explicit reset", async () => {
