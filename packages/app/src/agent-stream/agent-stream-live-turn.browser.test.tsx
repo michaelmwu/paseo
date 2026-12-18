@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { View } from "react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PortalProvider } from "@gorhom/portal";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { AgentStreamView, type AgentStreamViewProps } from "@/agent-stream/view";
 import type { ToastApi } from "@/components/toast-host";
@@ -24,6 +24,7 @@ import {
   type ComposerSendClient,
   type MessageSubmissionWriter,
 } from "@/composer/actions";
+import { ComposerMessageSubmissionError } from "@/composer/submission/error";
 import { useSessionStore } from "@/stores/session-store";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
@@ -1048,7 +1049,11 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
     await deferred.dispatched;
     const rejection = new Error("transport disconnected");
     deferred.reject(rejection);
-    await expect(sendPromise).rejects.toBe(rejection);
+    const failure = await sendPromise.catch((error: unknown) => error);
+    assert(failure instanceof ComposerMessageSubmissionError);
+    expect(failure.clientMessageId).toBe(deferred.messageId());
+    expect(failure.message).toBe(rejection.message);
+    expect(failure.cause).toBe(rejection);
     renderFrame(baseProps(agentId, harness.getTail(), harness.getHead(), true));
     const afterRollback = measureRows();
     expect(afterRollback.footerTops).toHaveLength(1);

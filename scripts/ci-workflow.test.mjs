@@ -428,19 +428,306 @@ test("browser and desktop tests have exclusive, directory-owned suites", () => {
   ]);
 });
 
+function dockerHeredocs(instruction) {
+  if (!/^[ \t]*(?:ONBUILD[ \t]+)?(?:ADD|COPY|RUN)[ \t]+/i.test(instruction)) return [];
+  // Consume quoted arguments before looking for an unquoted heredoc operator.
+  const tokens =
+    /"(?:\\.|[^"\\])*"|'[^']*'|(?<![^\s;&|()])\d*<<(-?)[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s<>&|;()'"]+))/g;
+  return Array.from(instruction.matchAll(tokens))
+    .filter(([, stripTabs]) => stripTabs !== undefined)
+    .map(([, stripTabs, doubleQuoted, singleQuoted, bare]) => ({
+      stripTabs: stripTabs === "-",
+      delimiter: doubleQuoted ?? singleQuoted ?? bare,
+    }));
+}
+
+const dockerContinuation = /(?<!\\)\\[ \t]*$/;
+
+function dockerInstructions(dockerfile) {
+  const lines = dockerfile.split(/\r?\n/);
+  const instructions = [];
+  let continued = "";
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (/^[ \t]*(?:#|$)/.test(line)) continue;
+    if (dockerContinuation.test(line)) {
+      continued += line.replace(dockerContinuation, "");
+      continue;
+    }
+    const instruction = continued + line;
+    instructions.push(instruction);
+    continued = "";
+    for (const { stripTabs, delimiter } of dockerHeredocs(instruction)) {
+      // Heredoc bodies can contain text that resembles Docker instructions.
+      do {
+        index++;
+        assert.ok(index < lines.length, `Unterminated Docker heredoc: ${delimiter}`);
+      } while ((stripTabs ? lines[index].replace(/^\t+/, "") : lines[index]) !== delimiter);
+    }
+  }
+  assert.equal(continued, "", "Unterminated Docker instruction continuation");
+  return instructions.join("\n");
+}
+
+function assertDockerRuntimeClosure(dockerfile) {
+  const source = dockerInstructions(dockerfile);
+  const [preamble, ...stages] = source.split(/^[ \t]*FROM[ \t]+/im);
+  const defaults = new Map(
+    Array.from(preamble.matchAll(/^[ \t]*ARG[ \t]+(\w+)=([^\s]+)[ \t]*$/gim), ([, name, value]) => [
+      name,
+      value,
+    ]),
+  );
+  assert.ok(stages.length, "Dockerfile has a final image stage");
+
+  const aliases = new Map();
+  const bases = stages.map((stage, index) => {
+    const header = stage.split("\n", 1)[0].trim();
+    const match = /^(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?$/i.exec(header);
+    assert.ok(match, `Expected a Docker FROM header: ${header}`);
+    const [, base, alias] = match;
+    if (alias) aliases.set(alias.toLowerCase(), index);
+    const variable = /^\$(?:\{(\w+)\}|(\w+))$/.exec(base);
+    const resolved = variable ? defaults.get(variable[1] ?? variable[2]) : base;
+    assert.ok(
+      resolved && /^[\w./:@-]+$/.test(resolved),
+      `Docker closure contract: unsupported FROM base ${base}; use a literal or a global ARG with a literal default`,
+    );
+    return resolved.toLowerCase();
+  });
+
+  // A build target feeds the final image only through a stage dependency.
+  const runtime = new Set([stages.length - 1]);
+  for (const index of runtime) {
+    const stage = stages[index];
+    const instructions = stage.split("\n").slice(1);
+    assert.ok(
+      instructions.every((instruction) => dockerHeredocs(instruction).length === 0),
+      "Docker closure contract: heredoc instructions are unsupported in runtime stages",
+    );
+    assert.doesNotMatch(
+      stage,
+      /^[ \t]*ONBUILD[ \t]+/im,
+      "Docker closure contract: ONBUILD triggers are unsupported in runtime stages",
+    );
+    const base = aliases.get(bases[index]);
+    if (base !== undefined) runtime.add(base);
+    for (const line of instructions) {
+      const match = /^[ \t]*(COPY|RUN)[ \t]+(.*)$/i.exec(line);
+      if (!match) continue;
+      const [, instruction, argumentsText] = match;
+      const tokens = argumentsText.match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
+      for (const flag of tokens) {
+        if (!flag.startsWith("--")) break;
+        const mount = flag.startsWith("--mount=") ? flag.slice("--mount=".length) : "";
+        const rawFrom =
+          instruction.toUpperCase() === "COPY"
+            ? /^--from=(.+)$/.exec(flag)?.[1]
+            : mount
+                .match(/(?:[^,"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g)
+                ?.findLast((option) => option.slice(0, "from=".length).toLowerCase() === "from=")
+                ?.slice("from=".length);
+        if (!rawFrom) continue;
+        const from = rawFrom.replace(/^(["'])(.+)\1$/, "$2");
+        const dependency = /^[+-]?\d+$/.test(from) ? Number(from) : aliases.get(from.toLowerCase());
+        if (dependency !== undefined && dependency >= 0 && dependency < stages.length) {
+          runtime.add(dependency);
+        }
+      }
+    }
+    assert.doesNotMatch(
+      stage,
+      /npm pack\b|paseo-packs/,
+      "the image does not produce or consume workspace tarballs",
+    );
+  }
+  return { source, stages };
+}
+
+const dockerArchiveStages = [
+  "FROM scratch AS build",
+  "FROM build AS source-pack",
+  "RUN npm pack --pack-destination /tmp/paseo-packs",
+].join("\n");
+
+test("Docker runtime stage contract rejects numeric and named archive dependencies", () => {
+  for (const reference of ["1", "source-pack"]) {
+    const dockerfile = `${dockerArchiveStages}
+FROM scratch
+COPY --from=${reference} /tmp/ /opt/paseo/archive-inputs/`;
+    assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+  }
+});
+
+test("Docker runtime stage contract detects packing in a lowercase FROM dependency", () => {
+  const dockerfile = `${dockerArchiveStages}
+from build as archive-prep
+RUN npm pack
+FROM archive-prep AS closure
+FROM scratch
+COPY --from=closure /opt/paseo /opt/paseo`;
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract rejects archive dependencies through a build mount", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,from=1,target=/archives cp -r /archives/tmp /archive-inputs`;
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract allows separate archive output stages", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM scratch AS archive-output
+COPY --from=source-pack /tmp/paseo-packs/ /
+FROM build`;
+  assertDockerRuntimeClosure(dockerfile);
+});
+
+test("Docker runtime stage contract follows quoted COPY references", () => {
+  for (const reference of ['"source-pack"', '"1"']) {
+    const dockerfile = `${dockerArchiveStages}
+FROM scratch
+COPY --from=${reference} /tmp/ /opt/paseo/archive-inputs/`;
+    assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+  }
+});
+
+test("Docker runtime stage contract follows quoted mount sources", () => {
+  for (const reference of ['"source-pack"', '"1"']) {
+    const dockerfile = `${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,from=${reference},target=/archives cp -r /archives/tmp /archive-inputs`;
+    assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+  }
+});
+
+test("Docker runtime stage contract joins a stage alias across continued lines", () => {
+  const dockerfile = [
+    dockerArchiveStages,
+    "FROM scratch",
+    "COPY --from=source-\\",
+    "pack /tmp/ /opt/paseo/archive-inputs/",
+  ].join("\n");
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract distinguishes quoted text from heredocs", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM build AS archive-output
+RUN printf '%s\\n' 'x<<y'
+FROM build`;
+  assertDockerRuntimeClosure(dockerfile);
+  const heredoc = `${dockerArchiveStages}
+FROM build
+RUN cat <<'EOF'
+FROM scratch
+EOF`;
+  assert.throws(() => assertDockerRuntimeClosure(heredoc), /heredoc instructions are unsupported/);
+});
+
+test("Docker runtime stage contract follows mounts after quoted paths", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,target="/archive inputs, staged",from="source-pack" cp /archive-inputs /opt/paseo`;
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract joins aliases with whitespace after a continuation", () => {
+  const dockerfile = [
+    dockerArchiveStages,
+    "FROM scratch",
+    "COPY --from=source-\\ \t",
+    "pack /tmp/ /opt/paseo/archive-inputs/",
+  ].join("\n");
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract ignores heredocs and ONBUILD in detached export stages", () => {
+  const dockerfile = [
+    "FROM scratch AS build",
+    "FROM build AS source-pack",
+    "RUN <<-'ARCHIVE' <<OTHER",
+    "\tFROM scratch AS decoy",
+    "\tnpm pack",
+    "\tARCHIVE",
+    "FROM scratch AS another-decoy",
+    "OTHER",
+    "ONBUILD COPY --from=source-pack /tmp/ /archive-inputs/",
+    "FROM build",
+  ].join("\n");
+  assertDockerRuntimeClosure(dockerfile);
+  assert.throws(
+    () => assertDockerRuntimeClosure(dockerfile + "\nCOPY --from=source-pack /tmp/ /archives/"),
+    /heredoc instructions are unsupported/,
+  );
+  const onbuild = `${dockerArchiveStages}
+FROM build AS export-hook
+ONBUILD COPY --from=source-pack /tmp/ /archive-inputs/
+FROM build`;
+  assertDockerRuntimeClosure(onbuild);
+  assert.throws(
+    () => assertDockerRuntimeClosure(onbuild.replace(/FROM build$/, "FROM export-hook")),
+    /ONBUILD triggers are unsupported/,
+  );
+});
+
+function assertNoUnlockedDockerInstall(dockerfile) {
+  // Unlike stage traversal, this guard must also see detached heredoc bodies.
+  const source = dockerfile.replace(/(?<!\\)\\[ \t]*\r?\n/g, "");
+  assert.doesNotMatch(source, /npm install\b/, "no install resolves dependencies afresh");
+}
+
+test("Docker runtime stage contract follows the effective mount source", () => {
+  for (const options of ["FROM=source-pack", "from=build,from=source-pack"]) {
+    const dockerfile = `${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,${options},target=/archives cp /archives/input /input`;
+    assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+  }
+  assertDockerRuntimeClosure(`${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,from=source-pack,from=build,target=/build cp /build/input /input`);
+});
+
+test("Docker runtime stage contract keeps COPY separate after an escaped backslash", () => {
+  const dockerfile = [
+    dockerArchiveStages,
+    "FROM scratch",
+    "RUN echo \\\\",
+    "COPY --from=source-pack /tmp/ /archives/",
+  ].join("\n");
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract follows signed numeric COPY references", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM scratch
+COPY --from=+1 /tmp/ /archives/`;
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker install contract checks heredoc bodies in detached export stages", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM source-pack AS extra-export
+RUN <<'SETUP'
+npm install some-package
+SETUP
+FROM build`;
+  assert.throws(
+    () => assertNoUnlockedDockerInstall(dockerfile),
+    /no install resolves dependencies afresh/,
+  );
+});
+
 test("Docker image installs the daemon closure traced from the lockfile tree", () => {
-  const dockerfile = readFileSync(dockerfilePath, "utf8").replace(/\\\n/g, " ");
-  const stages = dockerfile.split(/^FROM /m).slice(1);
+  const dockerfile = readFileSync(dockerfilePath, "utf8");
+  assertNoUnlockedDockerInstall(dockerfile);
+  const { source, stages } = assertDockerRuntimeClosure(dockerfile);
   const finalStage = stages.at(-1);
 
-  assert.doesNotMatch(dockerfile, /npm install\b/, "no install resolves dependencies afresh");
-  assert.doesNotMatch(dockerfile, /npm pack\b|paseo-packs/, "no workspace tarballs");
-  assert.match(dockerfile, /^RUN .*\bnpm ci\b/m, "dependencies come from package-lock.json");
-  assert.match(
-    dockerfile,
-    /scripts\/trace-daemon\.mjs/,
-    "the closure is traced like the Nix package",
-  );
+  assert.match(source, /^RUN .*\bnpm ci\b/m, "dependencies come from package-lock.json");
+  assert.match(source, /scripts\/trace-daemon\.mjs/, "the closure is traced like the Nix package");
   const closureStage = stages.find((stage) => /\bAS closure\b/.test(stage.split("\n", 1)[0]));
   assert.ok(closureStage, "a closure stage assembles the runtime tree");
   assert.doesNotMatch(
