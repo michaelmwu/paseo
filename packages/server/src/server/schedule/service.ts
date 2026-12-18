@@ -12,6 +12,7 @@ import { ForegroundPromptStart } from "../agent/agent-run-state.js";
 import { startAgentRun, type AgentRunController } from "../agent/agent-prompt.js";
 import { resolveCreateAgentTitles } from "../agent/create-agent-title.js";
 import { type BoundCreateAgentCommand, formatProviderModel } from "../agent/create-agent/create.js";
+import { isProviderQualifiedOmpModel } from "../agent/providers/omp/agent.js";
 import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
 import type { CreatePaseoWorktreeWorkflowResult } from "../worktree-session.js";
 import { canonicalize, InvalidScheduleIdError, ScheduleStore } from "./store.js";
@@ -56,9 +57,32 @@ function agentSettingsKey(agent: ManagedAgent, model: string | null): string {
   });
 }
 
-function effectiveAgentSettingsKey(agent: ManagedAgent): string {
+function usesResolvedOmpModel(agent: ManagedAgent): boolean {
+  return agent.provider === "omp" && !isProviderQualifiedOmpModel(agent.config.model);
+}
+
+function matchesQualifiedOmpAlias(agent: ManagedAgent): boolean {
+  // A qualified selection can be provider:model at creation and provider/model on resume.
+  const model = agent.config.model;
+  return (
+    agent.provider === "omp" &&
+    model !== undefined &&
+    /^[^/:]+:[^/]+$/.test(model) &&
+    model.replace(":", "/") === agent.runtimeInfo?.model &&
+    agent.session?.matchesConfiguredModel?.(model) === true
+  );
+}
+
+function effectiveAgentSettingsKey(agent: ManagedAgent): string | undefined {
+  const configuredModel = agent.config.model ?? null;
+  if (usesResolvedOmpModel(agent)) {
+    // An omitted or bare selection cannot identify the provider on resume.
+    const runtimeModel = agent.runtimeInfo?.model;
+    if (!runtimeModel || !isProviderQualifiedOmpModel(runtimeModel)) return undefined;
+    return `v3:${settingsKey({ configuredModel, runtimeKey: agentSettingsKey(agent, runtimeModel) })}`;
+  }
   // Provider discovery can update runtimeInfo.model without changing the selection.
-  return `v2:${agentSettingsKey(agent, agent.config.model ?? null)}`;
+  return `v2:${agentSettingsKey(agent, configuredModel)}`;
 }
 
 const RETAINED_SETTINGS_CHANGED =
@@ -1511,9 +1535,19 @@ export class ScheduleService {
     const agent = this.agentManager.getAgent(agentId);
     if (!agent || agent.workspaceId !== workspaceId) throw new Error(RETAINED_SETTINGS_CHANGED);
     const expectedKey = effectiveAgentSettingsKey(agent);
+    if (!expectedKey) throw new Error(RETAINED_SETTINGS_CHANGED);
+    const resolvedOmpModel = usesResolvedOmpModel(agent) ? agent.runtimeInfo?.model : undefined;
+    const expectedMode =
+      agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null;
     const validateModel = (current: ManagedAgent) => {
       const model = current.config.model;
       if (model && current.session?.matchesConfiguredModel?.(model) === false) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      if (
+        resolvedOmpModel &&
+        current.session?.matchesConfiguredModel?.(resolvedOmpModel) !== true
+      ) {
         throw new Error(RETAINED_SETTINGS_CHANGED);
       }
     };
@@ -1538,7 +1572,16 @@ export class ScheduleService {
         throw new Error(RETAINED_SETTINGS_CHANGED);
       }
       validateModel(currentAgent);
-      if (this.agentManager.hasPendingPermissions(agentId)) {
+      // Provider updates can already be live while the manager holds their events
+      // behind the foreground-start boundary.
+      const session = currentAgent.session;
+      if (session?.matchesObservedMode?.(expectedMode) === false) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      if (
+        this.agentManager.hasPendingPermissions(agentId) ||
+        session?.getPendingPermissions().length
+      ) {
         throw new Error(`Schedule-owned agent ${agentId} is waiting for permission`);
       }
     };
@@ -1562,12 +1605,18 @@ export class ScheduleService {
     expectedKey: string;
   }): Promise<void> {
     const model = agent.config.model ?? null;
-    const legacyKey = agentSettingsKey(agent, agent.runtimeInfo?.model ?? model);
-    if (runtimeKey !== legacyKey) throw new Error(RETAINED_SETTINGS_CHANGED);
+    const runtimeModel = agent.runtimeInfo?.model ?? model;
+    const legacyKey = agentSettingsKey(agent, runtimeModel);
+    const configuredKey = agentSettingsKey(agent, model);
 
-    // When the saved hash proves the configured selection, the current catalog and
-    // the pre-hook request are irrelevant. Only a runtime alias needs corroboration.
-    if (legacyKey !== agentSettingsKey(agent, model)) {
+    const matchesSavedOmpAlias = matchesQualifiedOmpAlias(agent);
+    if (runtimeKey !== legacyKey && !(matchesSavedOmpAlias && runtimeKey === configuredKey)) {
+      throw new Error(RETAINED_SETTINGS_CHANGED);
+    }
+
+    // An exact legacy runtime hash already proves the qualified identity.
+    // An unqualified v2 key cannot match that hash and cannot be upgraded.
+    if (legacyKey !== configuredKey && !matchesSavedOmpAlias && !usesResolvedOmpModel(agent)) {
       const selection = configuredModel?.trim();
       const expectedModel =
         selection && selection !== "default"
