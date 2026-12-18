@@ -451,6 +451,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);
     },
+    canSteerDeferredTurn: inner.canSteerDeferredTurn?.bind(inner),
     subscribe: (callback) => inner.subscribe((event) => callback(mapStreamEvent(provider, event))),
     async *streamHistory() {
       for await (const event of inner.streamHistory()) {
@@ -458,11 +459,14 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
       }
     },
     getRuntimeInfo: async () => mapRuntimeInfo(provider, await inner.getRuntimeInfo()),
+    matchesConfiguredModel: inner.matchesConfiguredModel?.bind(inner),
+    matchesObservedMode: inner.matchesObservedMode?.bind(inner),
     getAvailableModes: () => inner.getAvailableModes(),
     getCurrentMode: () => inner.getCurrentMode(),
     setMode: (modeId) => inner.setMode(modeId),
     getPendingPermissions: () => inner.getPendingPermissions(),
-    respondToPermission: (requestId, response) => inner.respondToPermission(requestId, response),
+    respondToPermission: (requestId, response, options) =>
+      inner.respondToPermission(requestId, response, options),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),
     interrupt: () => inner.interrupt(),
     forceInterrupt: inner.forceInterrupt?.bind(inner),
@@ -531,6 +535,7 @@ function wrapClientProvider(
     },
     nativeSessionStoreKey: inner.nativeSessionStoreKey?.bind(inner),
     catalogRefresh: inner.catalogRefresh,
+    readsHistoryWithoutSideEffects: inner.readsHistoryWithoutSideEffects,
     supportsLaunchWrap,
     createSession: async (config, launchContext, options) =>
       wrapSessionProvider(
@@ -649,6 +654,7 @@ function wrapClientProvider(
       : undefined,
     isAvailable: (signal, options) => inner.isAvailable(signal, options),
     installation: inner.installation,
+    login: inner.login,
   };
   rawCatalogFetchers.set(wrapped, (options, context) =>
     inner.fetchCatalog({ ...options, providerOptions: configuredDefaults() }, context),

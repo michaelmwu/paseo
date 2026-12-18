@@ -1,4 +1,5 @@
-import { describe, expect, it, test } from "vitest";
+import { resolve } from "node:path";
+import { describe, expect, it, test, vi } from "vitest";
 import {
   balanceToneFromRemaining,
   isWrapperLaunch,
@@ -109,6 +110,38 @@ test.each([
 
 describe("isWrapperLaunch", () => {
   const isolatingFlags = ["--settings", "--bare", "-c", "-p"];
+
+  it.each(["codex", "claude"])(
+    "limits the %s wrapper opt-in to the operator's exact path",
+    (provider) => {
+      const key =
+        provider === "codex" ? "PASEO_508_CODEX_USAGE_WRAPPER" : "PASEO_508_CLAUDE_USAGE_WRAPPER";
+      const other = provider === "codex" ? "claude" : "codex";
+      const path = resolve("bin", provider + "-safe");
+      const check = (command: string, args: string[] = [], expectedBinary = provider) => {
+        const launch = { command, args, env: { [key]: command } };
+        return isWrapperLaunch({ launch, expectedBinary, isolatingFlags });
+      };
+      try {
+        vi.stubEnv(key, undefined);
+        vi.stubEnv(
+          other === "codex" ? "PASEO_508_CODEX_USAGE_WRAPPER" : "PASEO_508_CLAUDE_USAGE_WRAPPER",
+          undefined,
+        );
+        expect(check(path)).toBe(true);
+        vi.stubEnv(key, provider + "-safe");
+        expect(check(provider + "-safe")).toBe(true);
+        vi.stubEnv(key, path);
+        expect(check(path)).toBe(false);
+        expect(check(resolve("other", provider + "-safe"))).toBe(true);
+        expect(check(path, [], other)).toBe(true);
+        expect(check(path, ["--settings=/other"])).toBe(true);
+        expect(check(path, ["-pother"])).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it("returns false for missing or empty launches and for the stock binary with harmless flags", () => {
     expect(isWrapperLaunch({ launch: undefined, expectedBinary: "claude", isolatingFlags })).toBe(

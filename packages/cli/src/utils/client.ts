@@ -248,15 +248,7 @@ function resolveCliClientInfo(): HelloClientInfo {
 
 async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonClient> {
   const timeout = options.timeout ?? defaultConnectTimeout(options.target);
-  const host =
-    options.target.kind === "endpoint"
-      ? options.target.host
-      : (
-          await waitForDaemonReady(options.target.home, {
-            timeoutMs: timeout,
-            instance: options.instance,
-          })
-        ).listen;
+  const host = await resolveDaemonConnection(options);
   const home = resolveClientPaseoHome(options.target);
   const password = resolveDaemonPassword(host);
   const credential = resolveDaemonCredential(host, home, {
@@ -283,6 +275,16 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
     await client.close();
     throw error;
   }
+}
+
+export async function resolveDaemonConnection(options: ConnectOptions): Promise<string> {
+  if (options.target.kind === "endpoint") return options.target.host;
+  return (
+    await waitForDaemonReady(options.target.home, {
+      timeoutMs: options.timeout ?? defaultConnectTimeout(options.target),
+      instance: options.instance,
+    })
+  ).listen;
 }
 
 export async function connectToDaemon(options: ConnectOptions): Promise<DaemonClient> {

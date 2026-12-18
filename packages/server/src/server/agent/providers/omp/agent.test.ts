@@ -242,6 +242,9 @@ test("OMP resumes a session whose model was removed on the model OMP falls back 
 
   await expect(session.getRuntimeInfo()).resolves.toMatchObject({ model: "openrouter/fallback" });
   expect(session.describePersistence()?.metadata?.model).toBe("openrouter/fallback");
+  expect(session.matchesConfiguredModel?.("9router/deepseek-v4-flash")).toBe(false);
+  expect(session.matchesConfiguredModel?.("openrouter:fallback")).toBe(true);
+  expect(session.matchesConfiguredModel?.("other/fallback")).toBe(false);
 });
 
 test("OMP resumes a session on the requested model when it differs from the session's", async () => {

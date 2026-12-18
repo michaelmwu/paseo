@@ -108,7 +108,10 @@ describe("sidebar native scroll gesture exclusivity", () => {
     );
 
     const workspaceList = parseTsx("../sidebar-workspace-list.tsx");
-    const workspaceDraggableLists = collectJsxOpeningElements(workspaceList, "DraggableList");
+    const workspaceDraggableLists = collectJsxOpeningElements(
+      workspaceList,
+      "SidebarDraggableList",
+    );
     // Workspace list inside a project, project list, and pinned chats list.
     expect(workspaceDraggableLists).toHaveLength(3);
     for (const list of workspaceDraggableLists) {
@@ -118,11 +121,21 @@ describe("sidebar native scroll gesture exclusivity", () => {
     }
 
     const statusList = parseTsx("./sidebar-status-list.tsx");
-    const statusDraggableLists = collectJsxOpeningElements(statusList, "DraggableList");
+    const statusDraggableLists = collectJsxOpeningElements(statusList, "SidebarDraggableList");
     expect(statusDraggableLists).toHaveLength(1);
     expect(
       getJsxAttributeExpression(statusList, statusDraggableLists[0], "simultaneousGestureRef"),
     ).toBe("parentGestureRef");
+
+    const wrapper = parseTsx("./sidebar-draggable-list.tsx");
+    const wrappedLists = collectJsxOpeningElements(wrapper, "DraggableList");
+    expect(wrappedLists).toHaveLength(1);
+    expect(
+      wrappedLists[0].attributes.properties.some(
+        (attribute) =>
+          ts.isJsxSpreadAttribute(attribute) && attribute.expression.getText(wrapper) === "props",
+      ),
+    ).toBe(true);
 
     const nativeDraggableList = parseTsx("../draggable-list.native.tsx");
     const listComponents = collectJsxOpeningElements(nativeDraggableList, "ListComponent");
