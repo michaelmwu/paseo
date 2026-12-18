@@ -441,6 +441,8 @@ function dockerHeredocs(instruction) {
     }));
 }
 
+const dockerContinuation = /(?<!\\)\\[ \t]*$/;
+
 function dockerInstructions(dockerfile) {
   const lines = dockerfile.split(/\r?\n/);
   const instructions = [];
@@ -448,8 +450,8 @@ function dockerInstructions(dockerfile) {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (/^[ \t]*(?:#|$)/.test(line)) continue;
-    if (/\\[ \t]*$/.test(line)) {
-      continued += line.replace(/\\[ \t]*$/, "");
+    if (dockerContinuation.test(line)) {
+      continued += line.replace(dockerContinuation, "");
       continue;
     }
     const instruction = continued + line;
@@ -523,12 +525,14 @@ function assertDockerRuntimeClosure(dockerfile) {
             ? /^--from=(.+)$/.exec(flag)?.[1]
             : mount
                 .match(/(?:[^,"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g)
-                ?.find((option) => option.startsWith("from="))
+                ?.findLast((option) => option.slice(0, "from=".length).toLowerCase() === "from=")
                 ?.slice("from=".length);
         if (!rawFrom) continue;
         const from = rawFrom.replace(/^(["'])(.+)\1$/, "$2");
-        const dependency = /^\d+$/.test(from) ? Number(from) : aliases.get(from.toLowerCase());
-        if (dependency !== undefined && dependency < stages.length) runtime.add(dependency);
+        const dependency = /^[+-]?\d+$/.test(from) ? Number(from) : aliases.get(from.toLowerCase());
+        if (dependency !== undefined && dependency >= 0 && dependency < stages.length) {
+          runtime.add(dependency);
+        }
       }
     }
     assert.doesNotMatch(
@@ -668,19 +672,62 @@ FROM build`;
   );
 });
 
-test("Docker image installs the daemon closure traced from the lockfile tree", () => {
-  const { source: dockerfile, stages } = assertDockerRuntimeClosure(
-    readFileSync(dockerfilePath, "utf8"),
+function assertNoUnlockedDockerInstall(dockerfile) {
+  // Unlike stage traversal, this guard must also see detached heredoc bodies.
+  const source = dockerfile.replace(/(?<!\\)\\[ \t]*\r?\n/g, "");
+  assert.doesNotMatch(source, /npm install\b/, "no install resolves dependencies afresh");
+}
+
+test("Docker runtime stage contract follows the effective mount source", () => {
+  for (const options of ["FROM=source-pack", "from=build,from=source-pack"]) {
+    const dockerfile = `${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,${options},target=/archives cp /archives/input /input`;
+    assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+  }
+  assertDockerRuntimeClosure(`${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,from=source-pack,from=build,target=/build cp /build/input /input`);
+});
+
+test("Docker runtime stage contract keeps COPY separate after an escaped backslash", () => {
+  const dockerfile = [
+    dockerArchiveStages,
+    "FROM scratch",
+    "RUN echo \\\\",
+    "COPY --from=source-pack /tmp/ /archives/",
+  ].join("\n");
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract follows signed numeric COPY references", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM scratch
+COPY --from=+1 /tmp/ /archives/`;
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker install contract checks heredoc bodies in detached export stages", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM source-pack AS extra-export
+RUN <<'SETUP'
+npm install some-package
+SETUP
+FROM build`;
+  assert.throws(
+    () => assertNoUnlockedDockerInstall(dockerfile),
+    /no install resolves dependencies afresh/,
   );
+});
+
+test("Docker image installs the daemon closure traced from the lockfile tree", () => {
+  const dockerfile = readFileSync(dockerfilePath, "utf8");
+  assertNoUnlockedDockerInstall(dockerfile);
+  const { source, stages } = assertDockerRuntimeClosure(dockerfile);
   const finalStage = stages.at(-1);
 
-  assert.doesNotMatch(dockerfile, /npm install\b/, "no install resolves dependencies afresh");
-  assert.match(dockerfile, /^RUN .*\bnpm ci\b/m, "dependencies come from package-lock.json");
-  assert.match(
-    dockerfile,
-    /scripts\/trace-daemon\.mjs/,
-    "the closure is traced like the Nix package",
-  );
+  assert.match(source, /^RUN .*\bnpm ci\b/m, "dependencies come from package-lock.json");
+  assert.match(source, /scripts\/trace-daemon\.mjs/, "the closure is traced like the Nix package");
   const closureStage = stages.find((stage) => /\bAS closure\b/.test(stage.split("\n", 1)[0]));
   assert.ok(closureStage, "a closure stage assembles the runtime tree");
   assert.doesNotMatch(
