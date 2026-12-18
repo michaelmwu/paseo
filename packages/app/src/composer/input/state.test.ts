@@ -214,7 +214,7 @@ describe("composer send behavior", () => {
     const calls: string[] = [];
     return {
       calls,
-      handleSendMessage: () => calls.push("send"),
+      handleSendMessage: (sendNow?: true) => calls.push(sendNow ? "send-now" : "send"),
       handleQueueMessage: () => calls.push("queue"),
       onQueue: () => undefined,
     };
@@ -286,6 +286,17 @@ describe("composer send behavior", () => {
     });
 
     expect(defaultAction.calls).toEqual(["queue"]);
+    expect(alternateAction.calls).toEqual(["send-now"]);
+  });
+
+  it("uses ordinary submit with no queue handler on a legacy host", () => {
+    const alternateAction = actions();
+    runAlternateSendAction({
+      ...alternateAction,
+      defaultSendBehavior: resolveActiveSendBehavior("queue", false, false),
+      isAgentRunning: true,
+      onQueue: undefined,
+    });
     expect(alternateAction.calls).toEqual(["send"]);
   });
 

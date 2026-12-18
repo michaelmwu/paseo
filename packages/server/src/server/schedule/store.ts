@@ -34,7 +34,7 @@ interface ScheduleNameTargetUpsert {
   update: ScheduleUpdater;
 }
 
-function canonicalize(value: unknown): unknown {
+export function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(canonicalize);
   }
@@ -73,9 +73,12 @@ function targetIdentity(target: ScheduleTarget): unknown {
     };
   }
 
-  // Archive on finish decides what happens after a run, not what runs, so a
-  // repeated create that only changes it refreshes the existing schedule.
-  const { archiveOnFinish: _archiveOnFinish, ...config } = target.config;
+  // A repeated create refreshes the schedule when only its lifecycle preferences change.
+  const {
+    archiveOnFinish: _archiveOnFinish,
+    sessionPolicy: _sessionPolicy,
+    ...config
+  } = target.config;
   return {
     type: target.type,
     config,
@@ -103,6 +106,7 @@ function matchesNameAndTarget(
   const scheduleName = normalizeOptionalScheduleName(schedule.name);
   return (
     schedule.status !== "completed" &&
+    !schedule.quotaReset &&
     scheduleName !== null &&
     scheduleName === normalizeScheduleName(name) &&
     nameTargetIdentityKey(scheduleName, schedule.target) === nameTargetIdentityKey(name, target)
@@ -260,6 +264,17 @@ export class ScheduleStore {
   async create(schedule: Omit<StoredSchedule, "id">): Promise<StoredSchedule> {
     const created = StoredScheduleSchema.parse({ ...schedule, id: generateScheduleId() });
     return this.serializeScheduleMutation(created.id, async () => {
+      await this.write(created);
+      return created;
+    });
+  }
+
+  async createIfAbsent(id: string, schedule: Omit<StoredSchedule, "id">): Promise<StoredSchedule> {
+    this.filePath(id);
+    return this.serializeScheduleMutation(id, async () => {
+      const existing = await this.get(id);
+      if (existing) return existing;
+      const created = StoredScheduleSchema.parse({ ...schedule, id });
       await this.write(created);
       return created;
     });

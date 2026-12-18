@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { expect } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
-import { createIdleAgent } from "../support/helpers/archive-tab";
+import { createIdleAgent, createMockIdleAgent } from "../support/helpers/archive-tab";
 import { expectAgentTabActive } from "../support/helpers/launcher";
 import {
   commandCenterSection,
@@ -184,7 +184,7 @@ test.describe("Command center workspaces", () => {
       title: "Billing cleanup",
     });
     try {
-      await createIdleAgent(archived.client, {
+      await createMockIdleAgent(archived.client, {
         cwd: archived.repoPath,
         workspaceId: archived.workspaceId,
         title: "Audit invoice totals",
