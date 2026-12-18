@@ -1,4 +1,3 @@
-import type { ScheduleSessionPolicy } from "@getpaseo/protocol/schedule/types";
 import equal from "fast-deep-equal";
 import {
   useCallback,
@@ -121,6 +120,8 @@ function selectScheduleHosts(
     hosts.map((host) => ({
       serverId: host.serverId,
       label: host.label,
+      supportsExistingTargets:
+        state.sessions[host.serverId]?.serverInfo?.features?.scheduleExistingTargets === true,
       supportsScheduleSessionReuse:
         state.sessions[host.serverId]?.serverInfo?.features?.scheduleSessionReuse === true,
       supportsWorkspaceMultiplicity:
@@ -235,6 +236,26 @@ export function ScheduleFormSheet(props: ScheduleFormSheetProps): ReactElement |
   );
 }
 
+function selectedAgentSettings<T extends null | undefined>(
+  state: ScheduleFormState,
+  empty: T,
+): Record<"model" | "modeId" | "thinkingOptionId", string | T> {
+  if (state.agentId !== null) return { model: empty, modeId: empty, thinkingOptionId: empty };
+  return {
+    model: state.selectedModel || empty,
+    modeId: state.selectedMode || empty,
+    thinkingOptionId: state.selectedThinkingOptionId || empty,
+  };
+}
+
+function scheduleRunOptions(state: ScheduleFormState) {
+  return {
+    sessionPolicy: state.submitSessionPolicy,
+    archiveOnFinish: state.submitArchiveOnFinish,
+    isolation: state.submitIsolation,
+  };
+}
+
 function OpenScheduleFormSheet({
   serverId,
   visible,
@@ -252,7 +273,11 @@ function OpenScheduleFormSheet({
     equal,
   );
   const { preferences, updatePreferences } = useFormPreferences();
-  const projectTargets = useMemo(() => buildScheduleProjectTargets(projects), [projects]);
+  const { agents } = useAggregatedAgents({ includeArchived: true });
+  const projectTargets = useMemo(
+    () => buildScheduleProjectTargets(projects, agents),
+    [projects, agents],
+  );
   const timezone = useMemo(getDeviceTimeZone, []);
   const snapshot = useMemo(
     () =>
@@ -270,7 +295,6 @@ function OpenScheduleFormSheet({
   const model = useScheduleFormModel(snapshot);
   const state = useSyncExternalStore(model.subscribe, model.getState, model.getState);
   const providerSnapshot = useScheduleFormProviderSnapshot(model, state);
-  const { agents } = useAggregatedAgents({ includeArchived: true });
   const mutationServerId = state.selectedServerId ?? serverId ?? "";
   const { createSchedule, updateSchedule, isCreating, isUpdating } = useScheduleMutations({
     serverId: mutationServerId,
@@ -330,13 +354,16 @@ function OpenScheduleFormSheet({
   }, [schedule, state.submitCadence, updateSchedule]);
 
   const submitNewAgent = useCallback(async (): Promise<boolean> => {
-    const provider = state.selectedProvider;
+    const fixed = state.workspaces
+      .find((w) => w.id === state.workspaceId)
+      ?.agents.find((a) => a.id === state.agentId);
+    const provider = fixed?.provider ?? state.selectedProvider;
     const cwd = state.workingDir.trim();
     if (!provider || !cwd) {
       return false;
     }
 
-    await persistPreferences();
+    if (!fixed) await persistPreferences();
     const maxRuns = parseMaxRuns(state.maxRuns);
     if (mode === "edit" && schedule) {
       await updateSchedule({
@@ -346,15 +373,12 @@ function OpenScheduleFormSheet({
         ...(state.submitCadence ? { cadence: state.submitCadence } : {}),
         newAgentConfig: {
           provider,
-          model: state.selectedModel || null,
-          modeId: state.selectedMode || null,
-          thinkingOptionId: state.selectedThinkingOptionId || null,
-          cwd,
-          sessionPolicy: state.submitSessionPolicy,
-          ...(state.submitArchiveOnFinish !== undefined
-            ? { archiveOnFinish: state.submitArchiveOnFinish }
+          ...(state.supportsExistingTargets
+            ? { workspaceId: state.workspaceId, agentId: state.agentId }
             : {}),
-          ...(state.submitIsolation !== undefined ? { isolation: state.submitIsolation } : {}),
+          cwd,
+          ...selectedAgentSettings(state, null),
+          ...scheduleRunOptions(state),
         },
         maxRuns,
       });
@@ -370,14 +394,10 @@ function OpenScheduleFormSheet({
         config: {
           provider,
           cwd,
-          model: state.selectedModel || undefined,
-          modeId: state.selectedMode || undefined,
-          thinkingOptionId: state.selectedThinkingOptionId || undefined,
-          sessionPolicy: state.submitSessionPolicy,
-          ...(state.submitArchiveOnFinish !== undefined
-            ? { archiveOnFinish: state.submitArchiveOnFinish }
-            : {}),
-          ...(state.submitIsolation !== undefined ? { isolation: state.submitIsolation } : {}),
+          workspaceId: state.workspaceId ?? undefined,
+          agentId: state.agentId ?? undefined,
+          ...selectedAgentSettings(state, undefined),
+          ...scheduleRunOptions(state),
           title: state.name.trim() || undefined,
         },
       },
@@ -754,6 +774,7 @@ function ScheduleTargetFields({
         />
       ) : null}
 
+      <ScheduleSessionPolicyField model={model} state={state} size={controlSize} />
       {state.disclosure.showModelField ? (
         <Field label="Model">
           <CombinedModelSelector
@@ -812,8 +833,6 @@ function ScheduleTargetFields({
         <ScheduleIsolationField model={model} state={state} size={controlSize} />
       ) : null}
 
-      <ScheduleSessionPolicyField model={model} state={state} size={controlSize} />
-
       {state.disclosure.showArchiveOnFinishField ? (
         <Field label="Archive on finish">
           <Switch
@@ -828,26 +847,19 @@ function ScheduleTargetFields({
   );
 }
 
-const SCHEDULE_SESSION_OPTIONS: SelectFieldOption<ScheduleSessionPolicy>[] = [
-  {
-    id: "fresh",
-    value: "fresh",
-    label: "New workspace and agent",
-    testID: "schedule-session-fresh",
-  },
-  {
-    id: "shared-workspace",
-    value: "shared-workspace",
-    label: "Same workspace, new agent",
-    testID: "schedule-session-shared-workspace",
-  },
-  {
-    id: "shared-agent",
-    value: "shared-agent",
-    label: "Same workspace and agent",
-    testID: "schedule-session-shared-agent",
-  },
+const managedChoices = [
+  { id: "fresh", value: "fresh", label: "New each run" },
+  { id: "reuse", value: "reuse", label: "Create and reuse" },
 ];
+const allChoices = [
+  ...managedChoices,
+  { id: "existing", value: "existing", label: "Choose existing…" },
+];
+
+function targetMode(id: string | null, reuse: boolean) {
+  if (id !== null) return "existing";
+  return reuse ? "reuse" : "fresh";
+}
 
 function ScheduleSessionPolicyField({
   model,
@@ -858,22 +870,92 @@ function ScheduleSessionPolicyField({
   state: ScheduleFormState;
   size: ControlSize;
 }): ReactElement | null {
-  const value = state.submitSessionPolicy;
-  if (!state.disclosure.showModelField || value === undefined) return null;
+  const policy = state.submitSessionPolicy;
+  const workspaceChoices = state.supportsExistingTargets ? allChoices : managedChoices;
+  const agentChoices = state.workspaceId !== null ? allChoices : managedChoices;
+  const workspaceMode = targetMode(state.workspaceId, policy !== "fresh");
+  const agentMode = targetMode(state.agentId, policy === "shared-agent");
+  const workspace = state.workspaces.find((w) => w.id === state.workspaceId);
+  const agent = workspace?.agents.find((a) => a.id === state.agentId);
+  const workspaceDisplay = useMemo(
+    () => (workspace ? { label: workspace.label } : null),
+    [workspace],
+  );
+  const agentDisplay = useMemo(() => (agent ? { label: agent.label } : null), [agent]);
+  const changeWorkspace = useCallback(
+    (value: string) => {
+      if (value === "fresh") model.setSessionPolicy("fresh");
+      else model.setWorkspaceId(value === "existing" ? "" : null);
+    },
+    [model],
+  );
+  const changeAgent = useCallback(
+    (value: string) => {
+      if (value === "existing") model.setAgentId("");
+      else model.setSessionPolicy(value === "fresh" ? "shared-workspace" : "shared-agent");
+    },
+    [model],
+  );
+  if (!state.workingDir || !policy) return null;
   return (
-    <SelectField
-      label="Each run"
-      title="Each run"
-      value={value}
-      selectedDisplay={SCHEDULE_SESSION_OPTIONS.find((option) => option.value === value) ?? null}
-      options={SCHEDULE_SESSION_OPTIONS}
-      onChange={model.setSessionPolicy}
-      placeholder="Choose a session"
-      emptyText="No session options"
-      searchable={false}
-      size={size}
-      triggerTestID="schedule-session-policy-trigger"
-    />
+    <>
+      <SelectField
+        label="Workspace"
+        size={size}
+        value={workspaceMode}
+        options={workspaceChoices}
+        selectedDisplay={workspaceChoices.find((o) => o.value === workspaceMode) ?? null}
+        onChange={changeWorkspace}
+        placeholder="Choose workspace"
+        emptyText="No options"
+        searchable={false}
+        triggerTestID="schedule-workspace-policy"
+      />
+      {workspaceMode === "existing" && (
+        <SelectField
+          label="Existing workspace"
+          size={size}
+          options={state.workspaces}
+          value={state.workspaceId}
+          selectedDisplay={workspaceDisplay}
+          onChange={model.setWorkspaceId}
+          searchable
+          placeholder={state.workspaceId ? "Workspace unavailable" : "Select workspace"}
+          emptyText="No active workspaces in this project"
+          triggerTestID="schedule-workspace"
+        />
+      )}
+      {policy !== "fresh" && (
+        <SelectField
+          label="Agent"
+          size={size}
+          value={agentMode}
+          options={agentChoices}
+          selectedDisplay={agentChoices.find((o) => o.value === agentMode) ?? null}
+          onChange={changeAgent}
+          disabled={workspaceMode === "existing" && !workspace}
+          placeholder="Choose agent"
+          emptyText="No options"
+          searchable={false}
+          triggerTestID="schedule-agent-policy"
+        />
+      )}
+      {agentMode === "existing" && (
+        <SelectField
+          label="Existing agent"
+          size={size}
+          options={workspace?.agents ?? []}
+          value={state.agentId}
+          selectedDisplay={agentDisplay}
+          onChange={model.setAgentId}
+          searchable
+          placeholder={state.agentId ? "Agent unavailable" : "Select agent"}
+          hint="Uses this agent’s model and approval mode."
+          emptyText="No active agents in this workspace"
+          triggerTestID="schedule-agent"
+        />
+      )}
+    </>
   );
 }
 

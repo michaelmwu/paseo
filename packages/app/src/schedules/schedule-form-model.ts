@@ -32,7 +32,11 @@ import {
 import { buildProviderDefinitions } from "@/utils/provider-definitions";
 import { shortenPath } from "@/utils/shorten-path";
 import { normalizeScheduleFormCadence } from "./schedule-cadence-options";
-import { PROJECT_OPTION_PREFIX, type ScheduleProjectTarget } from "./schedule-project-targets";
+import {
+  PROJECT_OPTION_PREFIX,
+  type ScheduleProjectTarget,
+  type ScheduleWorkspaceOption,
+} from "./schedule-project-targets";
 
 export interface ScheduleFormDisplay {
   label: string;
@@ -42,6 +46,7 @@ export interface ScheduleFormDisplay {
 export interface ScheduleFormHost {
   serverId: string;
   label: string;
+  supportsExistingTargets?: boolean;
   supportsScheduleSessionReuse?: boolean;
   supportsWorkspaceMultiplicity?: boolean;
 }
@@ -112,6 +117,11 @@ export interface ScheduleFormState {
   modeOptions: AgentMode[];
   availableThinkingOptions: NonNullable<AgentModelDefinition["thinkingOptions"]>;
   archiveOnFinish: boolean;
+  supportsExistingTargets: boolean;
+  // null uses a managed target, an empty string waits for a picker selection.
+  workspaceId: string | null;
+  agentId: string | null;
+  workspaces: ScheduleWorkspaceOption[];
   sessionPolicy: ScheduleSessionPolicy;
   submitSessionPolicy: ScheduleSessionPolicy | undefined;
   isolation: "local" | "worktree";
@@ -144,6 +154,8 @@ export interface ScheduleFormModel {
   setMaxRuns: (value: string) => void;
   setCadence: (value: ScheduleCadence) => void;
   setIsolation: (value: "local" | "worktree") => void;
+  setWorkspaceId: (id: string | null) => void;
+  setAgentId: (id: string | null) => void;
   setSessionPolicy: (value: ScheduleSessionPolicy) => void;
   setArchiveOnFinish: (value: boolean) => void;
   setSubmitError: (value: string | null) => void;
@@ -541,14 +553,14 @@ function resolveDisclosure(state: ScheduleFormState): ScheduleDisclosureState {
   const hasSelectedProvider = Boolean(state.selectedProvider);
   const hasSelectedModel = Boolean(state.selectedProvider && state.selectedModel.trim());
   const showProjectField = state.mode === "edit" || Boolean(state.selectedServerId);
-  const showModelField = hasProject;
+  const showModelField = hasProject && state.agentId === null;
   return {
     showProjectField,
     showModelField,
     showThinkingField:
       showModelField && hasSelectedModel && state.availableThinkingOptions.length > 0,
     showModeField: showModelField && hasSelectedProvider && state.modeOptions.length > 0,
-    showIsolationField: hasProject && state.canUseWorktreeIsolation,
+    showIsolationField: hasProject && state.workspaceId === null && state.canUseWorktreeIsolation,
     showArchiveOnFinishField:
       hasProject &&
       (state.submitSessionPolicy === undefined || state.submitSessionPolicy === "fresh") &&
@@ -573,6 +585,11 @@ function resolveCanSubmit(state: ScheduleFormState): boolean {
   }
   if (!hasWorkingDir) {
     return false;
+  }
+  if (state.workspaceId !== null) {
+    const workspace = state.workspaces.find((w) => w.id === state.workspaceId);
+    if (!state.supportsExistingTargets || !state.submitSessionPolicy || !workspace) return false;
+    if (state.agentId !== null) return workspace.agents.some((a) => a.id === state.agentId);
   }
   return isSelectedModelValidForProviders({
     providers: state.modelSelectorProviders,
@@ -616,6 +633,10 @@ function updateDerivedState(input: {
   const nextState: ScheduleFormState = {
     ...input.state,
     hosts: [...input.hosts],
+    supportsExistingTargets: input.hosts.some(
+      (h) => h.serverId === input.state.selectedServerId && h.supportsExistingTargets,
+    ),
+    workspaces: projectTarget?.workspaces ?? [],
     projectOptions: buildProjectOptions(input.targets, input.state.selectedServerId),
     projectDisplay: resolveProjectDisplay({
       targets: input.targets,
@@ -656,6 +677,10 @@ function updateDerivedState(input: {
 
 function initialScheduleLifecycle(config: ReturnType<typeof newAgentConfig>) {
   return {
+    supportsExistingTargets: false,
+    workspaces: [] as ScheduleWorkspaceOption[],
+    workspaceId: config?.workspaceId ?? null,
+    agentId: config?.agentId ?? null,
     archiveOnFinish: config?.archiveOnFinish ?? true,
     sessionPolicy: config?.sessionPolicy ?? "fresh",
   } as const;
@@ -1049,6 +1074,8 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
         clearProviderSelection({
           ...state,
           selectedServerId: serverId,
+          workspaceId: null,
+          agentId: null,
           workingDir: "",
           projectDisplay: null,
           selectedProjectOptionId: "",
@@ -1072,6 +1099,8 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
       const nextState = {
         ...state,
         selectedServerId: target.serverId,
+        workspaceId: state.workspaceId === null ? null : "",
+        agentId: null,
         workingDir: target.cwd,
         projectDisplay: display,
         selectedProjectOptionId: target.optionId,
@@ -1155,7 +1184,23 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
       publish({ ...state, isolation: value });
     },
     setSessionPolicy(value) {
-      publish({ ...state, sessionPolicy: value });
+      publish({
+        ...state,
+        sessionPolicy: value,
+        workspaceId: value === "fresh" ? null : state.workspaceId,
+        agentId: null,
+      });
+    },
+    setWorkspaceId(id) {
+      publish({
+        ...state,
+        workspaceId: id,
+        agentId: null,
+        sessionPolicy: state.sessionPolicy === "fresh" ? "shared-workspace" : state.sessionPolicy,
+      });
+    },
+    setAgentId(id) {
+      publish({ ...state, agentId: id, sessionPolicy: "shared-agent" });
     },
     setArchiveOnFinish(value) {
       publish({ ...state, archiveOnFinish: value });

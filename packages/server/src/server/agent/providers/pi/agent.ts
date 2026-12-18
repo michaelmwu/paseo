@@ -113,6 +113,7 @@ import type {
   PiAgentMessage,
   PiImageContent,
   PiModel,
+  PiPromptAck,
   PiRpcSlashCommand,
   PiRuntimeEvent,
   PiSessionState,
@@ -1426,21 +1427,27 @@ export class PiRpcAgentSession implements AgentSession {
       subscribe: this.subscribe.bind(this),
       submit: async (accepted) => {
         try {
-          if (this.compactionPromise) {
-            // Pi RPC rejects prompts until the manual compaction request settles.
-            await this.compactionPromise.catch(() => undefined);
-            const turnCanceled =
-              this.closed ||
-              this.activeTurnId !== turnId ||
-              this.interruptingTurn?.turnId === turnId;
-            if (turnCanceled) throw new AgentTurnStartCanceledError();
-          }
-          submitted = true;
           const preflight = { turnId, sawCustomMessage: false };
           this.promptPreflight = preflight;
-          const ack = await this.runtimeSession.prompt(payload.text, payload.images).finally(() => {
+          let ack: PiPromptAck;
+          try {
+            if (this.compactionPromise) {
+              // Pi RPC rejects prompts until the manual compaction request settles.
+              await this.compactionPromise.catch(() => undefined);
+              const turnCanceled =
+                this.closed ||
+                this.activeTurnId !== turnId ||
+                this.interruptingTurn?.turnId === turnId;
+              if (turnCanceled) throw new AgentTurnStartCanceledError();
+            }
+            // Compaction context belongs to the pending reservation, but provides
+            // no evidence about how the native prompt itself was handled.
+            preflight.sawCustomMessage = false;
+            submitted = true;
+            ack = await this.runtimeSession.prompt(payload.text, payload.images);
+          } finally {
             if (this.promptPreflight === preflight) this.promptPreflight = null;
-          });
+          }
           accepted();
           this.activePromptRequestId = ack.requestId ?? null;
           const correlatedResult = ack.requestId
@@ -1609,6 +1616,17 @@ export class PiRpcAgentSession implements AgentSession {
       thinkingOptionId: this.state.thinkingLevel,
       modeId: this.currentModeId,
     };
+  }
+
+  matchesConfiguredModel(modelId: string): boolean {
+    const reference = parseModelReference(modelId);
+    const active = this.state.model;
+    return Boolean(
+      reference &&
+      active &&
+      reference.id === active.id &&
+      (reference.provider === undefined || reference.provider === active.provider),
+    );
   }
 
   async getAvailableModes(): Promise<AgentMode[]> {
