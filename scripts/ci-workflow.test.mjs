@@ -428,23 +428,47 @@ test("browser and desktop tests have exclusive, directory-owned suites", () => {
   ]);
 });
 
-function assertDockerRuntimeClosure(dockerfile) {
-  // Full-line comments do not end a continued Docker instruction.
-  const source = dockerfile.replace(/^[ \t]*#.*(?:\r?\n|$)/gm, "").replace(/\\\r?\n/g, "");
-  for (const [instruction] of source.matchAll(/^[ \t]*(?:ADD|COPY|RUN)[ \t]+[^\r\n]*/gim)) {
-    // Keep a placeholder so quoted delimiters still count after a heredoc operator.
-    const unquoted = instruction.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, "quoted");
-    assert.doesNotMatch(
-      unquoted,
-      /(?:^|[\s;&|()])\d*<<-?(?!<)[ \t]*[^\s<]/,
-      "Docker closure contract: heredoc instructions are unsupported",
-    );
+function dockerHeredocs(instruction) {
+  if (!/^[ \t]*(?:ONBUILD[ \t]+)?(?:ADD|COPY|RUN)[ \t]+/i.test(instruction)) return [];
+  // Consume quoted arguments before looking for an unquoted heredoc operator.
+  const tokens =
+    /"(?:\\.|[^"\\])*"|'[^']*'|(?<![^\s;&|()])\d*<<(-?)[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s<>&|;()'"]+))/g;
+  return Array.from(instruction.matchAll(tokens))
+    .filter(([, stripTabs]) => stripTabs !== undefined)
+    .map(([, stripTabs, doubleQuoted, singleQuoted, bare]) => ({
+      stripTabs: stripTabs === "-",
+      delimiter: doubleQuoted ?? singleQuoted ?? bare,
+    }));
+}
+
+function dockerInstructions(dockerfile) {
+  const lines = dockerfile.split(/\r?\n/);
+  const instructions = [];
+  let continued = "";
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (/^[ \t]*(?:#|$)/.test(line)) continue;
+    if (/\\[ \t]*$/.test(line)) {
+      continued += line.replace(/\\[ \t]*$/, "");
+      continue;
+    }
+    const instruction = continued + line;
+    instructions.push(instruction);
+    continued = "";
+    for (const { stripTabs, delimiter } of dockerHeredocs(instruction)) {
+      // Heredoc bodies can contain text that resembles Docker instructions.
+      do {
+        index++;
+        assert.ok(index < lines.length, `Unterminated Docker heredoc: ${delimiter}`);
+      } while ((stripTabs ? lines[index].replace(/^\t+/, "") : lines[index]) !== delimiter);
+    }
   }
-  assert.doesNotMatch(
-    source,
-    /^[ \t]*ONBUILD[ \t]+/im,
-    "Docker closure contract: ONBUILD triggers are unsupported",
-  );
+  assert.equal(continued, "", "Unterminated Docker instruction continuation");
+  return instructions.join("\n");
+}
+
+function assertDockerRuntimeClosure(dockerfile) {
+  const source = dockerInstructions(dockerfile);
   const [preamble, ...stages] = source.split(/^[ \t]*FROM[ \t]+/im);
   const defaults = new Map(
     Array.from(preamble.matchAll(/^[ \t]*ARG[ \t]+(\w+)=([^\s]+)[ \t]*$/gim), ([, name, value]) => [
@@ -474,16 +498,33 @@ function assertDockerRuntimeClosure(dockerfile) {
   const runtime = new Set([stages.length - 1]);
   for (const index of runtime) {
     const stage = stages[index];
+    const instructions = stage.split("\n").slice(1);
+    assert.ok(
+      instructions.every((instruction) => dockerHeredocs(instruction).length === 0),
+      "Docker closure contract: heredoc instructions are unsupported in runtime stages",
+    );
+    assert.doesNotMatch(
+      stage,
+      /^[ \t]*ONBUILD[ \t]+/im,
+      "Docker closure contract: ONBUILD triggers are unsupported in runtime stages",
+    );
     const base = aliases.get(bases[index]);
     if (base !== undefined) runtime.add(base);
-    for (const [, instruction, flags] of stage.matchAll(
-      /^[ \t]*(COPY|RUN)[ \t]+((?:--\S+[ \t]+)+)/gim,
-    )) {
-      for (const flag of flags.trim().split(/\s+/)) {
+    for (const line of instructions) {
+      const match = /^[ \t]*(COPY|RUN)[ \t]+(.*)$/i.exec(line);
+      if (!match) continue;
+      const [, instruction, argumentsText] = match;
+      const tokens = argumentsText.match(/(?:[^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [];
+      for (const flag of tokens) {
+        if (!flag.startsWith("--")) break;
+        const mount = flag.startsWith("--mount=") ? flag.slice("--mount=".length) : "";
         const rawFrom =
           instruction.toUpperCase() === "COPY"
             ? /^--from=(.+)$/.exec(flag)?.[1]
-            : /^--mount=(?:[^,]+,)*from=([^,]+)(?:,|$)/.exec(flag)?.[1];
+            : mount
+                .match(/(?:[^,"']+|"(?:\\.|[^"\\])*"|'[^']*')+/g)
+                ?.find((option) => option.startsWith("from="))
+                ?.slice("from=".length);
         if (!rawFrom) continue;
         const from = rawFrom.replace(/^(["'])(.+)\1$/, "$2");
         const dependency = /^\d+$/.test(from) ? Number(from) : aliases.get(from.toLowerCase());
@@ -579,6 +620,52 @@ RUN cat <<'EOF'
 FROM scratch
 EOF`;
   assert.throws(() => assertDockerRuntimeClosure(heredoc), /heredoc instructions are unsupported/);
+});
+
+test("Docker runtime stage contract follows mounts after quoted paths", () => {
+  const dockerfile = `${dockerArchiveStages}
+FROM scratch
+RUN --mount=type=bind,target="/archive inputs, staged",from="source-pack" cp /archive-inputs /opt/paseo`;
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract joins aliases with whitespace after a continuation", () => {
+  const dockerfile = [
+    dockerArchiveStages,
+    "FROM scratch",
+    "COPY --from=source-\\ \t",
+    "pack /tmp/ /opt/paseo/archive-inputs/",
+  ].join("\n");
+  assert.throws(() => assertDockerRuntimeClosure(dockerfile), /workspace tarballs/);
+});
+
+test("Docker runtime stage contract ignores heredocs and ONBUILD in detached export stages", () => {
+  const dockerfile = [
+    "FROM scratch AS build",
+    "FROM build AS source-pack",
+    "RUN <<-'ARCHIVE' <<OTHER",
+    "\tFROM scratch AS decoy",
+    "\tnpm pack",
+    "\tARCHIVE",
+    "FROM scratch AS another-decoy",
+    "OTHER",
+    "ONBUILD COPY --from=source-pack /tmp/ /archive-inputs/",
+    "FROM build",
+  ].join("\n");
+  assertDockerRuntimeClosure(dockerfile);
+  assert.throws(
+    () => assertDockerRuntimeClosure(dockerfile + "\nCOPY --from=source-pack /tmp/ /archives/"),
+    /heredoc instructions are unsupported/,
+  );
+  const onbuild = `${dockerArchiveStages}
+FROM build AS export-hook
+ONBUILD COPY --from=source-pack /tmp/ /archive-inputs/
+FROM build`;
+  assertDockerRuntimeClosure(onbuild);
+  assert.throws(
+    () => assertDockerRuntimeClosure(onbuild.replace(/FROM build$/, "FROM export-hook")),
+    /ONBUILD triggers are unsupported/,
+  );
 });
 
 test("Docker image installs the daemon closure traced from the lockfile tree", () => {
