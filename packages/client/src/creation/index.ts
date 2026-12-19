@@ -7,9 +7,13 @@ import type { CreateAgentRequestOptions, CreateWorkspaceRequestOptions } from ".
 
 /** This transmission failed before creation dispatch, including dispatcher authorization denial. */
 export class CreationNotSentError extends Error {
+  readonly code?: string;
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = "CreationNotSentError";
+    if (cause instanceof Error && "code" in cause && typeof cause.code === "string") {
+      this.code = cause.code;
+    }
   }
 }
 
@@ -247,10 +251,10 @@ export class CreationClient {
         notSent && (operation.mayHaveBeenSent || operation.pendingRequests > 1)
           ? new Error(error.message, { cause: error })
           : error;
-      if (
-        operation.settled ||
-        (error instanceof Error && "code" in error && error.code === "DAEMON_CONNECTION_LOST")
-      )
+      const connectionLost =
+        error instanceof Error && "code" in error && error.code === "DAEMON_CONNECTION_LOST";
+      // A queued request with definitive unsent proof has nothing to recover on reconnect.
+      if (operation.settled || (connectionLost && !(failure instanceof CreationNotSentError)))
         return;
       this.fail(operation, failure);
     } finally {

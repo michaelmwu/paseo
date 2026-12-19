@@ -1,3 +1,6 @@
+import { buildMenuRepositoryUrl } from "@/git/forge-url";
+import { openForgeUrl } from "@/git/open-forge-url";
+import { useWorkspace } from "@/stores/session-store-hooks";
 import { memo, useCallback, useMemo, useState, type Ref } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
@@ -388,6 +391,7 @@ function GroupHeaderWithMenu({
         testID={`sidebar-project-context-menu-${menu.viewKey}`}
       >
         <ProjectMenuItems
+          project={menu}
           projectViewKey={menu.viewKey}
           projectHosts={menu.hosts}
           projectPath={projectPath}
@@ -634,12 +638,14 @@ function StatusBucketIcon({ bucket }: { bucket: StatusBucket }) {
 }
 
 function ProjectMenuItems({
+  project,
   projectViewKey,
   projectHosts,
   projectPath,
   onRemoveProject,
   removeProjectStatus,
 }: {
+  project: ProjectHeaderMenu;
   projectViewKey: string;
   projectHosts: ProjectHeaderMenu["hosts"];
   projectPath: string;
@@ -649,6 +655,23 @@ function ProjectMenuItems({
   const { t } = useTranslation();
   const toast = useToast();
   const localDaemonServerId = useLocalDaemonServerId();
+  const placement = project.repositoryPlacement;
+  const workspace = useWorkspace(placement?.serverId ?? null, placement?.workspaceId ?? null);
+  const projectKey = project.projectKey;
+  const repositoryUrl =
+    project.projectKind === "git"
+      ? (buildMenuRepositoryUrl({
+          forge: workspace?.forge,
+          forgeWeb: workspace?.forgeWeb,
+          remoteUrl: workspace?.gitRuntime?.remoteUrl,
+        }) ??
+        (projectKey && /^remote:[a-z0-9.-]+\//iu.test(projectKey)
+          ? buildMenuRepositoryUrl({ remoteUrl: `https://${projectKey.slice("remote:".length)}` })
+          : null))
+      : null;
+  const handleOpenRepository = useCallback(() => {
+    void openForgeUrl(repositoryUrl);
+  }, [repositoryUrl]);
   const settingsTarget = projectHosts[0];
   const openProjectLinks = useOpenSidebarProjectLinks();
   const { suggestions, links } = useSidebarProjectLinks(projectHosts);
@@ -694,6 +717,15 @@ function ProjectMenuItems({
               ? "settings.projectLinks.entry.linkAction"
               : "settings.projectLinks.entry.manageAction",
           )}
+        </ContextMenuItem>
+      ) : null}
+      {repositoryUrl ? (
+        <ContextMenuItem
+          testID={`sidebar-project-menu-open-repository-${projectViewKey}`}
+          leading={openInNewWindowLeadingIcon}
+          onSelect={handleOpenRepository}
+        >
+          {t("common.openRepository")}
         </ContextMenuItem>
       ) : null}
       {canOpenInNewWindow ? (

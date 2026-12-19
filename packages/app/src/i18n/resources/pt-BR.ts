@@ -104,6 +104,7 @@ export const ptBR: TranslationResources = {
     total: "{{total}} correspondências",
   },
   common: {
+    openRepository: "Abrir repositório",
     bottomSheetBackdrop: "Fundo do painel inferior",
     back: "Voltar",
     loading: "Carregando...",
@@ -112,6 +113,7 @@ export const ptBR: TranslationResources = {
       back: "Voltar",
       cancel: "Cancelar",
       close: "Fechar",
+      openFiles: "Abrir arquivos",
       copy: "Copiar",
       copyLine: "Copiar linha",
       dismiss: "Dispensar",

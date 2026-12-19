@@ -103,6 +103,7 @@ export const ar: TranslationResources = {
     total: "{{total}} تطابقات",
   },
   common: {
+    openRepository: "فتح المستودع",
     bottomSheetBackdrop: "خلفية اللوحة السفلية",
     back: "خلف",
     loading: "تحميل...",
@@ -111,6 +112,7 @@ export const ar: TranslationResources = {
       back: "خلف",
       cancel: "يلغي",
       close: "يغلق",
+      openFiles: "فتح الملفات",
       copy: "ينسخ",
       copyLine: "نسخ السطر",
       dismiss: "رفض",

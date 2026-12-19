@@ -73,6 +73,9 @@ import {
   buildNewWorkspaceDraftKey,
   generateDraftId,
 } from "@/stores/draft-keys";
+import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
+import { confirmDialog } from "@/utils/confirm-dialog";
+import { missingRemoteRepo } from "@/add-project-flow/missing-remote";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-flow-store";
 import {
@@ -109,6 +112,7 @@ import { isEmptyWorkspaceSubmission, runCreateEmptyWorkspace } from "./new-works
 import {
   getWorkspaceNamingAttachments,
   remapDraftCwdToWorkspace,
+  resolveNewWorkspaceBaseContext,
 } from "./new-workspace-fork-context";
 import {
   buildPickerOptionData,
@@ -718,6 +722,13 @@ function buildComposerConfig(input: {
   };
 }
 
+function resolveComposerSetup(
+  saved: PendingWorkspaceDraftSetup | null,
+  fork: PendingWorkspaceDraftSetup | null,
+) {
+  return saved?.fresh ? saved.setup : fork?.setup;
+}
+
 function usePendingWorkspaceDraftSetup(
   draftId: string | undefined,
 ): PendingWorkspaceDraftSetup | null {
@@ -1266,7 +1277,16 @@ function NewWorkspaceScreenReady({
   const projectIconDataByProjectViewKey = useProjectIcons({
     projects: projectIconTargets,
   });
-  const forkDraftSetup = usePendingWorkspaceDraftSetup(draftId);
+  const savedSetup = usePendingWorkspaceDraftSetup(draftId);
+  const { checkoutSourceDirectory, forkFromCurrentBranch } = resolveNewWorkspaceBaseContext({
+    forkSetup: savedSetup,
+    selectedServerId,
+    sourceServerId: serverId,
+    selectedProject,
+    sourceProject: routeProject,
+    sourceDirectory: selectedSourceDirectory,
+  });
+  const forkDraftSetup = forkFromCurrentBranch ? savedSetup : null;
   const draftContextScopeKey = useDraftWorkspaceAttachmentScopeKey(draftId);
   const visibleDraftContextScopeKeys = useMemo(
     () => resolveVisibleDraftContextScopeKeys({ isDraftHandoffActive, draftContextScopeKey }),
@@ -1278,7 +1298,8 @@ function NewWorkspaceScreenReady({
       serverId: selectedServerId,
       workspaceDirectory: workspace?.workspaceDirectory ?? null,
       sourceDirectory: selectedSourceDirectory,
-      initialSetup: forkDraftSetup?.setup ?? restoredPlacement?.composerSetup,
+      initialSetup:
+        resolveComposerSetup(savedSetup, forkDraftSetup) ?? restoredPlacement?.composerSetup,
     }),
   });
   const composerState = chatDraft.composerState;
@@ -1342,7 +1363,7 @@ function NewWorkspaceScreenReady({
 
   const { status: checkoutStatus } = useCheckoutStatusQuery({
     serverId: selectedServerId,
-    cwd: selectedSourceDirectory ?? "",
+    cwd: checkoutSourceDirectory ?? "",
   });
 
   const {
@@ -1399,8 +1420,9 @@ function NewWorkspaceScreenReady({
   );
   const triggerLabel = useMemo(() => {
     const displayItem = itemById.get(selectedOptionId);
-    return displayItem ? pickerItemLabel(displayItem) : "main";
-  }, [itemById, selectedOptionId]);
+    if (displayItem) return pickerItemLabel(displayItem);
+    return workspaceStart === "fork" ? t("newWorkspace.tooltips.startingRef") : "main";
+  }, [itemById, selectedOptionId, t, workspaceStart]);
   const selectPickerItem = useCallback(
     (item: PickerItem) => {
       setup.chooseRef(item);
@@ -1449,12 +1471,57 @@ function NewWorkspaceScreenReady({
     [clearPickerSelectionForTargetChange, selectProjectOption, selectedProjectOptionId],
   );
 
+  const [addedTarget, setAddedTarget] = useState<{ hostId: string; projectId: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!addedTarget || addedTarget.hostId !== selectedServerId) return;
+    for (const [optionId, project] of projectByOptionId) {
+      if (getHostProjectId(project, selectedServerId) !== addedTarget.projectId) continue;
+      selectProjectOption(optionId);
+      setAddedTarget(null);
+      break;
+    }
+  }, [addedTarget, projectByOptionId, selectProjectOption, selectedServerId]);
   const handleSelectWorkspaceHost = useCallback(
-    (id: string) => {
-      handleSelectHost(id);
-      clearPickerSelectionForTargetChange(selectedServerId, id);
+    async (id: string) => {
+      const switchHost = (hostId: string) => {
+        handleSelectHost(hostId);
+        clearPickerSelectionForTargetChange(selectedServerId, hostId);
+      };
+      const repo = missingRemoteRepo(selectedProject, projects, id);
+      if (id !== selectedServerId && repo) {
+        handleHostPickerOpenChange(false);
+        const hostName = allHosts.find((host) => host.serverId === id)?.label ?? id;
+        const clone = await confirmDialog({
+          title: `Add ${repo} to ${hostName}?`,
+          message: `Clone from GitHub on ${hostName}, or switch hosts and choose a different project. Local edits, unpushed commits and running processes stay on this host. Check the branch before sending.`,
+          confirmLabel: "Clone from remote",
+          cancelLabel: "Switch host only",
+        });
+        if (clone) {
+          useAddProjectFlowStore.getState().open(id, {
+            cloneRepo: repo,
+            onAdded: (hostId, addedProjectId) => {
+              setAddedTarget({ hostId, projectId: addedProjectId });
+              switchHost(hostId);
+            },
+          });
+          return;
+        }
+      }
+      setAddedTarget(null);
+      switchHost(id);
     },
-    [clearPickerSelectionForTargetChange, handleSelectHost, selectedServerId],
+    [
+      allHosts,
+      projects,
+      selectedProject,
+      handleHostPickerOpenChange,
+      clearPickerSelectionForTargetChange,
+      handleSelectHost,
+      selectedServerId,
+    ],
   );
 
   const handleAddProject = useCallback(() => {
@@ -1544,15 +1611,19 @@ function NewWorkspaceScreenReady({
               queryClient,
               client: connectedClient,
               serverId: selectedServerId,
-              cwd: selectedSourceDirectory,
+              cwd: checkoutSourceDirectory ?? selectedSourceDirectory,
             })
           : null;
         if (checkoutStatusForCreate) {
           const base =
             selectedItem ?? defaultBasePickerItem(checkoutStatusForCreate, workspaceStart);
           admittedBase = base;
-          validateNewWorkspace = () =>
+          validateNewWorkspace = () => {
+            if (workspaceStart === "fork" && !base) {
+              throw new Error(t("newWorkspace.tooltips.startingRef"));
+            }
             checkoutRequestOrExplain(() => setup.checkoutRequestFor(base), t);
+          };
         }
         placement = {
           kind: "project",
@@ -1670,6 +1741,7 @@ function NewWorkspaceScreenReady({
       t,
       withConnectedClient,
       workingDirectory,
+      checkoutSourceDirectory,
       workspaceStart,
     ],
   );
@@ -1694,6 +1766,7 @@ function NewWorkspaceScreenReady({
           useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
             draftId,
             sourceDirectory: forkDraftSetup?.sourceDirectory ?? selectedSourceDirectory,
+            fresh: !forkDraftSetup,
             setup: submittedSetup,
           });
         }

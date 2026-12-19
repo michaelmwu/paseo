@@ -104,6 +104,7 @@ export const es: TranslationResources = {
     total: "{{total}} coincidencias",
   },
   common: {
+    openRepository: "Abrir repositorio",
     bottomSheetBackdrop: "Fondo del panel inferior",
     back: "Atrás",
     loading: "Cargando...",
@@ -112,6 +113,7 @@ export const es: TranslationResources = {
       back: "Atrás",
       cancel: "Cancelar",
       close: "Cerrar",
+      openFiles: "Abrir archivos",
       copy: "Copiar",
       copyLine: "Copiar línea",
       dismiss: "Despedir",

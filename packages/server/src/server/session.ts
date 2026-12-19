@@ -406,6 +406,7 @@ import {
   createProjectDirectory,
   ProjectDirectoryRequestError,
 } from "./project-directory-service.js";
+import { isMatchingCheckout } from "./matching-checkout.js";
 import { runGitCommand } from "../utils/run-git-command.js";
 import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
 import { resolveWorktreeSourceCwd } from "./workspace-source.js";
@@ -9813,7 +9814,19 @@ export class Session {
       await this.filesystem.ensureDirectory(targetParent);
       try {
         await lstat(checkoutPath);
-        throw new Error(`Checkout path already exists: ${checkoutPath}`);
+        const matchingCheckout = await isMatchingCheckout(checkoutPath, repo.cloneUrl);
+        this.emit({
+          type: "project.github.clone.response",
+          payload: {
+            requestId: request.requestId,
+            repo: repo.displayName,
+            checkoutPath,
+            matchingCheckout,
+            project: null,
+            error: `Checkout path already exists: ${checkoutPath}`,
+          },
+        });
+        return;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
           throw error;

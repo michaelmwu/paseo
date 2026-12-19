@@ -45,6 +45,7 @@ const Schema: z.ZodType<{
     z.object({
       setup: WorkspaceDraftTabSetupStorageSchema,
       sourceDirectory: z.string().nullable().optional(),
+      fresh: z.boolean().optional(),
     }),
   ),
 });
