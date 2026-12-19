@@ -55,6 +55,11 @@ export const BUILTIN_TOOL_METADATA = {
 
   // Orchestration (hosts, workspaces, agents, prompts, permissions, providers, scripts, terminals)
   list_hosts: { group: "orchestration", scope: "both", permission: "daemon.read" },
+  list_host_activity_summaries: {
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   create_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   list_workspaces: { group: "orchestration", scope: "both", permission: "workspace.read" },
   inspect_workspace: { group: "orchestration", scope: "both", permission: "workspace.read" },
@@ -85,6 +90,24 @@ export const BUILTIN_TOOL_METADATA = {
   kill_terminal: { group: "orchestration", scope: "both", permission: "workspace.write" },
   capture_terminal: { group: "orchestration", scope: "both", permission: "workspace.read" },
   send_terminal_keys: { group: "orchestration", scope: "both", permission: "workspace.write" },
+
+  list_instruction_targets: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  send_host_instruction: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+  get_host_instruction_status: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  cancel_host_instruction: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
+  reply_host_instruction: { group: "orchestration", scope: "agent", permission: "workspace.write" },
 
   // Schedules & agent-scoped heartbeats
   create_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },

@@ -624,9 +624,22 @@ describe("dispatchComposerAgentMessage", () => {
   it("rolls back optimistic non-steering steer message cleanly on host rejection", async () => {
     const rejection = new Error("Non-steering host rejected prompt");
     const stream = createFakeStream();
+    const client = createFakeSendClient({
+      rejection,
+      beforeRejection: ({ options }) => {
+        expect(stream.tail.get("acp-agent")).toEqual([
+          expect.objectContaining({
+            kind: "user_message",
+            text: "rejected follow-up",
+            clientMessageId: options.messageId,
+          }),
+        ]);
+        expect(stream.tail.get("acp-agent")?.[0]?.turnId).toBeUndefined();
+      },
+    });
     await expect(
       dispatchComposerAgentMessage({
-        client: createFakeSendClient({ rejection }),
+        client,
         agentId: "acp-agent",
         text: "rejected follow-up",
         attachments: [],
@@ -636,7 +649,12 @@ describe("dispatchComposerAgentMessage", () => {
         activeTurnId: "turn-1",
         supportsActiveTurnSteering: false,
       }),
-    ).rejects.toBe(rejection);
+    ).rejects.toMatchObject({
+      name: "ComposerMessageSubmissionError",
+      cause: rejection,
+      message: rejection.message,
+      clientMessageId: expect.any(String),
+    });
     expect(stream.head.get("acp-agent")).toEqual([]);
     expect(stream.tail.get("acp-agent") ?? []).toEqual([]);
   });
@@ -655,7 +673,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission: stream,
       }),
-    ).rejects.toBe(rejection);
+    ).rejects.toMatchObject({
+      cause: rejection,
+      message: rejection.message,
+      clientMessageId: expect.any(String),
+    });
 
     expect(stream.head.get("agent")).toEqual([]);
     expect(stream.tail.get("agent") ?? []).toEqual([]);
@@ -675,7 +697,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission: stream,
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
 
     expect(stream.tail.get("agent") ?? []).toEqual([]);
   });
@@ -698,7 +724,11 @@ describe("dispatchComposerAgentMessage", () => {
         uploadImages: passthroughUploadImages,
         submission,
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
   });
 
   it("surfaces an ambiguous failure even when a concurrent canonical echo was observed", async () => {
@@ -720,7 +750,11 @@ describe("dispatchComposerAgentMessage", () => {
         submission,
         activeTurnBehavior: "steer",
       }),
-    ).rejects.toBe(transportError);
+    ).rejects.toMatchObject({
+      cause: transportError,
+      message: transportError.message,
+      clientMessageId: expect.any(String),
+    });
   });
 
   it("sends text + uploaded images + structured attachments without inlining base64 and appends user_message to the tail when head is empty", async () => {

@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { copyFile, mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { TestInfo } from "@playwright/test";
+import type { Locator, TestInfo } from "@playwright/test";
 import type { FetchRecentProviderSessionsRequestMessage } from "@getpaseo/protocol/messages";
 import { loadProtocolSchemas } from "../support/helpers/daemon-client-loader";
 import { expect, test, type Page } from "../support/fixtures";
@@ -17,6 +17,8 @@ import {
   openProjectViaDaemon,
   type OpenedProject,
 } from "../support/helpers/new-workspace";
+import { getServerId } from "../support/helpers/server-id";
+import { openWorkspaceSidebarKebab } from "../support/helpers/sidebar";
 import { createTempDirectory, createTempGitRepo } from "../support/helpers/workspace";
 
 const SCREENSHOT_DIRECTORY = path.join(
@@ -72,7 +74,6 @@ let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
 test.setTimeout(120_000);
 
 test.beforeAll(async () => {
-  await mkdir(SCREENSHOT_DIRECTORY, { recursive: true });
   const repo = await createTempGitRepo("isf-", {
     originUrl: "https://github.com/paseo-e2e/import-session-fixture.git",
   });
@@ -475,6 +476,89 @@ test("captures the desktop import sheet and command-center entry", async ({ page
   });
 });
 
+test("desktop workspace menus can import into an inactive sidebar workspace", async ({
+  page,
+}, testInfo) => {
+  const flow = new ImportSessionFlow(page);
+  const { workspaceId } = scenario.project;
+  const activeWorkspaceId = scenario.reuseTarget.workspaceId;
+  const viewport = { width: 1280, height: 800 };
+  const key = `${getServerId()}:${workspaceId}`;
+  const importItem = page.getByTestId(`sidebar-workspace-menu-import-session-${key}`);
+  const row = page.getByTestId(`sidebar-workspace-row-${key}`);
+
+  async function openRowMenu(trigger: "ellipsis" | "right-click") {
+    if (trigger === "ellipsis") {
+      await openWorkspaceSidebarKebab(page, workspaceId);
+    } else {
+      await row.click({ button: "right" });
+    }
+    const surface = trigger === "ellipsis" ? "dropdown" : "context";
+    const menu = page.getByTestId(`sidebar-workspace-${surface}-menu-${key}`);
+    await expect(menu).toBeVisible();
+    await expect(importItem).toBeEnabled();
+    return menu;
+  }
+
+  await flow.openWorkspace(workspaceId, viewport);
+  await page.getByTestId("workspace-header-menu-trigger").click();
+  await expect(page.getByTestId("workspace-header-import-agent")).toBeEnabled();
+  await captureWorkspaceMenu(
+    page.getByTestId("workspace-header-menu"),
+    testInfo.outputPath("workspace-header-ellipsis.png"),
+  );
+  await page.keyboard.press("Escape");
+
+  for (const selection of ["active", "inactive"]) {
+    if (selection === "inactive") await flow.openWorkspace(activeWorkspaceId, viewport);
+    const dropdown = await openRowMenu("ellipsis");
+    for (const label of [
+      "Copy path",
+      "Copy branch name",
+      "Rename workspace",
+      "Import session",
+      "Labels",
+      "Archive",
+    ]) {
+      await expect(
+        dropdown.getByRole("menuitem", { name: label, exact: label !== "Archive" }),
+      ).toBeVisible();
+    }
+    const dropdownLabels = await dropdown
+      .getByRole("menuitem")
+      .filter({ visible: true })
+      .allTextContents();
+    if (selection === "inactive") {
+      await captureWorkspaceMenu(dropdown, testInfo.outputPath("workspace-row-ellipsis.png"));
+      await importItem.click();
+      await flow.expectScope("This workspace");
+      await flow.expectRows({ first: [scenario.importSessionId] });
+      await flow.close();
+    } else {
+      await page.keyboard.press("Escape");
+    }
+    await expect(dropdown).toBeHidden();
+
+    const context = await openRowMenu("right-click");
+    await expect(context.getByRole("menuitem").filter({ visible: true })).toHaveText(
+      dropdownLabels,
+    );
+    if (selection === "inactive") {
+      await captureWorkspaceMenu(context, testInfo.outputPath("workspace-row-right-click.png"));
+      await importItem.click();
+      await flow.expectScope("This workspace");
+      await flow.expectRows({ first: [scenario.importSessionId] });
+      await expect(page).toHaveURL(new RegExp(`/workspace/${activeWorkspaceId}`));
+    } else {
+      await page.keyboard.press("Escape");
+      await expect(context).toBeHidden();
+    }
+  }
+
+  await flow.importSession(scenario.importSessionId);
+  await flow.expectImportedIntoWorkspace(workspaceId, "Review the invoice migration");
+});
+
 async function recordClaudeListRequests(
   page: Page,
 ): Promise<FetchRecentProviderSessionsRequestMessage[]> {
@@ -633,9 +717,24 @@ test("large import lists keep mounted rows bounded and remain scrollable", async
   }
 });
 
+async function captureWorkspaceMenu(menu: Locator, outputPath: string): Promise<void> {
+  await expect
+    .poll(() =>
+      menu.evaluate((element) => {
+        for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
+          if (getComputedStyle(ancestor).opacity !== "1") return false;
+        }
+        return true;
+      }),
+    )
+    .toBe(true);
+  await menu.screenshot({ path: outputPath, animations: "disabled" });
+}
+
 async function capture(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   const outputPath = testInfo.outputPath(name);
   await page.screenshot({ path: outputPath, fullPage: true });
+  await mkdir(SCREENSHOT_DIRECTORY, { recursive: true });
   await copyFile(outputPath, path.join(SCREENSHOT_DIRECTORY, name));
 }
 

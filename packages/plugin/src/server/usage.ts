@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { z, type ZodType } from "zod";
 import { ProviderLaunchSchema, type ProviderLaunch } from "./provider.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
@@ -288,7 +289,13 @@ export function isWrapperLaunch({
   if (!command) return false;
   const base = command.replaceAll("\\", "/").split("/").pop()?.toLowerCase() ?? "";
   const stem = base.replace(/\.(?:exe|cmd|bat|ps1)$/, "");
-  if (stem !== expectedBinary.toLowerCase()) return true;
+  if (stem !== expectedBinary.toLowerCase()) {
+    // A host operator may attest that one exact wrapper uses the provider's normal login.
+    // Read the daemon environment, never an agent's launch environment.
+    if (expectedBinary !== "claude" && expectedBinary !== "codex") return true;
+    const trusted = process.env[`PASEO_508_${expectedBinary.toUpperCase()}_USAGE_WRAPPER`];
+    if (!isAbsolute(launch.command) || launch.command !== trusted) return true;
+  }
 
   if (!isolatingFlags?.length) return false;
 
