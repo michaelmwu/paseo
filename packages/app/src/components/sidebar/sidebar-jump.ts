@@ -37,6 +37,7 @@ export function takeSidebarJump(
   )
     return true;
   rows.setState({
+    highlightedProject: null,
     request: {
       jump: pending,
       expandIfClipped: target.expandIfClipped,

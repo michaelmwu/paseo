@@ -123,9 +123,9 @@ it.each([true, false])(
 );
 
 it.each([
-  { offset: 650, expected: 800 }, // Clipped at the bottom.
-  { offset: 810, expected: 800 }, // Clipped at the top.
-  { offset: 720, expected: 720 }, // Already fully visible.
+  { offset: 650, expected: 760 }, // Clipped at the bottom.
+  { offset: 810, expected: 760 }, // Clipped at the top.
+  { offset: 720, expected: 760 }, // Already fully visible.
 ])("reveals a project from offset $offset at $expected", async ({ offset, expected }) => {
   const store = createSidebarRowRevealStore();
   const tree = render(
@@ -141,9 +141,44 @@ it.each([
   );
   const scroll = tree.getByTestId("scroll");
   scroll.scrollTop = offset;
-  act(() => store.setState({ request: { key: "project:target", complete: false } }));
+  const jump = { kind: "project" as const, key: "target" };
+  act(() => {
+    useSidebarJump.setState({ pending: jump });
+    takeSidebarJump(jump, store, {
+      groupMode: "project",
+      projectKey: "target",
+      visibleWorkspaceKey: null,
+    });
+  });
   await waitFor(() => expect(store.getState().request?.complete).toBe(true));
   expect(scroll.scrollTop).toBe(expected);
+  expect(store.getState().highlightedProject).toBe(jump);
+});
+
+it("completes the project highlight even when the list is shorter than its viewport", async () => {
+  const store = createSidebarRowRevealStore();
+  const jump = { kind: "project" as const, key: "target" };
+  render(
+    <View style={containerStyle}>
+      <SidebarRowRevealContext.Provider value={store}>
+        <SidebarSectionScroll testID="scroll">
+          <View />
+          <View style={rowStyle} />
+          <Row id="project:target" />
+        </SidebarSectionScroll>
+      </SidebarRowRevealContext.Provider>
+    </View>,
+  );
+  act(() => {
+    useSidebarJump.setState({ pending: jump });
+    takeSidebarJump(jump, store, {
+      groupMode: "project",
+      projectKey: "target",
+      visibleWorkspaceKey: null,
+    });
+  });
+  await waitFor(() => expect(store.getState().highlightedProject).toBe(jump));
+  expect(useSidebarJump.getState().pending).toBeNull();
 });
 
 it.each([0, 64])(
@@ -243,7 +278,7 @@ it.each(["workspace", "project"] as const)(
     });
     await waitFor(() => expect(useSidebarJump.getState().pending).toBeNull());
     const scroll = tree.getByTestId("scroll");
-    expect(scroll.scrollTop).toBe(gapStyle.height);
+    expect(scroll.scrollTop).toBe(kind === "project" ? 760 : gapStyle.height);
     const naturalMax = gapStyle.height + rowStyle.height - containerStyle.height;
     scroll.scrollTop = naturalMax + 10;
     await waitFor(() => expect(scroll.scrollTop).toBe(naturalMax + 10));
