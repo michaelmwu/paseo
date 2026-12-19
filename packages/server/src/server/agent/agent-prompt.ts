@@ -86,7 +86,7 @@ function toSubmissionOptions(
 export type PromptDispatchDisposition = "out_of_band" | "steered" | "turn_started";
 
 /** A dispatched prompt. A started turn carries its sender's start outcome. */
-type PromptTurnOutcome = "completed" | "failed" | "cancelled" | "outcome_unknown";
+export type PromptTurnOutcome = "completed" | "failed" | "cancelled" | "outcome_unknown";
 
 export type PromptDispatchResult =
   | { disposition: "turn_started"; started: Promise<void>; finished: Promise<PromptTurnOutcome> }
@@ -162,7 +162,7 @@ async function startOrReplaceRun(
   return { iterator, replaced };
 }
 
-async function drainAgentRunIterator(
+export async function drainAgentRunIterator(
   iterator: AsyncGenerator<import("./agent-sdk-types.js").AgentStreamEvent>,
 ): Promise<PromptTurnOutcome> {
   let outcome: PromptTurnOutcome = "outcome_unknown";

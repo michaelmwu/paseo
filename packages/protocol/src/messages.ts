@@ -1077,6 +1077,15 @@ export const AgentBackgroundWorkSummarySchema = z.object({
 
 export type AgentBackgroundWorkSummary = z.infer<typeof AgentBackgroundWorkSummarySchema>;
 
+const gitObjectId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+export const AgentTurnChangesSchema = z.object({
+  turnId: z.string(),
+  before: gitObjectId,
+  after: gitObjectId,
+  checkoutRoot: z.string().min(1).optional(),
+});
+export type AgentTurnChanges = z.infer<typeof AgentTurnChangesSchema>;
+
 export const AgentSnapshotPayloadSchema = z.object({
   id: z.string(),
   provider: AgentProviderSchema,
@@ -1107,6 +1116,7 @@ export const AgentSnapshotPayloadSchema = z.object({
    */
   localWaitingOn: z.number().int().nonnegative().optional(),
   activeTurn: AgentActiveTurnPayloadSchema.nullable().optional(),
+  latestTurnChanges: AgentTurnChangesSchema.nullable().optional(),
   nextTurnPending: z.boolean().optional(),
   capabilities: AgentCapabilityFlagsSchema,
   currentModeId: z.string().nullable(),
@@ -2679,6 +2689,27 @@ export const AgentRewindResponseMessageSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     ok: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentPlanReviewActionSchema = z.enum(["request_changes", "implement_with_notes"]);
+export type AgentPlanReviewAction = z.infer<typeof AgentPlanReviewActionSchema>;
+
+export const AgentPlanReviewRequestMessageSchema = z.object({
+  type: z.literal("agent.plan.review.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  permissionRequestId: z.string(),
+  action: AgentPlanReviewActionSchema,
+  text: z.string(),
+});
+
+export const AgentPlanReviewResponseMessageSchema = z.object({
+  type: z.literal("agent.plan.review.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
     error: z.string().nullable(),
   }),
 });
@@ -4427,6 +4458,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentConfigApplyRequestMessageSchema,
   AgentDetachRequestMessageSchema,
   AgentRewindRequestMessageSchema,
+  AgentPlanReviewRequestMessageSchema,
   AgentPermissionResponseMessageSchema,
   DiffSubscribeRequestSchema,
   DiffUnsubscribeRequestSchema,
@@ -4993,6 +5025,7 @@ export const ServerInfoStatusPayloadSchema = z
         providerOptionControls: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
+        latestTurnChanges: z.boolean().optional(),
         binaryChunkingV1: z.boolean().optional(),
         // COMPAT(frameCodecs): added in v0.20.0, keep optional while older daemons omit frame codecs.
         frameCodecs: z.array(z.string().min(1)).optional(),
@@ -5041,6 +5074,7 @@ export const ServerInfoStatusPayloadSchema = z
         agentProfiles: z.boolean().optional(),
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: z.boolean().optional(),
+        planReview: z.boolean().optional(),
         // COMPAT(networkTunnel): added in v0.17.6, remove gate after 2027-05-26.
         networkTunnel: z.boolean().optional(),
         // COMPAT(routedNetworkTunnel): added in v0.18.3, remove gate after 2027-06-01.
@@ -9165,6 +9199,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentConfigApplyResponseMessageSchema,
   AgentDetachResponseMessageSchema,
   AgentRewindResponseMessageSchema,
+  AgentPlanReviewResponseMessageSchema,
   UpdateAgentResponseMessageSchema,
   ProjectRenameResponseSchema,
   ProjectIconSetResponseSchema,
