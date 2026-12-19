@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Logger } from "pino";
 import type { AgentManager, ManagedAgent } from "../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../agent/agent-sdk-types.js";
-import type { AgentStorage } from "../agent/agent-storage.js";
+import type { AgentStorage, StoredAgentRecord } from "../agent/agent-storage.js";
 import { curateAgentActivity } from "../agent/activity-curator.js";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "../agent/agent-loading.js";
 import { ForegroundPromptStart } from "../agent/agent-run-state.js";
@@ -119,6 +119,7 @@ function retainsWorkspace(config: NewAgentConfig): boolean {
 }
 
 const SCHEDULE_TICK_INTERVAL_MS = 1000;
+const QUOTA_RESET_BUFFER_MS = 60_000;
 
 // A run failed because its target no longer exists: the agent was deleted or
 // archived, or a new-agent cwd was removed. These are permanent, so the schedule
@@ -350,6 +351,7 @@ type ScheduleAgentManager = Pick<
     | "createAgentFromRecord"
     | "resolveDefaultModelId"
     | "getRegisteredProviderIds"
+    | "getLatestTimelineItem"
     | "resumeAgentFromPersistence"
     | "runAgent"
     | "waitForAgentEvent"
@@ -380,6 +382,7 @@ export interface ScheduleServiceOptions {
   getProjectRoot?: (projectId: string) => Promise<string | null>;
   getWorkspace?: (workspaceId: string) => Promise<PersistedWorkspaceRecord | null>;
   archiveWorkspace: (workspaceId: string) => Promise<void>;
+  assertQuotaResumeAllowed: (record: StoredAgentRecord) => Promise<void>;
   now?: () => Date;
   runner?: (schedule: StoredSchedule, runId: string) => Promise<ScheduleExecutionResult>;
 }
@@ -407,6 +410,7 @@ export class ScheduleService {
   private readonly getProjectRoot: ScheduleServiceOptions["getProjectRoot"];
   private readonly getWorkspace: ScheduleServiceOptions["getWorkspace"];
   private readonly archiveWorkspace: (workspaceId: string) => Promise<void>;
+  private readonly assertQuotaResumeAllowed: ScheduleServiceOptions["assertQuotaResumeAllowed"];
   private readonly now: () => Date;
   private readonly runner: (
     schedule: StoredSchedule,
@@ -429,6 +433,7 @@ export class ScheduleService {
       (schedule, change) => this.syncHeartbeat(schedule, change),
     );
     this.agentStorage = options.agentStorage;
+    this.assertQuotaResumeAllowed = options.assertQuotaResumeAllowed;
     this.createAgent = options.createAgent;
     this.createDirectoryWorkspace = options.createDirectoryWorkspace;
     this.createPaseoWorktreeWorkspace = options.createPaseoWorktreeWorkspace;
@@ -498,6 +503,50 @@ export class ScheduleService {
       name: trimOptionalName(input.name),
       prompt,
       target: input.target,
+    });
+  }
+
+  async createQuotaResume(agentId: string, messageId: string): Promise<StoredSchedule> {
+    const now = this.now();
+    const record = await this.agentStorage.get(agentId);
+    const latest = await this.agentManager.getLatestTimelineItem(agentId);
+    if (
+      record?.provider !== "claude" ||
+      record.archivedAt ||
+      this.agentManager.hasInFlightRun(agentId) ||
+      latest?.type !== "assistant_message" ||
+      latest.messageId !== messageId ||
+      !latest.quotaResetAt
+    ) {
+      throw new ScheduleStateConflictError("The quota rejection is no longer the latest turn");
+    }
+
+    await this.assertQuotaResumeAllowed(record);
+    const resetsAt = Date.parse(latest.quotaResetAt);
+    if (!(resetsAt > now.getTime())) {
+      throw new ScheduleStateConflictError("The quota reset has already passed");
+    }
+    const bufferedReset = new Date(resetsAt + QUOTA_RESET_BUFFER_MS);
+    if (!Number.isFinite(bufferedReset.getTime())) {
+      throw new ScheduleStateConflictError("The provider reported an invalid quota reset");
+    }
+    const runAt = bufferedReset.toISOString();
+    const input: CreateScheduleInput = {
+      name: "Resume at reset",
+      prompt: "Continue the previous task from where you left off.",
+      target: { type: "agent", agentId },
+      cadence: { type: "cron", expression: "0 0 * * *" },
+      maxRuns: 1,
+      runOnCreate: false,
+    };
+    return this.store.createIfAbsent(`quota-${messageId}`, {
+      ...this.buildScheduleRecord(input, {
+        name: input.name ?? null,
+        prompt: input.prompt,
+        target: input.target,
+      }),
+      nextRunAt: runAt,
+      quotaReset: { messageId, runAt },
     });
   }
 
@@ -629,7 +678,8 @@ export class ScheduleService {
         ...schedule,
         status: "active" as const,
         pausedAt: null,
-        nextRunAt: computeNextRunAt(schedule.cadence, now).toISOString(),
+        nextRunAt:
+          schedule.quotaReset?.runAt ?? computeNextRunAt(schedule.cadence, now).toISOString(),
         updatedAt: now.toISOString(),
       };
     });
@@ -638,6 +688,9 @@ export class ScheduleService {
 
   async update(input: UpdateScheduleInput): Promise<StoredSchedule> {
     const next = await this.store.update(input.id, async (schedule) => {
+      if (schedule.quotaReset) {
+        throw new ScheduleStateConflictError("Quota reset schedules use the provider’s reset time");
+      }
       const now = this.now();
       let updated: StoredSchedule = schedule;
 
@@ -800,6 +853,11 @@ export class ScheduleService {
     if (schedule.status === "completed") {
       throw new ScheduleStateConflictError(`Schedule ${id} is already completed`);
     }
+    if (schedule.quotaReset) {
+      throw new ScheduleStateConflictError(
+        "Quota reset schedules wait for the provider’s reset time",
+      );
+    }
     if (this.runningScheduleIds.has(id)) {
       throw new ScheduleStateConflictError(`Schedule ${id} is already running`);
     }
@@ -898,6 +956,7 @@ export class ScheduleService {
 
       if (
         updated.status === "active" &&
+        !updated.quotaReset &&
         updated.nextRunAt &&
         new Date(updated.nextRunAt).getTime() <= now.getTime()
       ) {
@@ -1173,49 +1232,94 @@ export class ScheduleService {
     requireSchedule(updatedSchedule, params.scheduleId);
   }
 
+  private async executeAgentSchedule(
+    schedule: StoredSchedule,
+    runId: string,
+    agentId: string,
+  ): Promise<ScheduleExecutionResult> {
+    const wrappedPrompt = formatSystemNotificationPrompt(buildScheduleFireBody(schedule, runId));
+    const record = await this.agentStorage.get(agentId);
+    if (!record) {
+      throw new ScheduleTargetGoneError(`Agent ${agentId} no longer exists`);
+    }
+    if (record.archivedAt) {
+      throw new ScheduleTargetGoneError(`Agent ${agentId} is archived`);
+    }
+
+    const agent = await ensureAgentLoaded(agentId, {
+      agentManager: this.agentManager,
+      agentStorage: this.agentStorage,
+      logger: this.logger,
+    });
+    if (schedule.quotaReset) {
+      await this.assertQuotaResumeAllowed(record);
+      const [latest, saved] = await Promise.all([
+        this.agentManager.getLatestTimelineItem(agent.id),
+        this.store.get(schedule.id),
+      ]);
+      const current = this.agentManager.getAgent(agent.id);
+      if (
+        saved?.status !== "active" ||
+        current?.provider !== "claude" ||
+        current.pendingPermissions.size > 0 ||
+        latest?.type !== "assistant_message" ||
+        latest.messageId !== schedule.quotaReset.messageId
+      ) {
+        throw new ScheduleTargetGoneError("The chat has moved on since the quota rejection");
+      }
+    }
+    if (this.agentManager.hasInFlightRun(agent.id)) {
+      throw new Error(`Agent ${agent.id} already has an active run`);
+    }
+    const lastUserMessageAt = this.agentManager.getAgent(agent.id)?.lastUserMessageAt;
+    await startAgentRun(
+      this.agentManager,
+      agent.id,
+      wrappedPrompt,
+      this.logger,
+      schedule.quotaReset
+        ? {
+            replaceRunning: false,
+            skipPluginReload: true,
+            admit: () => {
+              const current = this.agentManager.getAgent(agent.id);
+              return (
+                current?.provider === "claude" &&
+                current.pendingPermissions.size === 0 &&
+                current.lastUserMessageAt === lastUserMessageAt
+              );
+            },
+          }
+        : {
+            replaceRunning: true,
+            activeTurnBehavior: "steer",
+          },
+    );
+    const waitResult = await this.agentManager.waitForAgentEvent(agent.id, {
+      waitForActive: true,
+    });
+    if (waitResult.permission) {
+      throw new Error(`Scheduled agent ${agent.id} is waiting for permission`);
+    }
+    if (waitResult.status === "error") {
+      throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agent.id} failed`);
+    }
+    return {
+      agentId: agent.id,
+      output: buildRunOutput({
+        output: null,
+        timelineText: "",
+        finalText: waitResult.lastMessage ?? "",
+      }),
+    };
+  }
+
   private async executeSchedule(
     schedule: StoredSchedule,
     runId: string,
   ): Promise<ScheduleExecutionResult> {
     if (schedule.target.type === "agent") {
-      const wrappedPrompt = formatSystemNotificationPrompt(buildScheduleFireBody(schedule, runId));
-      const record = await this.agentStorage.get(schedule.target.agentId);
-      if (!record) {
-        throw new ScheduleTargetGoneError(`Agent ${schedule.target.agentId} no longer exists`);
-      }
-      if (record.archivedAt) {
-        throw new ScheduleTargetGoneError(`Agent ${schedule.target.agentId} is archived`);
-      }
-
-      const agent = await ensureAgentLoaded(schedule.target.agentId, {
-        agentManager: this.agentManager,
-        agentStorage: this.agentStorage,
-        logger: this.logger,
-      });
-      if (this.agentManager.hasInFlightRun(agent.id)) {
-        throw new Error(`Agent ${agent.id} already has an active run`);
-      }
-      await startAgentRun(this.agentManager, agent.id, wrappedPrompt, this.logger, {
-        replaceRunning: true,
-        activeTurnBehavior: "steer",
-      });
-      const waitResult = await this.agentManager.waitForAgentEvent(agent.id, {
-        waitForActive: true,
-      });
-      if (waitResult.permission) {
-        throw new Error(`Scheduled agent ${agent.id} is waiting for permission`);
-      }
-      if (waitResult.status === "error") {
-        throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agent.id} failed`);
-      }
-      return {
-        agentId: agent.id,
-        output: buildRunOutput({
-          output: null,
-          timelineText: "",
-          finalText: waitResult.lastMessage ?? "",
-        }),
-      };
+      return this.executeAgentSchedule(schedule, runId, schedule.target.agentId);
     }
 
     const config = schedule.target.type === "new-agent" ? schedule.target.config : null;
