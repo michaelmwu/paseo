@@ -88,7 +88,7 @@ export interface NewWorkspaceFormProps {
     onAddProject: () => void;
   };
   host: PickerControl & {
-    allHosts: HostProfile[];
+    allHosts: (Pick<HostProfile, "serverId" | "label"> & { hint?: string })[];
     selectedServerId: string;
     onSelect: (id: string) => void;
     onAddHost: () => void;

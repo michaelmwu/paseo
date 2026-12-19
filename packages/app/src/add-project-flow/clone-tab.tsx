@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useHostProjects } from "@/projects/host-projects";
 import { missingRemoteRepo } from "./missing-remote";
@@ -56,6 +56,7 @@ function cloneEmptyText(host: AddProjectHost, query: string): string {
 }
 
 export interface CloneTabView extends AddProjectTabView {
+  existingCheckout?: string;
   location: string;
   destination: string;
   repository: GithubRepositoryChoice | null;
@@ -85,27 +86,35 @@ export function useCloneTab(input: {
   const projects = useHostProjects(hostIds);
   const choices = useMemo(() => {
     if (!canClone || !host) return [];
-    if (query.trim()) return buildCloneChoices(query, search.items);
-    const repos = new Set(
-      projects.map((project) => missingRemoteRepo(project, projects, host.serverId)),
-    );
-    const suggestions: GithubRepositoryChoice[] = [];
-    for (const repo of repos) {
-      if (
-        !repo ||
-        search.items.some((item) => item.nameWithOwner.toLowerCase() === repo.toLowerCase())
-      )
+    const normalized = query.trim().toLowerCase();
+    const labels = new Map(state.hosts.map((item) => [item.serverId, item.label]));
+    const suggestions = new Map<string, GithubRepositoryChoice>();
+    for (const project of projects) {
+      const repo = missingRemoteRepo(project, projects, host.serverId);
+      if (!repo) continue;
+      const key = repo.toLowerCase();
+      if (!key.includes(normalized) && !`https://github.com/${key}.git`.includes(normalized))
         continue;
-      suggestions.push({
-        id: "remote:" + repo,
+      const previous = suggestions.get(key);
+      const sourceHosts = new Set(previous?.sourceHosts);
+      for (const source of project.hosts) {
+        const label = labels.get(source.serverId);
+        if (label) sourceHosts.add(label);
+      }
+      suggestions.set(key, {
+        id: `remote:${key}`,
         nameWithOwner: repo,
-        cloneUrl: "https://github.com/" + repo + ".git",
-        description: "On another host · Clone from GitHub",
+        cloneUrl: `https://github.com/${repo}.git`,
+        description: [...sourceHosts].join(", "),
+        sourceHosts: [...sourceHosts],
         updatedAt: null,
       });
     }
-    return [...suggestions, ...search.items];
-  }, [canClone, host, projects, query, search.items]);
+    const github = buildCloneChoices(query, search.items).filter(
+      (item) => !suggestions.has(item.nameWithOwner.toLowerCase()),
+    );
+    return [...suggestions.values(), ...github];
+  }, [canClone, host, projects, query, search.items, state.hosts]);
   const rows = useMemo<ResultRow[]>(
     () =>
       choices.map((repository) => ({
@@ -114,6 +123,7 @@ export function useCloneTab(input: {
           ? `${repository.nameWithOwner} via ${repository.cloneProtocol.toUpperCase()}`
           : repository.nameWithOwner,
         subtitle: repository.description,
+        section: repository.sourceHosts ? "From your other hosts" : "GitHub",
         icon: GitHubIcon,
         testID: `add-project-flow-repository-${repository.id}`,
       })),
@@ -122,7 +132,10 @@ export function useCloneTab(input: {
   // While the search for new text runs, the rows on screen answer the old text. None of them is
   // picked until the new answer arrives or the user picks one, unless it is the typed URL.
   const awaitingRows =
-    search.pending && state.clone.selectedId === null && !isTypedChoice(choices[0]);
+    search.pending &&
+    state.clone.selectedId === null &&
+    !isTypedChoice(choices[0]) &&
+    !choices[0]?.sourceHosts;
   const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.clone.selectedId);
   const repository = choices[activeIndex] ?? null;
   const location = state.clone.location ?? defaultLocation;
@@ -136,6 +149,11 @@ export function useCloneTab(input: {
   const destination =
     repository && !nameError ? joinDirectoryPath(location, folderName.trim()) : location;
 
+  const existingCheckout =
+    state.submission.status === "failed" && state.submission.tab === "clone"
+      ? state.submission.existingCheckout
+      : undefined;
+
   return useMemo<CloneTabView>(() => {
     const unavailable = host && canClone ? null : CLONE_UNAVAILABLE;
     let notice: AddProjectTabView["notice"] = null;
@@ -143,11 +161,17 @@ export function useCloneTab(input: {
     else if (search.error) notice = { kind: "error", text: search.error };
     else if (search.pending) notice = { kind: "pending", text: "Searching..." };
     else notice = { kind: "empty", text: cloneEmptyText(host, query) };
+    const clone =
+      repository && !nameError
+        ? () =>
+            actions.clone(repository, location, canChooseFolderName ? folderName.trim() : undefined)
+        : null;
     return {
       rows,
       activeIndex,
       notice,
       unavailable,
+      existingCheckout,
       location,
       destination,
       repository,
@@ -155,16 +179,8 @@ export function useCloneTab(input: {
       nameError,
       canChooseFolderName,
       primary: {
-        label: "Clone project",
-        submit:
-          repository && !nameError
-            ? () =>
-                actions.clone(
-                  repository,
-                  location,
-                  canChooseFolderName ? folderName.trim() : undefined,
-                )
-            : null,
+        label: existingCheckout ? "Use existing checkout" : "Clone project",
+        submit: existingCheckout ? () => actions.openFolder(existingCheckout) : clone,
       },
     };
   }, [
@@ -175,6 +191,7 @@ export function useCloneTab(input: {
     folderName,
     nameError,
     destination,
+    existingCheckout,
     host,
     location,
     query,
@@ -242,6 +259,18 @@ export function CloneTab({
         disabled={disabled}
         testID={RESULTS_TEST_ID}
       />
+      {view.existingCheckout ? (
+        <Text style={styles.hint} testID="add-project-matching-checkout">
+          {view.existingCheckout} already contains this repository. Use its current branch and local
+          changes, or choose another folder.
+        </Text>
+      ) : null}
+      {!view.existingCheckout && view.repository?.sourceHosts ? (
+        <Text style={styles.hint}>
+          Clones a fresh checkout from GitHub. Local edits, unpushed commits, credentials and
+          sessions stay on their original hosts.
+        </Text>
+      ) : null}
       {view.repository ? (
         <Field
           label="Folder name"
@@ -277,6 +306,7 @@ export function CloneTab({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   body: {
     flex: 1,
     minHeight: 0,
