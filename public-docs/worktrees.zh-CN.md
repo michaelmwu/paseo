@@ -267,6 +267,62 @@ Paseo 在工作区目录中直接执行 `portScript`（不经过 shell），并�
 
 该可执行文件必须向 stdout 输出一个有效的 TCP 端口。在同一配置块中，`portScript` 优先于 `range`。Paseo 信任外部分配器返回的端口，即使该端口已被占用（例如供 Paseo 附着到已有服务）。
 
+### 工作区启动配置 {#workspace-launches}
+
+如果已有命令能启动整套开发环境（例如同时运行 Docker Compose 和主机进程的脚本），请使用 `launches`。脚本、服务和启动配置都在同一个 **运行** 菜单中。请按命令的用途选择：
+
+| 类型     | 用途                                           |
+| -------- | ---------------------------------------------- |
+| 脚本     | 按需执行一次的命令，例如测试或迁移。           |
+| 服务     | 长期运行的单个服务，分配一个 HTTP 端口。       |
+| 启动配置 | 现有的开发入口，可查看终端输出并发现多个端口。 |
+
+启动配置沿用项目已有的编排方式：
+
+```json
+{
+  "worktree": {
+    "servicePorts": { "range": "20000-50000", "blockSize": 100 }
+  },
+  "launches": {
+    "dev": { "command": "./bin/dev" },
+    "full": { "command": "./bin/dev --full" }
+  }
+}
+```
+
+命令以所选工作区为工作目录。请勿将这类命令配置为 `scripts` 下的服务：服务只获得一个 `$PASEO_PORT`，而启动配置可使用从 `$PASEO_PORT_BASE` 到 `$PASEO_PORT_END` 的共享端口段。项目的启动配置优先于 worktree 中的同名脚本。Paseo 会隐藏旧脚本，并在运行启动配置前停止它。
+
+每个工作区同时只能运行一个启动配置。选择 **切换** 会停止当前命令，再运行所选命令。选择 **输出** 可打开终端标签页，查看 stdout 和 stderr。列表会显示运行、停止或最近的退出码。即使显示运行中，子服务也可能尚未就绪。
+
+Paseo 会探测端口段内正在监听的 TCP 端口。探测会区分 HTTP 与普通 TCP 监听端口，不会自动将它们公开。此机制适用于主机监听端口和 Docker 发布的端口。
+
+Docker、依赖项和重启策略由你的命令负责。Unix 上使用 Bash，Windows 上使用 PowerShell，与交互式 shell 的设置无关。命令退出后，启动配置也会停止。请让命令在前台运行，这样 Paseo 才能停止它。单独运行 `docker compose up -d` 会立即退出，不适合作为启动命令。
+
+```bash
+paseo launch ls
+paseo launch start dev
+paseo launch stop dev
+```
+
+要在临时的 Node.js 项目中试用切换功能，可以在 `paseo.json` 中将 `launches` 设置为：
+
+```json
+{
+  "launches": {
+    "dev": {
+      "command": "node -e \"require('node:http').createServer((req, res) => res.end('dev')).listen(Number(process.env.PASEO_PORT_BASE), '127.0.0.1')\""
+    },
+    "full": {
+      "command": "node -e \"require('node:http').createServer((req, res) => res.end('full')).listen(Number(process.env.PASEO_PORT_BASE), '127.0.0.1')\""
+    }
+  }
+}
+```
+
+在 **运行** 菜单中启动 `dev`，打开检测到的 HTTP 链接。切换到 `full` 后打开它的链接。响应会从 `dev` 变成 `full`，端口段保持不变。
+在桌面版 Paseo 中，打开受支持的远程主机上的 HTTP 端口时，工作区浏览器标签页会通过该主机的网络显示预览。
+
 ### 公共隧道 {#public-tunnels}
 
 每个运行中的服务都监听在分配给它的 `http://localhost:<port>` 上。要通过 HTTPS 公开分享运行中的服务，请打开工作区的 **Scripts** 菜单，选择 **隧道**，然后选择一个已注册的隧道提供程序（例如 Cloudflare Tunnel 或 Tailscale Funnel）。当你停止或重启服务、进程退出或归档工作区时，Paseo 会自动关闭该隧道。
