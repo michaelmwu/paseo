@@ -1,4 +1,5 @@
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
+import { ComposerMessageSubmissionError } from "./submission/error";
 import { describe, expect, it, vi } from "vitest";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
 import {
@@ -57,6 +58,35 @@ describe("submitAgentInput", () => {
     expect(result).toBe("failed");
     expect(draft).toBe("hello");
     expect(sendError).toBe("Connection lost. Paseo could not confirm that your message was sent.");
+  });
+
+  it("pairs the failed submission identity with its error", async () => {
+    const errors: Array<{ message: string | null; clientMessageId?: string }> = [];
+    const result = await submitAgentInput({
+      message: "Locate this message",
+      attachments: [],
+      isAgentRunning: false,
+      canSubmit: true,
+      queueMessage: async () => {},
+      submitMessage: async () => {
+        throw new ComposerMessageSubmissionError({
+          clientMessageId: "failed-message",
+          message: "Delivery uncertain",
+          cause: new Error("Disconnected"),
+        });
+      },
+      clearDraft: () => {},
+      getDraftRevision: () => 0,
+      setUserInput: () => {},
+      setAttachments: () => {},
+      setSendError: (message, clientMessageId) => errors.push({ message, clientMessageId }),
+      setIsProcessing: () => {},
+    });
+    expect(result).toBe("failed");
+    expect(errors).toEqual([
+      { message: null, clientMessageId: undefined },
+      { message: "Delivery uncertain", clientMessageId: "failed-message" },
+    ]);
   });
 
   it("clears the composer before an in-flight submit resolves", async () => {

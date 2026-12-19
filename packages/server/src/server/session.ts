@@ -42,6 +42,7 @@ import type {
   CreationSnapshot,
   AgentCreateRequest,
 } from "@getpaseo/protocol/messages";
+import { MessageDeliveryError, deliveryFailureOutcome } from "./message-receipts/outcome.js";
 import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
 import { startProviderSwitchTurn } from "./agent/provider-switch-turn.js";
 import {
@@ -618,7 +619,7 @@ export interface SessionOptions {
   worktreesRoot?: string;
   agentManager: AgentManager;
   agentStorage: AgentStorage;
-  messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  messageReceipts: Pick<MessageReceipts, "send" | "accept" | "getStatus">;
   agentMessages: AgentMessageDelivery;
   agentQueue?: AgentQueueBackend;
   /** The daemon's archive heads, shared by every session. A session without them builds its own. */
@@ -1077,7 +1078,7 @@ export class Session {
   private readonly getSourceLocalEndpoint?: (source: object) => string | undefined;
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
-  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept" | "getStatus">;
   private readonly agentMessages: AgentMessageDelivery;
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
@@ -3476,6 +3477,8 @@ export class Session {
 
   private dispatchMetadataMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
+      case "agent.message.get_delivery_status.request":
+        return this.handleGetMessageDeliveryStatus(msg);
       case "agent.metadata.update.request":
         return this.handleAgentMetadataUpdateRequest(msg);
       case "workspace.metadata.update.request":
@@ -11632,6 +11635,62 @@ export class Session {
     });
   }
 
+  private async resolveMessageReceiptRequest(
+    msg: Omit<Extract<SessionInboundMessage, { type: "send_agent_message_request" }>, "type">,
+  ) {
+    const { prompt, uploadedImages, clientUploadedImages, attachments } = await resolveAgentPrompt({
+      paseoHome: this.paseoHome,
+      text: msg.text,
+      images: msg.images,
+      attachments: msg.attachments,
+      logger: this.sessionLogger,
+    });
+    const request = {
+      prompt,
+      ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
+      sourceAgentId: msg.sourceAgentId,
+      sourceAgentServerId: msg.sourceAgentServerId,
+      sessionMode: msg.sessionMode,
+      activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
+    };
+    return { prompt, uploadedImages, attachments, request };
+  }
+
+  private async handleGetMessageDeliveryStatus(
+    msg: Extract<SessionInboundMessage, { type: "agent.message.get_delivery_status.request" }>,
+  ): Promise<void> {
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    const base = { requestId: msg.requestId, agentId: msg.agentId, messageId: msg.messageId };
+    if (!resolved.ok) {
+      this.emit({
+        type: "agent.message.get_delivery_status.response",
+        payload: { ...base, status: null, error: resolved.error },
+      });
+      return;
+    }
+    try {
+      const { request } = await this.resolveMessageReceiptRequest(msg);
+      const agentId = resolved.agentId;
+      const status = await this.messageReceipts.getStatus({
+        agentId,
+        messageId: msg.messageId,
+        request,
+        queuedFingerprint: async () =>
+          (await this.agentMessages.list(agentId)).items.find((item) => item.id === msg.messageId)
+            ?.fingerprint,
+      });
+      this.emit({
+        type: "agent.message.get_delivery_status.response",
+        payload: { ...base, agentId: resolved.agentId, ...status, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.message.get_delivery_status.response",
+        payload: { ...base, status: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -11643,6 +11702,7 @@ export class Session {
           requestId: msg.requestId,
           agentId: msg.agentId,
           accepted: false,
+          deliveryOutcome: "not_submitted",
           error: resolved.error,
         },
       });
@@ -11652,14 +11712,8 @@ export class Session {
     try {
       const agentId = resolved.agentId;
 
-      const { prompt, uploadedImages, clientUploadedImages, attachments } =
-        await resolveAgentPrompt({
-          paseoHome: this.paseoHome,
-          text: msg.text,
-          images: msg.images,
-          attachments: msg.attachments,
-          logger: this.sessionLogger,
-        });
+      const { prompt, uploadedImages, attachments, request } =
+        await this.resolveMessageReceiptRequest(msg);
       this.sessionLogger.trace(
         {
           agentId,
@@ -11670,14 +11724,6 @@ export class Session {
         "agent.session.send_agent_message",
       );
       const requested = msg.activeTurnBehavior;
-      const request = {
-        prompt,
-        ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
-        sourceAgentId: msg.sourceAgentId,
-        sourceAgentServerId: msg.sourceAgentServerId,
-        sessionMode: msg.sessionMode,
-        activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
-      };
       const fingerprint = msg.messageId ? fingerprintRequest(request) : undefined;
       let queuedReceipt:
         | { messageId: string; activeTurnBehavior: AgentMessageBehavior; guidance: string }
@@ -11713,7 +11759,10 @@ export class Session {
         });
       };
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
+        if (!msg.sourceAgentId)
+          await this.prepareAgentMessage(agentId, msg.text).catch((cause: unknown) => {
+            throw new MessageDeliveryError({ outcome: "not_submitted", cause });
+          });
         const result = await sendPromptToAgent({
           agentMessages: this.agentMessages,
           agentManager: this.agentManager,
@@ -11792,6 +11841,7 @@ export class Session {
           requestId: msg.requestId,
           agentId: resolved.agentId,
           accepted: false,
+          deliveryOutcome: deliveryFailureOutcome(error, "unknown"),
           error: errorToFriendlyMessage(error),
         },
       });

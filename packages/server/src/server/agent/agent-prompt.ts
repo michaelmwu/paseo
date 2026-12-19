@@ -1,4 +1,5 @@
 import { resolveAgentTitle } from "./agent-projections.js";
+import { MessageDeliveryError } from "../message-receipts/outcome.js";
 import {
   prepareAgentMessage,
   type AgentMessageDelivery,
@@ -601,6 +602,8 @@ export async function sendPreparedPromptToAgent(
     } catch (error) {
       // The provider refused the mode. If the session does not list it, no retry can succeed.
       params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
+      if (params.beforeDispatch)
+        throw new MessageDeliveryError({ outcome: "not_submitted", cause: error });
       throw error;
     }
   }

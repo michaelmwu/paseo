@@ -1390,6 +1390,18 @@ export type PluginCatalogEntry = Omit<PluginCatalogResponseEntry, "clientBundle"
 };
 
 class DaemonClientClosedError extends Error {}
+export class AgentMessageSendError extends Error {
+  readonly deliveryOutcome: "not_submitted" | "rejected" | "unknown";
+  constructor(input: {
+    message: string;
+    deliveryOutcome: "not_submitted" | "rejected" | "unknown";
+    cause?: unknown;
+  }) {
+    super(input.message, { cause: input.cause });
+    this.deliveryOutcome = input.deliveryOutcome;
+    this.name = "AgentMessageSendError";
+  }
+}
 
 export { CreationNotSentError } from "./creation/index.js";
 
@@ -5300,7 +5312,10 @@ export class DaemonClientCore {
       },
     });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "sendAgentMessage rejected");
+      throw new AgentMessageSendError({
+        message: payload.error ?? "sendAgentMessage rejected",
+        deliveryOutcome: payload.deliveryOutcome ?? "unknown",
+      });
     }
     return {
       ...(payload.deliveryStatus ? { deliveryStatus: payload.deliveryStatus } : {}),
@@ -5308,6 +5323,32 @@ export class DaemonClientCore {
       ...(payload.guidance ? { guidance: payload.guidance } : {}),
       ...(payload.messageId ? { messageId: payload.messageId } : {}),
     };
+  }
+
+  async getAgentMessageDeliveryStatus(
+    input: SendMessageOptions & { agentId: string; text: string; messageId: string },
+  ) {
+    if (this.getLastServerInfoMessage()?.features?.messageDeliveryStatus !== true)
+      throw new Error("Update the Paseo host to check message delivery status.");
+    const requestId = this.createRequestId();
+    const message = this.codec.parseInbound({
+      ...input,
+      type: "agent.message.get_delivery_status.request",
+      requestId,
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      options: { skipQueue: true },
+      select: (msg) =>
+        msg.type === "agent.message.get_delivery_status.response" &&
+        msg.payload.requestId === requestId
+          ? msg.payload
+          : null,
+    });
+    if (payload.error || payload.status === null)
+      throw new Error(payload.error ?? "Could not check message delivery");
+    return { status: payload.status, failure: payload.failure };
   }
 
   async switchAgentProvider(
