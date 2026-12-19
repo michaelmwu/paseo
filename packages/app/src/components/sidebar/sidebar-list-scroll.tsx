@@ -196,7 +196,7 @@ function rowJumpLayout(
     alignTop,
     offset,
     room,
-    needsLayout: offset > content.height - viewport.height - topInset + 0.5,
+    needsLayout: offset > Math.max(0, content.height - viewport.height - topInset) + 0.5,
   };
 }
 

@@ -420,12 +420,6 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
     await input.fill("Atals");
     await expect(projects).toHaveCount(1);
     await page.keyboard.press("Enter");
-    await expect(panel).toBeHidden();
-    await expect(page).toHaveURL(originalUrl);
-    await expect(
-      page.getByTestId("sidebar-project-workspace-list-scroll").getByText("Atlas").last(),
-    ).toBeVisible();
-
     await expect(header).toHaveAttribute("aria-expanded", "true");
     const flash = page.getByTestId("sidebar-project-jump-highlight");
     await expect(flash).toBeVisible();
@@ -433,6 +427,12 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
     await page
       .getByTestId("sidebar-project-workspace-list-scroll")
       .screenshot({ path: testInfo.outputPath("project-highlight.png") });
+    await expect(panel).toBeHidden();
+    await expect(page).toHaveURL(originalUrl);
+    await expect(
+      page.getByTestId("sidebar-project-workspace-list-scroll").getByText("Atlas").last(),
+    ).toBeVisible();
+
     await expect(flash).toHaveCount(0);
     await expect(page).toHaveURL(originalUrl);
     await openCommandCenterWithShortcut(page);

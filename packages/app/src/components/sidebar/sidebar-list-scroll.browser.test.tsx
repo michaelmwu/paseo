@@ -155,6 +155,32 @@ it.each([
   expect(store.getState().highlightedProject).toBe(jump);
 });
 
+it("completes the project highlight even when the list is shorter than its viewport", async () => {
+  const store = createSidebarRowRevealStore();
+  const jump = { kind: "project" as const, key: "target" };
+  render(
+    <View style={containerStyle}>
+      <SidebarRowRevealContext.Provider value={store}>
+        <SidebarSectionScroll testID="scroll">
+          <View />
+          <View style={rowStyle} />
+          <Row id="project:target" />
+        </SidebarSectionScroll>
+      </SidebarRowRevealContext.Provider>
+    </View>,
+  );
+  act(() => {
+    useSidebarJump.setState({ pending: jump });
+    takeSidebarJump(jump, store, {
+      groupMode: "project",
+      projectKey: "target",
+      visibleWorkspaceKey: null,
+    });
+  });
+  await waitFor(() => expect(store.getState().highlightedProject).toBe(jump));
+  expect(useSidebarJump.getState().pending).toBeNull();
+});
+
 it.each([0, 64])(
   "top-aligns the final row with an initial Archived overlap of %i",
   async (initialOverlap) => {
