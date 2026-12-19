@@ -34,6 +34,7 @@ const {
     borderWidth: { 1: 1 },
     borderRadius: { md: 6, lg: 8 },
     opacity: { 50: 0.5 },
+    shadow: { md: {} },
     fontSize: { xs: 11, sm: 12, base: 13 },
     fontWeight: { normal: "400", medium: "500" },
     colors: {
