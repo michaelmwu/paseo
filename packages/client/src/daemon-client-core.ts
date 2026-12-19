@@ -1,3 +1,4 @@
+import type { ScheduleSessionPolicy } from "@getpaseo/protocol/schedule/types";
 import {
   DiffStreamRouter,
   DiffSubscriptionError,
@@ -1232,6 +1233,9 @@ export interface CreateScheduleOptions {
           model?: string;
           thinkingOptionId?: string;
           archiveOnFinish?: boolean;
+          workspaceId?: string;
+          agentId?: string;
+          sessionPolicy?: ScheduleSessionPolicy;
           isolation?: "local" | "worktree";
           title?: string | null;
           providerOptions?: AgentSessionConfig["providerOptions"];
@@ -1254,6 +1258,9 @@ export interface UpdateScheduleNewAgentConfig {
   modeId?: string | null;
   thinkingOptionId?: string | null;
   archiveOnFinish?: boolean;
+  workspaceId?: string | null;
+  agentId?: string | null;
+  sessionPolicy?: ScheduleSessionPolicy;
   isolation?: "local" | "worktree";
   cwd?: string;
 }
