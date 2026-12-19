@@ -237,6 +237,8 @@ export type AgentPromptContentBlock =
 export type AgentPromptInput = string | AgentPromptContentBlock[];
 
 export interface AgentRunOptions {
+  /** Recheck the session after a provider refresh, before submitting a guarded prompt. */
+  validateBeforeProviderPrompt?: () => void;
   outputSchema?: unknown;
   resumeFrom?: AgentPersistenceHandle;
   maxThinkingTokens?: number;
@@ -859,6 +861,8 @@ export interface AgentSession {
   readonly persistenceUpdatedOnResume?: boolean;
   /** Canonical model selected at open or resume, when the provider can report it synchronously. */
   getResolvedModelId?(): string | null;
+  matchesConfiguredModel?(modelId: string): boolean | undefined;
+  matchesObservedMode?(modeId: string | null): boolean;
   usageSession?(): AgentUsageSession | null;
   readonly provider: AgentProvider;
   readonly id: string | null;

@@ -1332,6 +1332,17 @@ export class PiRpcAgentSession implements AgentSession {
 
   private readonly usageSessionKey = randomUUID();
 
+  matchesConfiguredModel(modelId: string): boolean {
+    const reference = parseModelReference(modelId);
+    const active = this.state.model;
+    return Boolean(
+      reference &&
+      active &&
+      reference.id === active.id &&
+      (reference.provider === undefined || reference.provider === active.provider),
+    );
+  }
+
   getResolvedModelId(): string | null {
     return modelToId(this.state.model);
   }

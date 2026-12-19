@@ -2524,12 +2524,20 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return this.runtimeInfo();
   }
 
+  matchesConfiguredModel(modelId: string): boolean | undefined {
+    return this.currentModel === null ? undefined : this.currentModel === modelId;
+  }
+
   async getAvailableModes(): Promise<AgentMode[]> {
     return [...this.availableModes];
   }
 
   async getCurrentMode(): Promise<string | null> {
     return this.currentMode;
+  }
+
+  matchesObservedMode(modeId: string | null): boolean {
+    return this.currentMode === modeId;
   }
 
   get controls(): AgentOptionControl[] {

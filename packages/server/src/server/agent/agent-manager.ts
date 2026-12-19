@@ -5436,16 +5436,25 @@ export class AgentManager {
     };
     const validate = promptStart?.validateBeforeStart;
     if (!validate) return start();
-    // A stale settings mutation can wait for this pending run to settle.
+
+    // A settings mutation can be waiting for this pending run to settle.
     if (this.lifecycleMutationTails.has(agent.id)) {
       throw new Error(`Agent ${agent.id} has a settings mutation in progress`);
     }
-    return this.runLifecycleMutation(agent.id, async () => {
+    const validateStart = () => {
       if (pendingRun.settled || this.agents.get(agent.id) !== agent) {
         throw new Error(`Agent ${agent.id} became unavailable before the guarded run started`);
       }
+      if (this.runs.getPendingRun(agent.id) !== pendingRun) throw new AgentTurnStartCanceledError();
       validate();
-      return start();
+    };
+    return this.runLifecycleMutation(agent.id, async () => {
+      validateStart();
+      this.trackPendingSubmittedPrompt(options, prompt);
+      return agent.session.startTurn(prompt, {
+        ...toProviderRunOptions(options),
+        validateBeforeProviderPrompt: validateStart,
+      });
     });
   }
 
@@ -5463,6 +5472,31 @@ export class AgentManager {
   private clearPendingSubmittedPrompt(options: AgentRunOptions | undefined): void {
     if (options?.clientMessageId) {
       this.pendingSubmittedPrompts.delete(options.clientMessageId);
+    }
+  }
+
+  private queueRejectedGuardedStartControls(
+    agent: ActiveManagedAgent,
+    pendingRun: PendingForegroundRun,
+    promptStart: ForegroundPromptStart | undefined,
+  ): void {
+    if (!promptStart?.validateBeforeStart || this.agents.get(agent.id) !== agent) {
+      return;
+    }
+
+    // Queue before yielding to preserve provider event order, but wait for the
+    // rejected turn's terminal handling, which clears old pending permissions.
+    this.enqueueSessionQueueItem(agent.id, { kind: "barrier", wait: pendingRun.settledPromise });
+
+    // These updates belong to the session independently of the rejected prompt.
+    for (const { event, delivery } of pendingRun.stagedEvents.splice(0)) {
+      if (
+        event.type === "mode_changed" ||
+        event.type === "permission_requested" ||
+        event.type === "permission_resolved"
+      ) {
+        this.enqueueSessionEvent(agent.id, event, delivery);
+      }
     }
   }
 
@@ -5542,6 +5576,7 @@ export class AgentManager {
       agent.pendingTurnClaim = null;
       const errorMsg = error instanceof Error ? error.message : "Failed to start turn";
       this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
+      this.queueRejectedGuardedStartControls(agent, pendingRun, promptStart);
       try {
         // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
         if (options?.clientMessageId) {
@@ -9431,7 +9466,9 @@ export class AgentManager {
     }
   }
 
-  private async resolveDefaultModelId(config: AgentSessionConfig): Promise<string | undefined> {
+  async resolveDefaultModelId(
+    config: Pick<AgentSessionConfig, "provider" | "cwd">,
+  ): Promise<string | undefined> {
     const client = this.clients.get(config.provider);
     if (!client) {
       return undefined;

@@ -1437,6 +1437,7 @@ describe("ACPAgentSession Zed parity", () => {
       });
 
     await expect(internals.applyConfiguredOverrides()).resolves.toBeUndefined();
+    expect(session.matchesConfiguredModel("deepseek/v4")).toBeUndefined();
     expect(unstableSetSessionModel).not.toHaveBeenCalled();
     expect(setSessionConfigOption).not.toHaveBeenCalled();
     expect(childLogger.warn).toHaveBeenCalledWith(
@@ -1498,6 +1499,12 @@ describe("ACPAgentSession Zed parity", () => {
       thinkingOptionId: "high",
       modeId: "plan",
     });
+    expect(session.matchesConfiguredModel("opus")).toBe(true);
+    internals.translateSessionUpdate({
+      sessionUpdate: "config_option_update",
+      configOptions: [selectConfigOption("model", ["sonnet", "opus"], "sonnet")],
+    });
+    expect(session.matchesConfiguredModel("opus")).toBe(false);
   });
 
   test("keeps pushed mode when a later config_option_update has no mode payload", async () => {
@@ -1515,6 +1522,8 @@ describe("ACPAgentSession Zed parity", () => {
 
     expect(events.map((event) => event.type)).toEqual(["model_changed"]);
     expect(await session.getCurrentMode()).toBe("plan");
+    expect(session.matchesObservedMode("plan")).toBe(true);
+    expect(session.matchesObservedMode("default")).toBe(false);
     await expect(session.getRuntimeInfo()).resolves.toMatchObject({
       model: "sonnet",
       modeId: "plan",

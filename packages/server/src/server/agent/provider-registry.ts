@@ -448,6 +448,8 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
       return inner.openOptionsPatch;
     },
     getResolvedModelId: inner.getResolvedModelId?.bind(inner),
+    matchesConfiguredModel: inner.matchesConfiguredModel?.bind(inner),
+    matchesObservedMode: inner.matchesObservedMode?.bind(inner),
     usageSession: inner.usageSession?.bind(inner),
     run: (prompt, options) => inner.run(prompt, options),
     startTurn: (prompt, options) => inner.startTurn(prompt, options),
