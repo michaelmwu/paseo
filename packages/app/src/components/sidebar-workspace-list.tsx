@@ -1,3 +1,4 @@
+import { hexColorWithAlpha } from "@/utils/color";
 import { takeSidebarJump, useSidebarJump } from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
 import { buildMenuRepositoryUrl } from "@/git/forge-url";
@@ -14,6 +15,7 @@ import { SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
+  Animated,
   View,
   Text,
   type GestureResponderEvent,
@@ -102,6 +104,7 @@ import {
   useSidebarListBottomInsets,
   useSidebarGroupReveal,
   SidebarRowRevealContext,
+  useProjectJumpHighlight,
   createSidebarRowRevealStore,
   useSidebarRevealRow,
 } from "@/components/sidebar/sidebar-list-scroll";
@@ -862,6 +865,34 @@ function NewWorkspaceGhostRow({
       testID={`sidebar-project-new-workspace-row-${project.viewKey}`}
     />
   );
+}
+
+function ProjectJumpHighlight({ projectKey }: { projectKey: string }) {
+  const { jump, store } = useProjectJumpHighlight(projectKey);
+  const [opacity] = useState(() => new Animated.Value(1));
+  useLayoutEffect(() => {
+    if (!jump || !store) return;
+    opacity.setValue(1);
+    const fade = Animated.timing(opacity, {
+      toValue: 0,
+      delay: 1500,
+      duration: 350,
+      useNativeDriver: platformIsNative,
+      isInteraction: false,
+    });
+    fade.start(({ finished }) => {
+      if (finished && store.getState().highlightedProject === jump)
+        store.setState({ highlightedProject: null });
+    });
+    return () => fade.stop();
+  }, [jump, opacity, store]);
+  return jump ? (
+    <Animated.View
+      pointerEvents="none"
+      testID="sidebar-project-jump-highlight"
+      style={[styles.projectFlash, { opacity }]}
+    />
+  ) : null;
 }
 
 function ProjectHeaderRow({
@@ -1943,6 +1974,7 @@ function ProjectBlock({
       accessibilityLabel={displayName}
       style={sidebarGroupStyles.block}
     >
+      <ProjectJumpHighlight projectKey={project.viewKey} />
       <ProjectHeaderRow
         project={project}
         displayName={displayName}
@@ -2879,6 +2911,13 @@ const styles = StyleSheet.create((theme) => ({
     top: 0,
     left: 0,
     right: 0,
+  },
+  projectFlash: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: theme.borderRadius.lg,
+    backgroundColor: hexColorWithAlpha(theme.colors.accent, 0.17),
+    borderLeftWidth: 3,
+    borderLeftColor: theme.colors.accent,
   },
   projectListContainer: {
     width: "100%",

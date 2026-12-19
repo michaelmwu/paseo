@@ -288,6 +288,7 @@ test("Cmd-K reveals an empty project while keeping the active workspace", async 
     }).toPass({ timeout: 10000 });
     expect(page.url()).toBe(originalUrl);
     await expectMobileAgentSidebarVisible(page);
+    await expect(scroll.getByTestId("sidebar-project-jump-highlight")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("compact-project-reveal.png") });
 
     // Open a workspace from the drawer. It closes as usual and follows the route when reopened.
@@ -379,6 +380,11 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
       endpoint: `localhost:${remote.port}`,
     });
     await expect(sidebarRow(page, primary.workspaceId)).toBeVisible();
+    const header = page.getByTestId(
+      `sidebar-project-row-${projectEquivalenceViewKey(secondary.projectKey)}`,
+    );
+    if ((await header.getAttribute("aria-expanded")) === "true") await header.click();
+    await expect(header).toHaveAttribute("aria-expanded", "false");
     const originalUrl = page.url();
     await openCommandCenterWithShortcut(page);
     const panel = page.getByTestId("command-center-panel");
@@ -420,6 +426,15 @@ test("Cmd-K Projects scopes duplicate names to the selected host", async ({ page
       page.getByTestId("sidebar-project-workspace-list-scroll").getByText("Atlas").last(),
     ).toBeVisible();
 
+    await expect(header).toHaveAttribute("aria-expanded", "true");
+    const flash = page.getByTestId("sidebar-project-jump-highlight");
+    await expect(flash).toBeVisible();
+    await expect(flash.locator("..")).toContainText("Mac chat");
+    await page
+      .getByTestId("sidebar-project-workspace-list-scroll")
+      .screenshot({ path: testInfo.outputPath("project-highlight.png") });
+    await expect(flash).toHaveCount(0);
+    await expect(page).toHaveURL(originalUrl);
     await openCommandCenterWithShortcut(page);
     await expect(panel.getByTestId("command-center-host-scope")).toHaveText("All hosts");
   } finally {
