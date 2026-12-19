@@ -1,4 +1,3 @@
-import { hexColorWithAlpha } from "@/utils/color";
 import { takeSidebarJump, useSidebarJump } from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
 import { buildMenuRepositoryUrl } from "@/git/forge-url";
@@ -891,7 +890,9 @@ function ProjectJumpHighlight({ projectKey }: { projectKey: string }) {
       pointerEvents="none"
       testID="sidebar-project-jump-highlight"
       style={[styles.projectFlash, { opacity }]}
-    />
+    >
+      <View style={styles.projectFlashFill} />
+    </Animated.View>
   ) : null;
 }
 
@@ -2915,9 +2916,14 @@ const styles = StyleSheet.create((theme) => ({
   projectFlash: {
     ...StyleSheet.absoluteFill,
     borderRadius: theme.borderRadius.lg,
-    backgroundColor: hexColorWithAlpha(theme.colors.accent, 0.17),
+    overflow: "hidden",
     borderLeftWidth: 3,
     borderLeftColor: theme.colors.accent,
+  },
+  projectFlashFill: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: theme.colors.accent,
+    opacity: 0.17,
   },
   projectListContainer: {
     width: "100%",
