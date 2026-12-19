@@ -173,6 +173,16 @@ export const ru: TranslationResources = {
       allHosts: "Все хосты",
       workspacePlaceholder: "Поиск рабочих пространств...",
       actionPlaceholder: "Поиск действий...",
+      messagePlaceholder: "Поиск по сообщениям...",
+      searchingMessages: "Поиск по сообщениям...",
+      messagesHint: "Ищите то, что вы и ваши агенты писали во всех сессиях",
+      newestMessageMatches: "Последние совпадения: {{limit}}",
+      messageSearchUnsupported: "Обновите Paseo на {{hosts}}, чтобы искать там сообщения",
+      messageSearchHostFailed: "Не удалось выполнить поиск сообщений на {{hosts}}",
+      messageSearchIndexing:
+        "Индексируются старые сессии: {{sessions}}… результаты обновляются по мере готовности.",
+      messageSearchUnavailable:
+        "Сессии не просмотрены ({{sessions}}): их провайдер не может воспроизвести их в фоне.",
       searchingFiles: "Поиск файлов...",
       searchingArchived: "Поиск в архиве…",
       clearSearch: "Очистить поиск",
@@ -195,6 +205,7 @@ export const ru: TranslationResources = {
         workspaces: "Рабочие пространства",
         projects: "Проекты",
         archived: "Архив",
+        messages: "Сообщения",
         actions: "Действия",
       },
       newAgent: "Новый агент",
@@ -407,6 +418,7 @@ export const ru: TranslationResources = {
     empty: "Начните общаться с этим агентом...",
     scrollToBottom: "Прокрутить вниз",
     historyLoadFailed: "Не удалось загрузить историю агента",
+    messageJumpFailed: "Не удалось открыть это сообщение",
     messageCapped: "Это сообщение было обрезано ({{bytes}} байт).",
     permission: {
       rejectedPlan: "Отклонённый план",

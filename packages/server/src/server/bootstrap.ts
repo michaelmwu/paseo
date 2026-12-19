@@ -124,6 +124,7 @@ import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
 import { AgentManager } from "./agent/agent-manager.js";
 import {
   createStoredAgentTimeline,
+  TimelineMessageIndex,
   timelineSchema,
   type AgentTimeline,
 } from "./agent/timeline/index.js";
@@ -1204,6 +1205,7 @@ async function assemblePaseoDaemon({
     providerDefinitions: initialAgentManagerState.providerDefinitions,
     registry: agentStorage,
     timeline,
+    messageIndex: new TimelineMessageIndex(database, logger.child({ module: "message-index" })),
     appendSystemPrompt: config.appendSystemPrompt,
     onWorkspaceStateMayHaveChanged: ({ cwd }) => {
       workspaceGitService.onWorkspaceStateMayHaveChanged(cwd);

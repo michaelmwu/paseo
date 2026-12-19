@@ -1,5 +1,12 @@
 /** The root tabs, in the order Tab walks them. Scoped lists such as Search files open separately. */
-const COMMAND_CENTER_TABS = ["all", "workspaces", "projects", "archived", "actions"] as const;
+const COMMAND_CENTER_TABS = [
+  "all",
+  "workspaces",
+  "projects",
+  "archived",
+  "messages",
+  "actions",
+] as const;
 
 export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
 

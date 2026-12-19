@@ -17,19 +17,21 @@ function walk(available: readonly CommandCenterTab[], direction: "next" | "previ
 }
 
 describe("command center tabs", () => {
-  it("walks All, Workspaces, Projects, Archived, Actions and wraps in both directions", () => {
-    expect(TABS).toEqual(["all", "workspaces", "projects", "archived", "actions"]);
+  it("walks All, Workspaces, Projects, Archived, Messages, Actions and wraps in both directions", () => {
+    expect(TABS).toEqual(["all", "workspaces", "projects", "archived", "messages", "actions"]);
     expect(walk(TABS, "next")).toEqual([
       "all",
       "workspaces",
       "projects",
       "archived",
+      "messages",
       "actions",
       "all",
     ]);
     expect(walk(TABS, "previous")).toEqual([
       "all",
       "actions",
+      "messages",
       "archived",
       "projects",
       "workspaces",
@@ -41,6 +43,6 @@ describe("command center tabs", () => {
     expect(resolveCommandCenterTab("workspaces", TABS)).toBe("workspaces");
     expect(resolveCommandCenterTab("archived", TABS)).toBe("archived");
     expect(resolveCommandCenterTab("actions", TABS)).toBe("actions");
-    expect(resolveCommandCenterTab("projects", availableCommandCenterTabs(false))).toBe("all");
+    expect(resolveCommandCenterTab("all", ["workspaces"])).toBe("all");
   });
 });
