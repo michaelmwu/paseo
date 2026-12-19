@@ -3439,6 +3439,7 @@ export const ProjectGithubCloneRequestSchema = z.object({
   repo: z.string().trim().min(MIN_REPOSITORY_PATH_LENGTH),
   cloneProtocol: ProjectGithubCloneProtocolSchema.optional(),
   targetDirectory: z.string().trim().min(1),
+  folderName: z.string().optional(),
   requestId: z.string(),
 });
 
@@ -3874,6 +3875,26 @@ export const WorkspaceScriptTunnelCloseRequestSchema = z.object({
   type: z.literal("workspace.script.tunnel.close.request"),
   workspaceId: z.string(),
   scriptName: z.string(),
+  requestId: z.string(),
+});
+
+export const WorkspaceLaunchListRequestSchema = z.object({
+  type: z.literal("workspace.launch.list.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+});
+
+export const WorkspaceLaunchStartRequestSchema = z.object({
+  type: z.literal("workspace.launch.start.request"),
+  workspaceId: z.string(),
+  launchName: z.string(),
+  requestId: z.string(),
+});
+
+export const WorkspaceLaunchStopRequestSchema = z.object({
+  type: z.literal("workspace.launch.stop.request"),
+  workspaceId: z.string(),
+  launchName: z.string(),
   requestId: z.string(),
 });
 
@@ -4441,6 +4462,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptStopRequestSchema,
   WorkspaceScriptTunnelOpenRequestSchema,
   WorkspaceScriptTunnelCloseRequestSchema,
+  WorkspaceLaunchListRequestSchema,
+  WorkspaceLaunchStartRequestSchema,
+  WorkspaceLaunchStopRequestSchema,
   SubscribeTerminalRequestSchema,
   UnsubscribeTerminalRequestSchema,
   TerminalInputSchema,
@@ -4637,6 +4661,8 @@ export const ServerInfoStatusPayloadSchema = z
     machineKind: z.string().nullable().optional(),
     // Authenticated producer for host registration ownership, separate from admission authority.
     sourceId: z.string().optional(),
+    // COMPAT(learnedDirectEndpoints): added in v0.16, remove optional parsing after 2027-05-10.
+    directEndpoints: z.array(z.string()).optional(),
     // COMPAT(sessionPermissions): optional while clients support older daemons.
     permissions: z.array(DaemonPermissionSchema).optional(),
     // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.
@@ -4672,6 +4698,7 @@ export const ServerInfoStatusPayloadSchema = z
         hostInstructionRegistrationRecovery: z.boolean().optional(),
         hostActivitySummary: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
+        learnedDirectEndpoints: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),
         usageSources: z.boolean().optional(),
@@ -4868,6 +4895,7 @@ export const ServerInfoStatusPayloadSchema = z
         relayProtectedSecurity: z.boolean().optional(),
         // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
         projectGithubClone: z.boolean().optional(),
+        projectGithubCloneFolderName: z.boolean().optional(),
         // COMPAT(workspaceGithubRepositorySearch): added in v0.1.108, remove gate after 2027-01-15.
         workspaceGithubRepositorySearch: z.boolean().optional(),
         // COMPAT(projectCreateDirectory): added in v0.1.108, remove gate after 2027-01-15.
@@ -4933,6 +4961,8 @@ export const ServerInfoStatusPayloadSchema = z
         stableProjectIdentity: z.boolean().optional(),
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
         workspaceScriptManagement: z.boolean().optional(),
+        // COMPAT(workspaceLaunchManagement): added in v0.7.0, remove gate after 2027-08-29.
+        workspaceLaunchManagement: z.boolean().optional(),
         // COMPAT(projectCustomIcon): added in v0.2.0, remove after 2027-01-20.
         projectCustomIcon: z.boolean().optional(),
         // COMPAT(unarchiveAgent): added in v0.23.0, remove gate after 2027-06-16.
@@ -5175,6 +5205,35 @@ export const WorkspaceScriptPayloadSchema = z.object({
   terminalId: z.string().nullable().optional().default(null),
 });
 
+export const WorkspaceLaunchLifecycleSchema = z.enum(["running", "stopped"]);
+
+export const WorkspaceLaunchEndpointPayloadSchema = z.object({
+  id: z.string(),
+  port: z.number().int().positive(),
+  hostname: z.string(),
+  // COMPAT(workspaceLaunchTcpListeners): added in v0.7.0, remove after 2027-02-28 once the
+  // supported app floor is >= v0.7.0. An omitted protocol is an HTTP endpoint from the initial
+  // launch support.
+  protocol: z.enum(["http", "tcp"]).optional(),
+  localProxyUrl: z.string().nullable().optional(),
+  publicProxyUrl: z.string().nullable().optional(),
+  proxyUrl: z.string().nullable().optional().default(null),
+  health: WorkspaceScriptHealthSchema.nullable(),
+});
+
+export const WorkspaceLaunchPayloadSchema = z.object({
+  launchName: z.string(),
+  lifecycle: WorkspaceLaunchLifecycleSchema,
+  active: z.boolean(),
+  portBase: z.number().int().positive().nullable(),
+  portEnd: z.number().int().positive().nullable(),
+  portCount: z.number().int().positive().nullable(),
+  composeProjectName: z.string().nullable(),
+  endpoints: z.array(WorkspaceLaunchEndpointPayloadSchema),
+  exitCode: z.number().nullable().optional().default(null),
+  terminalId: z.string().nullable().optional().default(null),
+});
+
 /**
  * Where a workspace's forge is on the web, resolved by the daemon so every
  * client builds the same links.
@@ -5327,6 +5386,8 @@ export const WorkspaceDescriptorPayloadSchema = z
       .nullable()
       .optional(),
     scripts: z.array(WorkspaceScriptPayloadSchema).default([]),
+    // COMPAT(workspaceLaunchManagement): added in v0.7.0, old daemons omit it.
+    launches: z.array(WorkspaceLaunchPayloadSchema).optional(),
     gitRuntime: WorkspaceGitRuntimePayloadSchema,
     // COMPAT(githubRuntimeName): legacy wire-field name now carries
     // forge-neutral runtime data. Introduce and migrate to a neutral
@@ -5867,6 +5928,30 @@ export const WorkspaceScriptTunnelOpenResponseMessageSchema = z.object({
 export const WorkspaceScriptTunnelCloseResponseMessageSchema = z.object({
   type: z.literal("workspace.script.tunnel.close.response"),
   payload: WorkspaceScriptOperationPayloadSchema,
+});
+
+const WorkspaceLaunchOperationPayloadSchema = z.object({
+  requestId: z.string(),
+  workspaceId: z.string(),
+  launchName: z.string().optional(),
+  launch: WorkspaceLaunchPayloadSchema.nullable().optional(),
+  launches: z.array(WorkspaceLaunchPayloadSchema).optional(),
+  error: z.string().nullable(),
+});
+
+export const WorkspaceLaunchListResponseMessageSchema = z.object({
+  type: z.literal("workspace.launch.list.response"),
+  payload: WorkspaceLaunchOperationPayloadSchema,
+});
+
+export const WorkspaceLaunchStartResponseMessageSchema = z.object({
+  type: z.literal("workspace.launch.start.response"),
+  payload: WorkspaceLaunchOperationPayloadSchema,
+});
+
+export const WorkspaceLaunchStopResponseMessageSchema = z.object({
+  type: z.literal("workspace.launch.stop.response"),
+  payload: WorkspaceLaunchOperationPayloadSchema,
 });
 
 // COMPAT(desktopEditorBridge): added in v0.1.88, remove after 2026-12-03 once old clients no longer parse daemon editor RPC responses.
@@ -8239,6 +8324,8 @@ export const ListTerminalsResponseSchema = z.object({
   payload: z.object({
     cwd: z.string().optional(),
     terminals: z.array(TerminalInfoSchema.partial({ cwd: true })),
+    // Only an authoritative snapshot can establish that a missing terminal has closed.
+    complete: z.boolean().optional(),
     requestId: z.string(),
   }),
 });
@@ -8853,6 +8940,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptStopResponseMessageSchema,
   WorkspaceScriptTunnelOpenResponseMessageSchema,
   WorkspaceScriptTunnelCloseResponseMessageSchema,
+  WorkspaceLaunchListResponseMessageSchema,
+  WorkspaceLaunchStartResponseMessageSchema,
+  WorkspaceLaunchStopResponseMessageSchema,
   LegacyListAvailableEditorsResponseMessageSchema,
   LegacyOpenInEditorResponseMessageSchema,
   ArchiveWorkspaceResponseMessageSchema,
@@ -9077,6 +9167,9 @@ export type ProjectListResponseMessage = z.infer<typeof ProjectListResponseMessa
 export type WorkspaceScriptLifecycle = z.infer<typeof WorkspaceScriptLifecycleSchema>;
 export type WorkspaceScriptHealth = z.infer<typeof WorkspaceScriptHealthSchema>;
 export type WorkspaceScriptPayload = z.infer<typeof WorkspaceScriptPayloadSchema>;
+export type WorkspaceLaunchLifecycle = z.infer<typeof WorkspaceLaunchLifecycleSchema>;
+export type WorkspaceLaunchEndpointPayload = z.infer<typeof WorkspaceLaunchEndpointPayloadSchema>;
+export type WorkspaceLaunchPayload = z.infer<typeof WorkspaceLaunchPayloadSchema>;
 export type FetchAgentsResponseMessage = z.infer<typeof FetchAgentsResponseMessageSchema>;
 export type FetchAgentHistoryResponseMessage = z.infer<
   typeof FetchAgentHistoryResponseMessageSchema
@@ -9107,6 +9200,9 @@ export type WorkspaceScriptTunnelOpenRequest = z.infer<
 export type WorkspaceScriptTunnelCloseRequest = z.infer<
   typeof WorkspaceScriptTunnelCloseRequestSchema
 >;
+export type WorkspaceLaunchListRequest = z.infer<typeof WorkspaceLaunchListRequestSchema>;
+export type WorkspaceLaunchStartRequest = z.infer<typeof WorkspaceLaunchStartRequestSchema>;
+export type WorkspaceLaunchStopRequest = z.infer<typeof WorkspaceLaunchStopRequestSchema>;
 export type WorkspaceScriptListResponseMessage = z.infer<
   typeof WorkspaceScriptListResponseMessageSchema
 >;
@@ -9115,6 +9211,15 @@ export type WorkspaceScriptStartResponseMessage = z.infer<
 >;
 export type WorkspaceScriptStopResponseMessage = z.infer<
   typeof WorkspaceScriptStopResponseMessageSchema
+>;
+export type WorkspaceLaunchListResponseMessage = z.infer<
+  typeof WorkspaceLaunchListResponseMessageSchema
+>;
+export type WorkspaceLaunchStartResponseMessage = z.infer<
+  typeof WorkspaceLaunchStartResponseMessageSchema
+>;
+export type WorkspaceLaunchStopResponseMessage = z.infer<
+  typeof WorkspaceLaunchStopResponseMessageSchema
 >;
 export type LegacyListAvailableEditorsResponseMessage = z.infer<
   typeof LegacyListAvailableEditorsResponseMessageSchema

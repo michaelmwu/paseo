@@ -68,6 +68,7 @@ import { RetainedPanel } from "@/components/retained-panel";
 import { WorkspaceActions } from "@/git/workspace-actions";
 import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
 import { WorkspaceScriptsButton, useWorkspaceScriptActions } from "@/screens/workspace/scripts";
+import { canManageWorkspaceLaunches } from "@/screens/workspace/workspace-launches-capability";
 import { ImportSessionSheet } from "@/components/import-session-sheet";
 import { useNavigateToImportedAgent } from "@/hooks/use-import-session";
 import { useToast } from "@/contexts/toast-context";
@@ -87,6 +88,7 @@ import {
   openWorkspaceTargetBeside,
 } from "@/workspace-tabs/open-beside";
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";
+import { useRecordWorkspaceVisit } from "@/navigation/app-visit-history-navigation";
 import { traceInstant } from "@/performance/native-trace";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import {
@@ -243,6 +245,7 @@ const NO_SHEETS: readonly SheetTab[] = [];
 const WORKSPACE_FLOATING_PANEL_PORTAL_HOST_PREFIX = "workspace-floating-panels";
 const EMPTY_UI_TABS: WorkspaceTab[] = [];
 const EMPTY_WORKSPACE_SCRIPTS: WorkspaceDescriptor["scripts"] = [];
+const EMPTY_WORKSPACE_LAUNCHES: NonNullable<WorkspaceDescriptor["launches"]> = [];
 const EMPTY_PINNED_AGENT_IDS = new Set<string>();
 const EMPTY_SET = new Set<string>();
 
@@ -254,6 +257,12 @@ function getWorkspaceScripts(
   workspaceDescriptor: WorkspaceDescriptor | null | undefined,
 ): WorkspaceDescriptor["scripts"] {
   return workspaceDescriptor?.scripts ?? EMPTY_WORKSPACE_SCRIPTS;
+}
+
+function getWorkspaceLaunches(
+  workspaceDescriptor: WorkspaceDescriptor | null | undefined,
+): NonNullable<WorkspaceDescriptor["launches"]> {
+  return workspaceDescriptor?.launches ?? EMPTY_WORKSPACE_LAUNCHES;
 }
 
 interface WorkspaceFileLocationFields {
@@ -1163,6 +1172,61 @@ function useLastMainPane(input: {
   return lastMainPaneRef;
 }
 
+function resolveWorkspaceRunControls<T>({
+  scriptCount,
+  launches,
+  launchManagementAvailable,
+}: {
+  scriptCount: number;
+  launches: T[];
+  launchManagementAvailable: boolean;
+}) {
+  return {
+    visible: scriptCount > 0 || (launchManagementAvailable && launches.length > 0),
+    launches: launchManagementAvailable ? launches : [],
+  };
+}
+
+function WorkspaceRunControlsButton({
+  visible,
+  actions,
+  serverId,
+  workspaceId,
+  scripts,
+  launches,
+  liveTerminalIds,
+  onScriptTerminalStarted,
+  onViewTerminal,
+  onOpenUrlInBrowserTab,
+}: {
+  visible: boolean;
+  actions: ReturnType<typeof useWorkspaceScriptActions>;
+  serverId: string;
+  workspaceId: string;
+  scripts: WorkspaceDescriptor["scripts"];
+  launches: WorkspaceDescriptor["launches"];
+  liveTerminalIds: string[];
+  onScriptTerminalStarted: (terminalId: string) => void;
+  onViewTerminal: (terminalId: string) => void;
+  onOpenUrlInBrowserTab: (url: string) => void;
+}): ReactElement | null {
+  if (!visible) return null;
+  return (
+    <WorkspaceScriptsButton
+      actions={actions}
+      serverId={serverId}
+      workspaceId={workspaceId}
+      scripts={scripts}
+      launches={launches}
+      liveTerminalIds={liveTerminalIds}
+      onScriptTerminalStarted={onScriptTerminalStarted}
+      onViewTerminal={onViewTerminal}
+      onOpenUrlInBrowserTab={onOpenUrlInBrowserTab}
+      hideLabels
+    />
+  );
+}
+
 function resolveCenterColumnChromeState(input: {
   isMobile: boolean;
   rendersDesktopSplitContent: boolean;
@@ -1195,6 +1259,7 @@ function useHoveredCloseTabKey(uiTabs: readonly WorkspaceTab[]) {
   return [hasHoveredCloseTab ? hoveredCloseTabKey : null, setHoveredCloseTabKey] as const;
 }
 
+// oxlint-disable-next-line eslint(complexity) -- workspace header combines current pane and launch controls
 function WorkspaceScreenContent({
   workspace,
   model,
@@ -1236,6 +1301,7 @@ function WorkspaceScreenContent({
     );
   }, [isRouteFocused, normalizedServerId, normalizedWorkspaceId]);
   const workspaceScripts = getWorkspaceScripts(workspaceDescriptor);
+  const workspaceLaunches = getWorkspaceLaunches(workspaceDescriptor);
   const { handleRetryHost, handleManageHost, handleDismissMissingWorkspace } =
     useWorkspaceRouteActions(normalizedServerId);
 
@@ -1243,6 +1309,9 @@ function WorkspaceScreenContent({
   const isConnected = useHostRuntimeIsConnected(normalizedServerId);
   const supportsProvidersSnapshot = useSessionStore(
     (state) => state.sessions[normalizedServerId]?.serverInfo?.features?.providersSnapshot === true,
+  );
+  const workspaceLaunchManagementAvailable = useSessionStore((state) =>
+    canManageWorkspaceLaunches(state.sessions[normalizedServerId]?.serverInfo),
   );
   const workspaceDirectory = workspaceDescriptor?.workspaceDirectory || null;
   const isMissingWorkspaceDirectory = Boolean(workspaceDescriptor) && !workspaceDirectory;
@@ -1491,6 +1560,7 @@ function WorkspaceScreenContent({
     (state) => state.sheetsByWorkspace[workspaceKey] ?? NO_SHEETS,
   );
   const reconcileWorkspaceTabs = useWorkspaceLayoutStore((state) => state.reconcileTabs);
+  const reconciledSelectionLayout = useRef<WorkspaceLayout | undefined>(undefined);
   const handleToggleExplorerSidebar = useCallback(() => {
     toggleExplorerSidebar({
       isCompact: isMobile,
@@ -1654,6 +1724,7 @@ function WorkspaceScreenContent({
       return pending?.serverId === normalizedServerId && pending.lifecycle === "active";
     });
 
+    const before = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
     reconcileWorkspaceTabs(
       workspaceKey,
       buildWorkspaceTabSnapshot({
@@ -1668,6 +1739,20 @@ function WorkspaceScreenContent({
         hasActivePendingDraftCreate: hasActivePendingDraftCreateInWorkspace,
       }),
     );
+    const reconciled = useWorkspaceLayoutStore.getState();
+    const after = reconciled.layoutByWorkspace[workspaceKey];
+    const target = focusedPaneTabState.activeTab?.descriptor.target;
+    const previousTabId = focusedPaneTabState.activeTabId;
+    // Attribute the fallback to reconciliation only if it started from the rendered layout.
+    if (
+      (before ?? null) === workspaceLayout &&
+      after !== before &&
+      (!previousTabId ||
+        target?.kind === "new_tab" ||
+        !reconciled.getTabDestination(workspaceKey, previousTabId))
+    ) {
+      reconciledSelectionLayout.current = after;
+    }
   }, [
     agentsHydratedForTabs,
     hasHydratedWorkspaceLayoutStore,
@@ -1684,10 +1769,25 @@ function WorkspaceScreenContent({
     terminalsSettledForTabs,
     uiTabs,
     workspaceAgentVisibility,
+    focusedPaneTabState.activeTab,
+    focusedPaneTabState.activeTabId,
+    workspaceLayout,
   ]);
 
   const activeTabId = focusedPaneTabState.activeTabId;
   const activeTab = focusedPaneTabState.activeTab;
+  useRecordWorkspaceVisit({
+    serverId: normalizedServerId,
+    workspaceId: normalizedWorkspaceId,
+    pane: focusedPaneTabState,
+    workspaceKey,
+    layout: workspaceLayout,
+    reconciledSelectionLayout,
+    routeFocused: isRouteFocused,
+    workspaceExists: Boolean(workspaceDescriptor),
+    layoutHydrated: hasHydratedWorkspaceLayoutStore,
+    hasPendingOpen: Boolean(pendingOpenTarget),
+  });
 
   const tabs = useMemo<WorkspaceTabDescriptor[]>(
     () => focusedPaneTabState.tabs.map((tab) => tab.descriptor),
@@ -2718,6 +2818,12 @@ function WorkspaceScreenContent({
 
   const containerStyle = useMemo(() => [styles.container, styles.containerWorkspaceBackground], []);
 
+  const workspaceRunControls = resolveWorkspaceRunControls({
+    scriptCount: workspaceScripts.length,
+    launches: workspaceLaunches,
+    launchManagementAvailable: workspaceLaunchManagementAvailable,
+  });
+
   const explorerControls = useWorkspaceExplorerControls({
     hasWorkspace: !!workspaceDirectory,
     compact: isMobile,
@@ -2732,16 +2838,18 @@ function WorkspaceScreenContent({
       >
         {workspaceActionsInBar ? null : <HostRefusalHeaderButton serverId={normalizedServerId} />}
         <PluginHeaderButtons serverId={normalizedServerId} workspaceId={normalizedWorkspaceId} />
-        {workspaceDescriptor && workspaceDescriptor.scripts.length > 0 ? (
-          <WorkspaceScriptsButton
-            actions={scriptActions}
-            scripts={workspaceDescriptor.scripts}
-            liveTerminalIds={liveTerminalIds}
-            onViewTerminal={handleViewScriptTerminal}
-            onOpenUrlInBrowserTab={handleOpenUrlInBrowserTab}
-            hideLabels
-          />
-        ) : null}
+        <WorkspaceRunControlsButton
+          visible={workspaceRunControls.visible}
+          actions={scriptActions}
+          serverId={normalizedServerId}
+          workspaceId={normalizedWorkspaceId}
+          scripts={workspaceScripts}
+          launches={workspaceRunControls.launches}
+          liveTerminalIds={liveTerminalIds}
+          onScriptTerminalStarted={handleScriptTerminalStarted}
+          onViewTerminal={handleViewScriptTerminal}
+          onOpenUrlInBrowserTab={handleOpenUrlInBrowserTab}
+        />
         {workspaceDirectory ? (
           <WorkspaceOpenInEditorButton
             serverId={normalizedServerId}
@@ -2764,15 +2872,18 @@ function WorkspaceScreenContent({
       </View>
     ),
     [
-      workspaceDescriptor,
+      workspaceScripts,
+      workspaceRunControls,
       normalizedServerId,
       normalizedWorkspaceId,
       workspaceDirectory,
       activeFileLocation,
       liveTerminalIds,
       scriptActions,
+      handleScriptTerminalStarted,
       handleViewScriptTerminal,
       handleOpenUrlInBrowserTab,
+      workspaceDescriptor?.projectId,
       explorerControls.headerAction,
       workspaceActionsInBar,
       isMobile,
@@ -2867,6 +2978,22 @@ function WorkspaceScreenContent({
       handleOpenUrlInBrowserTab,
     ],
   );
+  const compactHeaderLaunches = useMemo(
+    () => ({
+      launches: workspaceRunControls.launches,
+      liveTerminalIds,
+      onLaunchTerminalStarted: handleScriptTerminalStarted,
+      onViewTerminal: handleViewScriptTerminal,
+      onOpenUrlInBrowserTab: handleOpenUrlInBrowserTab,
+    }),
+    [
+      workspaceRunControls,
+      liveTerminalIds,
+      handleScriptTerminalStarted,
+      handleViewScriptTerminal,
+      handleOpenUrlInBrowserTab,
+    ],
+  );
   const renderWorkspaceTabSwitcher = useCallback(
     ({
       tabs: headerTabs,
@@ -2931,6 +3058,7 @@ function WorkspaceScreenContent({
             pane={paneTabs?.actions.pane}
             onExitFocusMode={isFocusModeEnabled ? toggleFocusMode : undefined}
             workspace={workspace}
+            launches={compactHeaderLaunches}
             scripts={compactHeaderScripts}
             currentBranchName={currentBranchName}
             showWorkspaceSetup={showWorkspaceSetup}
@@ -2958,6 +3086,7 @@ function WorkspaceScreenContent({
       toggleFocusMode,
       canOpenImportSheet,
       canReopenClosedTab,
+      compactHeaderLaunches,
       compactHeaderScripts,
       createTerminalDisabled,
       currentBranchName,
