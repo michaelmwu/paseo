@@ -1,3 +1,6 @@
+import { githubRepoFromProjectKey } from "@/add-project-flow/missing-remote";
+import { useAddProjectHosts } from "@/add-project-flow/use-add-project-hosts";
+import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
 import { takeSidebarJump, useSidebarJump } from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
 import { buildMenuRepositoryUrl } from "@/git/forge-url";
@@ -515,6 +518,38 @@ const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
 
+function CrossHostProjectMenuItem({
+  project,
+  projectHosts,
+}: {
+  project: SidebarProjectEntry;
+  projectHosts: readonly ProjectLinkPlacementRef[];
+}) {
+  const projectViewKey = project.viewKey;
+  const cloneRepo = githubRepoFromProjectKey(project.projectKey);
+  const hosts = useAddProjectHosts();
+  const otherHost = hosts.find(
+    (host) =>
+      host.online &&
+      host.canCloneGithubRepositories &&
+      !projectHosts.some((entry) => entry.serverId === host.serverId),
+  );
+  const openCrossHostClone = useCallback(() => {
+    if (cloneRepo && otherHost)
+      useAddProjectFlowStore.getState().open(otherHost.serverId, { cloneRepo });
+  }, [cloneRepo, otherHost]);
+
+  return cloneRepo && hosts.length > 1 ? (
+    <ContextMenuItem
+      testID={`sidebar-project-menu-add-to-host-${projectViewKey}`}
+      disabled={!otherHost}
+      onSelect={openCrossHostClone}
+    >
+      Add to another host…
+    </ContextMenuItem>
+  ) : null;
+}
+
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 const kebabTriggerIconProps = densityIconProps("sm", foregroundMutedColorMapping);
 const kebabTriggerIconHoveredProps = densityIconProps("sm", foregroundColorMapping);
@@ -683,6 +718,7 @@ function ProjectMenuItems({
           {t("common.openRepository")}
         </ProjectMenuItem>
       ) : null}
+      <CrossHostProjectMenuItem project={project} projectHosts={projectHosts} />
       {canOpenInNewWindow ? (
         <ProjectMenuItem
           surface={surface}

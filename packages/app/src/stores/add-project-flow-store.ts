@@ -4,6 +4,7 @@ export interface AddProjectFlowRequest {
   id: number;
   preferredHostId?: string;
   cloneRepo?: string;
+  lockHost?: boolean;
   onAdded?: (hostId: string, projectId: string) => void;
 }
 
@@ -13,7 +14,7 @@ interface AddProjectFlowStoreState {
   lastLocationByHost: Record<string, string>;
   open: (
     preferredHostId?: string,
-    options?: Pick<AddProjectFlowRequest, "cloneRepo" | "onAdded">,
+    options?: Pick<AddProjectFlowRequest, "cloneRepo" | "lockHost" | "onAdded">,
   ) => void;
   close: () => void;
   rememberLocation: (hostId: string, location: string) => void;

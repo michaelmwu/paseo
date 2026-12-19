@@ -15,6 +15,7 @@ type RowIcon = ComponentType<{ size?: number; color?: string }>;
 
 export interface ResultRow {
   id: string;
+  section?: string;
   title: string;
   subtitle: string | null;
   icon: RowIcon;
@@ -163,17 +164,23 @@ export function ResultList({
           >
             <View ref={contentRef} collapsable={false}>
               {rows.map((row, index) => (
-                <ResultRowView
-                  key={row.id}
-                  row={row}
-                  index={index}
-                  active={index === activeIndex}
-                  disabled={disabled}
-                  selectOnFocus={selectOnFocus}
-                  activeItemRef={activeItemRef}
-                  onActiveLayout={onItemLayout}
-                  onSelect={onSelect}
-                />
+                <View key={row.id}>
+                  {row.section && row.section !== rows[index - 1]?.section ? (
+                    <Text accessibilityRole="header" style={styles.section}>
+                      {row.section}
+                    </Text>
+                  ) : null}
+                  <ResultRowView
+                    row={row}
+                    index={index}
+                    active={index === activeIndex}
+                    disabled={disabled}
+                    selectOnFocus={selectOnFocus}
+                    activeItemRef={activeItemRef}
+                    onActiveLayout={onItemLayout}
+                    onSelect={onSelect}
+                  />
+                </View>
               ))}
             </View>
           </ScrollView>
@@ -184,6 +191,12 @@ export function ResultList({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  section: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    paddingHorizontal: theme.spacing[4],
+    paddingTop: theme.spacing[2],
+  },
   frame: {
     flex: 1,
     minHeight: 0,
