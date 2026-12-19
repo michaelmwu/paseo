@@ -1,9 +1,11 @@
+import type { WorkspacePlacement } from "./setup-storage";
 import { useSyncExternalStore } from "react";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { CheckoutWorktree } from "@getpaseo/protocol/messages";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
 import {
   branchNameFromRef,
+  checkoutBranchName,
   DEFAULT_REF_ACTION,
   pickerItemToCheckoutRequest,
   type PickerCheckoutRequest,
@@ -153,6 +155,7 @@ const LOCKED_MESSAGE = "The New workspace screen is locked while the workspace i
 export function createNewWorkspaceSetup(
   initial: SetupInputs,
   effects: SetupEffects,
+  placement?: WorkspacePlacement,
 ): NewWorkspaceSetup {
   let state: SetupState = {
     pickerSelection: initialPickerSelectionState,
@@ -162,8 +165,14 @@ export function createNewWorkspaceSetup(
     existingWorktreePath: null,
     refActions: {},
   };
+  const restoresPlacement =
+    placement?.target.serverId === initial.serverId &&
+    (!initial.project || placement.target.projectId === initial.project.id);
+  if (restoresPlacement) state = placement.state;
   let inputs = initial;
   let screenTarget = initial.project ? `${initial.serverId}\n${initial.project.id}` : null;
+  if (restoresPlacement)
+    screenTarget = `${placement.target.serverId}\n${placement.target.projectId}`;
   const listeners = new Set<() => void>();
   const update = (patch: Partial<SetupState>) => {
     state = { ...state, ...patch };
@@ -192,7 +201,8 @@ export function createNewWorkspaceSetup(
   /** The worktree a checkout of `item` would collide with, if `item` is a branch one holds. */
   const worktreeHolding = (item: PickerItem): CheckoutWorktree | undefined => {
     if (item.kind !== "branch" || refActionFor(item.kind) !== "checkout") return undefined;
-    return worktreeHoldingBranch(inputs.worktrees, branchNameFromRef(item.refName));
+    const branchName = checkoutBranchName(item);
+    return branchName === null ? undefined : worktreeHoldingBranch(inputs.worktrees, branchName);
   };
   const chooseRef = (item: PickerItem) => {
     const holder = worktreeHolding(item);
@@ -278,7 +288,18 @@ export function createNewWorkspaceSetup(
       if (!next.project) return;
       const nextTarget = `${next.serverId}\n${next.project.id}`;
       if (screenTarget && screenTarget !== nextTarget) {
-        update({ branch: null, metadata: {}, existingWorktreePath: null });
+        update({
+          branch: null,
+          metadata: {},
+          existingWorktreePath: null,
+          ...(restoresPlacement
+            ? {
+                pickerSelection: initialPickerSelectionState,
+                refActions: {},
+                manualIsolation: null,
+              }
+            : {}),
+        });
       }
       screenTarget = nextTarget;
     },

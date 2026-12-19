@@ -1,3 +1,4 @@
+import { MAX_TYPO_RESULTS, type NameTypoMatcher } from "./name-typo";
 import { compareMatchClasses, type MatchClass } from "@getpaseo/protocol/search/text-match";
 import {
   compareByRecency,
@@ -108,10 +109,17 @@ function agentMatch(workspace: CommandCenterWorkspaceResult, query: string): Age
   return best;
 }
 
-export type WorkspaceRanker = (
-  workspaces: readonly CommandCenterWorkspaceResult[],
-  query: string,
-) => readonly CommandCenterWorkspaceResult[];
+export interface WorkspaceRanker {
+  (
+    workspaces: readonly CommandCenterWorkspaceResult[],
+    query: string,
+  ): readonly CommandCenterWorkspaceResult[];
+  typos(
+    workspaces: readonly CommandCenterWorkspaceResult[],
+    strongIds: ReadonlySet<string>,
+    matchesName: NameTypoMatcher,
+  ): readonly CommandCenterWorkspaceResult[];
+}
 
 /**
  * Rank workspaces for a query, best match first. A workspace matches on its own title, project,
@@ -156,13 +164,30 @@ export function createWorkspaceRanker(): WorkspaceRanker {
     { query: string; ranked: readonly CommandCenterWorkspaceResult[] }
   >();
 
-  return (workspaces, query) => {
+  const rankWorkspaces: WorkspaceRanker = (workspaces, query) => {
     const last = rankings.get(workspaces);
     if (last?.query === query) return last.ranked;
     const ranked = rank(workspaces, query);
     rankings.set(workspaces, { query, ranked });
     return ranked;
   };
+
+  rankWorkspaces.typos = (workspaces, strongIds, matchesName) => {
+    const rows: CommandCenterWorkspaceResult[] = [];
+    for (const workspace of workspaces) {
+      if (strongIds.has(workspace.id)) continue;
+      const names = [workspace.title, workspace.project?.name ?? ""];
+      if (matchesName(...names)) {
+        rows.push(workspace);
+      } else {
+        const agent = workspace.agents.find((candidate) => matchesName(...names, candidate.title));
+        if (agent) rows.push(matchedThrough(workspace, agent));
+      }
+      if (rows.length === MAX_TYPO_RESULTS) break;
+    }
+    return rows;
+  };
+  return rankWorkspaces;
 
   function rank(
     workspaces: readonly CommandCenterWorkspaceResult[],

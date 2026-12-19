@@ -15,6 +15,7 @@ export interface OpenProjectSuccess {
 }
 
 export interface OpenProjectFailure {
+  existingCheckout?: string;
   ok: false;
   errorCode: OpenProjectErrorCode | null;
   error: string | null;
@@ -73,6 +74,7 @@ export function registerProjectDescriptor(input: RegisterProjectDescriptorInput)
 export interface CloneGithubProjectDirectlyInput extends ProjectRegistrationCallbacks {
   repo: string;
   targetDirectory: string;
+  folderName?: string;
   cloneProtocol?: ProjectGithubCloneProtocol;
   client: Pick<DaemonClient, "cloneGithubProject"> | null;
 }
@@ -133,10 +135,18 @@ export async function cloneGithubProjectDirectly(
   const payload = await input.client.cloneGithubProject({
     repo: trimmedRepo,
     targetDirectory: trimmedTargetDirectory,
+    ...(input.folderName !== undefined ? { folderName: input.folderName } : {}),
     ...(input.cloneProtocol ? { cloneProtocol: input.cloneProtocol } : {}),
   });
   if (payload.error || !payload.project) {
-    return { ok: false, errorCode: null, error: payload.error };
+    return {
+      ok: false,
+      errorCode: null,
+      error: payload.error,
+      ...(payload.matchingCheckout && payload.checkoutPath
+        ? { existingCheckout: payload.checkoutPath }
+        : {}),
+    };
   }
 
   const registered = registerProjectDescriptor({

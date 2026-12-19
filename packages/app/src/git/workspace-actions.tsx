@@ -9,12 +9,17 @@ interface WorkspaceActionsProps {
 }
 
 export function WorkspaceActions({ serverId, workspaceId, cwd }: WorkspaceActionsProps) {
-  const { gitActions } = useGitActions({
+  const { gitActions, watchDialog } = useGitActions({
     serverId,
     workspaceId,
     cwd,
     icons: GIT_ACTION_ICONS,
   });
 
-  return <GitActionsSplitButton gitActions={gitActions} />;
+  return (
+    <>
+      <GitActionsSplitButton gitActions={gitActions} />
+      {watchDialog}
+    </>
+  );
 }
