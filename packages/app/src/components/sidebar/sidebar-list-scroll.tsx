@@ -36,15 +36,29 @@ interface RowReveal {
 }
 
 export function createSidebarRowRevealStore() {
-  return createStore<{ request: RowReveal | null }>(() => ({ request: null }));
+  return createStore<{ request: RowReveal | null; highlightedProject: SidebarJump | null }>(() => ({
+    request: null,
+    highlightedProject: null,
+  }));
 }
 export const SidebarRowRevealContext = createContext<ReturnType<
   typeof createSidebarRowRevealStore
 > | null>(null);
+export function useProjectJumpHighlight(projectKey: string) {
+  const store = useContext(SidebarRowRevealContext);
+  const readJump = () => {
+    const jump = store?.getState().highlightedProject;
+    return jump?.key === projectKey ? jump : null;
+  };
+  const jump = useSyncExternalStore(store?.subscribe ?? subscribeToNothing, readJump, readJump);
+  return { jump, store };
+}
+
 interface RowFollow {
   target: RowReveal;
   current: () => boolean;
   retry: () => void;
+  complete: () => void;
 }
 
 const RevealContext = createContext<((block: View, follow?: RowFollow) => Promise<void>) | null>(
@@ -77,6 +91,12 @@ export function useSidebarRevealRow(key: string, dragRef?: (node: unknown) => vo
     if (!target || target.complete || !reveal) return;
     let active = true;
     let frame = 0;
+    const complete = () => {
+      if (target.complete) return;
+      target.complete = true;
+      if (target.jump?.kind === "project") store?.setState({ highlightedProject: target.jump });
+      finishSidebarJump(target.jump);
+    };
     const measureRow = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(async () => {
@@ -92,7 +112,7 @@ export function useSidebarRevealRow(key: string, dragRef?: (node: unknown) => vo
           );
         };
         if (view && !target.complete && current())
-          await reveal(view, { target, current, retry: measureRow });
+          await reveal(view, { target, current, retry: measureRow, complete });
       });
     };
     retry.current = measureRow;
@@ -102,7 +122,7 @@ export function useSidebarRevealRow(key: string, dragRef?: (node: unknown) => vo
       retry.current = null;
       cancelAnimationFrame(frame);
     };
-  }, [target, reveal, readTarget]);
+  }, [target, reveal, readTarget, store]);
   const onLayout = useCallback(() => retry.current?.(), []);
   return { ref, onLayout: target ? onLayout : undefined, collapsable: false };
 }
@@ -155,13 +175,24 @@ function rowJumpLayout(
   tail: VerticalBounds,
   bottomOverlap: number,
   wasAligned: boolean,
+  jump?: SidebarJump,
 ) {
-  const alignTop = wasAligned || isRowClipped(row, viewport, bottomOverlap);
-  const offset = alignTop ? Math.max(0, row.y - content.y) : viewport.y - content.y;
+  // Leave context above the project and room for its children below it.
+  const isProject = jump?.kind === "project";
+  const projectInset = isProject
+    ? Math.max(0, Math.floor((viewport.height - bottomOverlap - row.height) / 3))
+    : 0;
+  const alignTop = isProject || wasAligned || isRowClipped(row, viewport, bottomOverlap);
+  const offset = alignTop ? Math.max(0, row.y - content.y - projectInset) : viewport.y - content.y;
   // Top-aligning the last rows requires extra room beyond the natural content.
   const room =
     offset > 0.5 ? Math.max(0, Math.ceil(content.y + offset + viewport.height - tail.y)) : 0;
-  return { alignTop, offset, room, needsLayout: offset > content.height - viewport.height + 0.5 };
+  return {
+    alignTop,
+    offset,
+    room,
+    needsLayout: offset > Math.max(0, content.height - viewport.height) + 0.5,
+  };
 }
 
 function measure(view: View | null): Promise<VerticalBounds | null> {
@@ -290,6 +321,7 @@ export function SidebarListScroll({
         tail,
         overlapRef.current,
         follow.target.alignTop === true,
+        follow.target.jump,
       );
       follow.target.alignTop = alignTop;
       if (alignTop && !follow.target.complete && follow.target.expandIfClipped?.()) {
@@ -313,10 +345,7 @@ export function SidebarListScroll({
     if (Math.abs(next - offset) > 0.5) {
       scrollRef.current?.scrollTo({ y: next, animated: !follow });
     }
-    if (follow) {
-      follow.target.complete = true;
-      finishSidebarJump(follow.target.jump);
-    }
+    if (follow) follow.complete();
   }, []);
 
   const followLastReveal = useCallback(() => {
