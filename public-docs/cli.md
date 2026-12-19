@@ -179,3 +179,7 @@ Use [`paseo schedule`](/docs/reference/cli#paseo-schedule) to launch a fresh age
 ```bash
 paseo schedule create --every 30m --provider codex --cwd ~/dev/my-app "Check CI status and summarize failures"
 ```
+
+### Forward a workspace service
+
+Use `paseo script forward web --workspace <id> --host <connection>` to reach a running service on IPv4 loopback. If the service port is busy locally, the command selects a free port. Pass `--local-port <port>` to require a specific port. Ctrl+C closes the forward and leaves the service running.
