@@ -16,7 +16,11 @@ async function waitForResizePaint(page: Page): Promise<void> {
 }
 
 async function beginResizeMeasurement(page: Page): Promise<void> {
-  await page.evaluate(() => globalThis.__PASEO_RESET_RENDER_PROFILE__!());
+  // Production React may omit Profiler callbacks. Measure the same direct render
+  // counters that the test verifies before dragging, even on a production export.
+  await page.evaluate(() => {
+    globalThis.__PASEO_RENDER_PROFILE_REASONS__ = {};
+  });
   await rememberSharedStylesheet(page);
 }
 
@@ -83,6 +87,10 @@ test("Explorer drag previews without rerendering panes or changing the shared st
   await page.getByTestId("workspace-explorer-toggle").first().click();
   await expect(page.getByTestId("workspace-explorer-sidebar")).toBeVisible();
   await expectCleanChangesLoaded(page);
+  // Let Unistyles finalize detached New workspace styles before counting
+  // stylesheet mutations during the drag. Keep both drag assertions strict.
+  await page.requestGC();
+  await waitForResizePaint(page);
   // Verify that direct pane renders are being counted before resetting them.
   expect(
     await page.evaluate(() =>
