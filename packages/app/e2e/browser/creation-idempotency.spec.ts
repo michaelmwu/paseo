@@ -606,11 +606,13 @@ for (const outcome of ["completed", "failed"] as const) {
         (entry) => !before.has(entry.id),
       );
       expect(created).toHaveLength(1);
-      expect(
-        (await client.fetchAgents()).entries.filter(
-          (entry) => entry.agent.workspaceId === created[0]!.id,
-        ),
-      ).toHaveLength(1);
+      await expect
+        .poll(async () =>
+          (await client.fetchAgents()).entries.filter(
+            (entry) => entry.agent.workspaceId === created[0]!.id,
+          ),
+        )
+        .toHaveLength(1);
     } finally {
       await startup.release();
       await client.close();
