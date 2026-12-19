@@ -1,3 +1,5 @@
+import { checkoutName } from "./options";
+
 export interface AddProjectHost {
   serverId: string;
   label: string;
@@ -6,6 +8,7 @@ export interface AddProjectHost {
   canBrowse: boolean;
   canCloneGithubRepositories: boolean;
   canSearchGithubRepositories: boolean;
+  canChooseCloneFolderName?: boolean;
   canCreateDirectory: boolean;
 }
 
@@ -53,12 +56,14 @@ export interface AddProjectFlowState {
   existing: ListDraft;
   clone: CloneDraft;
   newFolder: NewFolderDraft;
+  cloneFolderNames: Record<string, string>;
   submission: AddProjectSubmission;
 }
 
 export interface OpenAddProjectFlowInput {
   hosts: AddProjectHost[];
   preferredHostId?: string;
+  cloneRepo?: string;
 }
 
 const IDLE: AddProjectSubmission = { status: "idle" };
@@ -74,11 +79,15 @@ function pickHostId(hosts: AddProjectHost[], preferredHostId?: string | null): s
 export function openAddProjectFlow(input: OpenAddProjectFlowInput): AddProjectFlowState {
   return {
     hosts: input.hosts,
-    hostId: pickHostId(input.hosts, input.preferredHostId),
-    tab: "existing",
+    hostId:
+      input.cloneRepo && input.preferredHostId
+        ? input.preferredHostId
+        : pickHostId(input.hosts, input.preferredHostId),
+    tab: input.cloneRepo ? "clone" : "existing",
     existing: { query: "", selectedId: null },
-    clone: { query: "", selectedId: null, location: null },
+    clone: { query: input.cloneRepo ?? "", selectedId: null, location: null },
     newFolder: { name: "", location: null },
+    cloneFolderNames: {},
     submission: IDLE,
   };
 }
@@ -247,4 +256,30 @@ export function resolveAddProjectKey(
   if (input.key === "ArrowUp") return { kind: "move", direction: "previous" };
   if (input.key === "Enter") return { kind: "submit" };
   return null;
+}
+
+function cloneFolderKey(state: AddProjectFlowState, repository: GithubRepositoryChoice): string {
+  return `${state.hostId}\0${repository.id}`;
+}
+
+export function getCloneFolderName(
+  state: AddProjectFlowState,
+  repository: GithubRepositoryChoice,
+): string {
+  return (
+    state.cloneFolderNames[cloneFolderKey(state, repository)] ??
+    checkoutName(repository.nameWithOwner)
+  );
+}
+
+export function setCloneFolderName(
+  state: AddProjectFlowState,
+  repository: GithubRepositoryChoice,
+  name: string,
+): AddProjectFlowState {
+  return {
+    ...state,
+    cloneFolderNames: { ...state.cloneFolderNames, [cloneFolderKey(state, repository)]: name },
+    submission: IDLE,
+  };
 }

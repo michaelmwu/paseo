@@ -1,13 +1,17 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { useHostProjects } from "@/projects/host-projects";
+import { missingRemoteRepo } from "./missing-remote";
 import { GitHubIcon } from "@/components/icons/github-icon";
-import { FormTextInput } from "@/components/ui/form-field";
+import { Field, FormTextInput } from "@/components/ui/form-field";
 import { isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 import { ICON_SIZE } from "@/styles/theme";
 import type { AddProjectActions } from "./use-add-project-actions";
 import type { AddProjectFlowState, AddProjectHost, GithubRepositoryChoice } from "./model";
+import { getCloneFolderName } from "./model";
+import { validateNewFolderName } from "./options";
 import { LocationField } from "./location-field";
 import {
   buildManualGithubRepositoryChoices,
@@ -54,6 +58,10 @@ function cloneEmptyText(host: AddProjectHost, query: string): string {
 export interface CloneTabView extends AddProjectTabView {
   location: string;
   destination: string;
+  repository: GithubRepositoryChoice | null;
+  folderName: string;
+  nameError: string | null;
+  canChooseFolderName: boolean;
 }
 
 const CLONE_UNAVAILABLE = "Update the host to clone projects";
@@ -73,10 +81,31 @@ export function useCloneTab(input: {
     enabled: state.tab === "clone" && canClone && host?.canSearchGithubRepositories === true,
   });
 
-  const choices = useMemo(
-    () => (canClone ? buildCloneChoices(query, search.items) : []),
-    [canClone, query, search.items],
-  );
+  const hostIds = useMemo(() => state.hosts.map((item) => item.serverId), [state.hosts]);
+  const projects = useHostProjects(hostIds);
+  const choices = useMemo(() => {
+    if (!canClone || !host) return [];
+    if (query.trim()) return buildCloneChoices(query, search.items);
+    const repos = new Set(
+      projects.map((project) => missingRemoteRepo(project, projects, host.serverId)),
+    );
+    const suggestions: GithubRepositoryChoice[] = [];
+    for (const repo of repos) {
+      if (
+        !repo ||
+        search.items.some((item) => item.nameWithOwner.toLowerCase() === repo.toLowerCase())
+      )
+        continue;
+      suggestions.push({
+        id: "remote:" + repo,
+        nameWithOwner: repo,
+        cloneUrl: "https://github.com/" + repo + ".git",
+        description: "On another host · Clone from GitHub",
+        updatedAt: null,
+      });
+    }
+    return [...suggestions, ...search.items];
+  }, [canClone, host, projects, query, search.items]);
   const rows = useMemo<ResultRow[]>(
     () =>
       choices.map((repository) => ({
@@ -97,9 +126,15 @@ export function useCloneTab(input: {
   const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.clone.selectedId);
   const repository = choices[activeIndex] ?? null;
   const location = state.clone.location ?? defaultLocation;
-  const destination = repository
-    ? joinDirectoryPath(location, checkoutName(repository.nameWithOwner))
-    : location;
+  const canChooseFolderName = host?.canChooseCloneFolderName === true;
+  let folderName = "";
+  if (repository)
+    folderName = canChooseFolderName
+      ? getCloneFolderName(state, repository)
+      : checkoutName(repository.nameWithOwner);
+  const nameError = repository ? validateNewFolderName(folderName) : null;
+  const destination =
+    repository && !nameError ? joinDirectoryPath(location, folderName.trim()) : location;
 
   return useMemo<CloneTabView>(() => {
     const unavailable = host && canClone ? null : CLONE_UNAVAILABLE;
@@ -115,15 +150,30 @@ export function useCloneTab(input: {
       unavailable,
       location,
       destination,
+      repository,
+      folderName,
+      nameError,
+      canChooseFolderName,
       primary: {
         label: "Clone project",
-        submit: repository ? () => actions.clone(repository, location) : null,
+        submit:
+          repository && !nameError
+            ? () =>
+                actions.clone(
+                  repository,
+                  location,
+                  canChooseFolderName ? folderName.trim() : undefined,
+                )
+            : null,
       },
     };
   }, [
     actions,
     activeIndex,
     canClone,
+    canChooseFolderName,
+    folderName,
+    nameError,
     destination,
     host,
     location,
@@ -145,6 +195,8 @@ export function CloneTab({
   onQueryChange,
   onSelectRow,
   onLocationChange,
+  onFolderNameChange,
+  onBrowseLocation,
 }: {
   view: CloneTabView;
   query: string;
@@ -156,8 +208,16 @@ export function CloneTab({
   onQueryChange: (query: string) => void;
   onSelectRow: (index: number) => void;
   onLocationChange: (location: string) => void;
+  onFolderNameChange: (repository: GithubRepositoryChoice, name: string) => void;
+  onBrowseLocation?: () => void;
 }) {
   const editable = !disabled && !view.unavailable;
+  const changeFolderName = useCallback(
+    (name: string) => {
+      if (view.repository) onFolderNameChange(view.repository, name);
+    },
+    [onFolderNameChange, view.repository],
+  );
   return (
     <View style={styles.body}>
       <FormTextInput
@@ -182,12 +242,33 @@ export function CloneTab({
         disabled={disabled}
         testID={RESULTS_TEST_ID}
       />
+      {view.repository ? (
+        <Field
+          label="Folder name"
+          error={view.nameError}
+          hint={view.canChooseFolderName ? undefined : "Update the host to choose a folder name"}
+        >
+          <FormTextInput
+            key={`${hostId}:${view.repository.id}`}
+            initialValue={view.folderName}
+            onChangeText={changeFolderName}
+            onSubmitEditing={isWeb ? undefined : (view.primary.submit ?? undefined)}
+            accessibilityLabel="Folder name"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="go"
+            editable={editable && view.canChooseFolderName}
+            invalid={Boolean(view.nameError)}
+          />
+        </Field>
+      ) : null}
       <LocationField
         hostId={hostId}
         location={view.location}
         destination={view.destination}
         recommendedPaths={recommendedPaths}
         onChange={onLocationChange}
+        onBrowse={onBrowseLocation}
         disabled={!editable}
         testID="add-project-flow-location"
       />
