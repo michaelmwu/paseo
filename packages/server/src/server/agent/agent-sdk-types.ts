@@ -258,6 +258,7 @@ export type SteerResult =
 
 export interface SteerActiveTurnOptions extends AgentSteerOptions {
   expectedTurnId: string;
+  deferredOnly?: boolean;
 }
 
 export interface AgentUsage {
@@ -882,6 +883,8 @@ export interface AgentSession {
   /** Returns an ID unique across the agent lifetime, including resumed sessions and daemon restarts. */
   startTurn(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<{ turnId: string }>;
   steerActiveTurn?(prompt: AgentPromptInput, options: SteerActiveTurnOptions): Promise<SteerResult>;
+  /** Whether a guarded steer can enter this turn while the model is passively waiting. */
+  canSteerDeferredTurn?(turnId: string): boolean;
   subscribe(
     callback: (event: AgentStreamEvent, delivery?: TimelineDelivery) => void,
     /** Only the timeline owner can decide and acknowledge delivery. */
