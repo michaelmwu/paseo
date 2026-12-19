@@ -3,7 +3,7 @@ import { View } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import {
-  SidebarListScroll,
+  SidebarSectionScroll,
   SidebarRowRevealContext,
   useSidebarListBottomInsets,
 } from "@/components/sidebar/sidebar-list-scroll";
@@ -15,7 +15,7 @@ import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./a
 import { useSidebarModelStores, useSidebarVisualSnapshot } from "./model-provider";
 import { useSidebarWorkspaceReveal } from "./sidebar-reveal";
 import { collectVisibleKeys } from "./projection";
-import { SidebarSectionView, type SidebarSectionCallbacks } from "./sidebar-section";
+import { SidebarSectionView, WorkspacesBar, type SidebarSectionCallbacks } from "./sidebar-section";
 import { SidebarWorkspaceSwitchProvider } from "./sidebar-workspace-switch-context";
 import type { Fold, RowOrder, SectionOrder } from "./types";
 
@@ -106,21 +106,35 @@ export function SidebarWorkspaceList({
     ],
   );
 
+  const workspaces = projection.sections.find((section) => section.key === "section:workspaces");
+  const body = useMemo(
+    () => (workspaces?.header ? { ...workspaces, header: null } : workspaces),
+    [workspaces],
+  );
+  const pins = projection.sections.find((section) => section !== workspaces);
+  const pinnedSection = pins ? (
+    <SidebarSectionView key={pins.key} section={pins} callbacks={callbacks} />
+  ) : null;
+  const header = workspaces?.header ? (
+    <WorkspacesBar section={workspaces} callbacks={callbacks} />
+  ) : null;
   return (
     <SidebarWorkspaceSwitchProvider>
       <View style={styles.container}>
         <SidebarProjectLinksProvider>
           <View style={styles.listArea}>
             <SidebarRowRevealContext.Provider value={revealStore}>
-              <SidebarListScroll
+              <SidebarSectionScroll
                 leading={leading}
                 testID={projection.scrollTestID}
                 scrollResetKey={scrollResetVersion}
               >
-                {projection.sections.map((section) => (
-                  <SidebarSectionView key={section.key} section={section} callbacks={callbacks} />
-                ))}
-              </SidebarListScroll>
+                {pinnedSection}
+                {header}
+                {body ? (
+                  <SidebarSectionView key={body.key} section={body} callbacks={callbacks} />
+                ) : null}
+              </SidebarSectionScroll>
             </SidebarRowRevealContext.Provider>
           </View>
         </SidebarProjectLinksProvider>

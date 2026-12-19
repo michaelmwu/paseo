@@ -99,6 +99,7 @@ test.describe("Archived Command Center tab and sidebar footer entry", () => {
         "Workspaces",
         "Projects",
         "Archived",
+        "Messages",
         "Actions",
       ]);
       await expect(panel.getByTestId("command-center-empty")).toHaveText("No archived workspaces", {
@@ -401,6 +402,7 @@ test.describe("Archived Command Center tab and sidebar footer entry", () => {
         "Workspaces",
         "Projects",
         "Archived",
+        "Messages",
         "Actions",
       ]);
       await expectArchivedList(panel, ["Receipt export", "Billing cleanup"]);

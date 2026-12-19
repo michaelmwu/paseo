@@ -9,9 +9,44 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createSidebarRowRevealStore,
   SidebarListScroll,
+  SidebarSectionScroll,
   SidebarRowRevealContext,
   useSidebarRevealRow,
 } from "./sidebar-list-scroll";
+
+it("keeps the Workspaces header visible above a jumped row after the pins scroll away", async () => {
+  const store = createSidebarRowRevealStore();
+  const pins = <View style={gapStyle} />;
+  const barElement = <View testID="bar" style={rowStyle} />;
+  const tree = render(
+    <View style={containerStyle}>
+      <SidebarRowRevealContext.Provider value={store}>
+        <SidebarSectionScroll testID="scroll">
+          {pins}
+          {barElement}
+          <>
+            <View style={gapStyle} />
+            <Row id="workspace:target" />
+            <View style={gapStyle} />
+          </>
+        </SidebarSectionScroll>
+      </SidebarRowRevealContext.Provider>
+    </View>,
+  );
+  act(() => store.setState({ request: { key: "workspace:target", complete: false } }));
+  const scroll = tree.getByTestId("scroll");
+  const bar = tree.getByTestId("bar");
+  const row = tree.getByTestId("workspace:target");
+  await waitFor(() => {
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+    expect(
+      Math.abs(bar.getBoundingClientRect().top - scroll.getBoundingClientRect().top),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(row.getBoundingClientRect().top - bar.getBoundingClientRect().bottom),
+    ).toBeLessThanOrEqual(1);
+  });
+});
 
 const rowStyle = { height: 40 };
 const containerStyle = { height: 160 };

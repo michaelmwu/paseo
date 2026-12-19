@@ -15,6 +15,7 @@ import {
   View,
   type CellRendererProps,
   type ViewStyle,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -159,13 +160,23 @@ function rowJumpLayout(
   tail: VerticalBounds,
   bottomOverlap: number,
   wasAligned: boolean,
+  topInset = 0,
 ) {
   const alignTop = wasAligned || isRowClipped(row, viewport, bottomOverlap);
-  const offset = alignTop ? Math.max(0, row.y - content.y) : viewport.y - content.y;
+  const offset = alignTop
+    ? Math.max(0, row.y - content.y - topInset)
+    : viewport.y - topInset - content.y;
   // Top-aligning the last rows requires extra room beyond the natural content.
   const room =
-    offset > 0.5 ? Math.max(0, Math.ceil(content.y + offset + viewport.height - tail.y)) : 0;
-  return { alignTop, offset, room, needsLayout: offset > content.height - viewport.height + 0.5 };
+    offset > 0.5
+      ? Math.max(0, Math.ceil(content.y + offset + viewport.height + topInset - tail.y))
+      : 0;
+  return {
+    alignTop,
+    offset,
+    room,
+    needsLayout: offset > content.height - viewport.height - topInset + 0.5,
+  };
 }
 
 function measure(view: View | null): Promise<VerticalBounds | null> {
@@ -219,20 +230,61 @@ function subscribeToNothing() {
   return () => {};
 }
 
+export function SidebarSectionScroll({
+  leading,
+  children: [pinnedSection, header, rows],
+  testID,
+  scrollResetKey,
+}: {
+  leading?: ReactNode;
+  children: [ReactNode, ReactNode, ReactNode];
+  testID: string;
+  scrollResetKey?: number;
+}) {
+  return (
+    <SidebarListScroll
+      leading={leading}
+      pinnedSection={pinnedSection}
+      header={header}
+      testID={testID}
+      scrollResetKey={scrollResetKey}
+    >
+      {rows}
+    </SidebarListScroll>
+  );
+}
+
+function topInsetForRow(
+  sticky: boolean,
+  height: number,
+  group: VerticalBounds,
+  preamble: VerticalBounds,
+) {
+  return sticky && group.y >= preamble.y + preamble.height - 0.5 ? height : 0;
+}
+
 /** The scrolling body of the sidebar list. */
 export function SidebarListScroll({
   leading,
+  header,
+  pinnedSection,
   children,
   testID,
   scrollResetKey,
 }: {
   /** Scrolls ahead of the rows, edge to edge: it keeps its own horizontal inset. */
   leading?: ReactNode;
+  pinnedSection?: ReactNode;
+  header?: ReactNode;
   children: ReactNode;
   testID: string;
   /** Incrementing this resets scroll to top without remounting the persistent native scroll host. */
   scrollResetKey?: number;
 }) {
+  const sticky = Boolean(header && (leading || pinnedSection));
+  const headerHeight = useRef(0);
+  const hasStickyHeader = useRef(sticky);
+  hasStickyHeader.current = sticky;
   const viewportRef = useRef<View>(null);
   const contentRef = useRef<View>(null);
   const tailRef = useRef<View>(null);
@@ -263,6 +315,8 @@ export function SidebarListScroll({
     ]);
     if (!bounds || revision !== measurement.current || (follow && !follow.current())) return;
     const { viewport, content, group } = bounds;
+    const inset = topInsetForRow(hasStickyHeader.current, headerHeight.current, group, content);
+    const visible = { y: viewport.y + inset, height: viewport.height - inset };
     const offset = viewport.y - content.y;
     let next = offset;
     if (follow) {
@@ -277,7 +331,17 @@ export function SidebarListScroll({
         offset: destination,
         room,
         needsLayout,
-      } = rowJumpLayout(group, viewport, content, tail, overlap, follow.target.alignTop === true);
+      } = rowJumpLayout(
+        group,
+        visible,
+        hasStickyHeader.current
+          ? { y: content.y, height: tail.y + tail.height - content.y }
+          : content,
+        tail,
+        overlap,
+        follow.target.alignTop === true,
+        inset,
+      );
       follow.target.alignTop = alignTop;
       if (alignTop && !follow.target.complete && follow.target.expandIfClipped?.()) {
         follow.retry();
@@ -294,7 +358,7 @@ export function SidebarListScroll({
       lastReveal.current = null;
       next += Math.max(
         0,
-        Math.min(group.y + group.height - viewport.y - viewport.height, group.y - viewport.y),
+        Math.min(group.y + group.height - viewport.y - viewport.height, group.y - visible.y),
       );
     }
     if (Math.abs(next - offset) > 0.5) {
@@ -359,61 +423,96 @@ export function SidebarListScroll({
     [topScrimHeight],
   );
 
-  const content = (
-    <View ref={contentRef} style={FILL} collapsable={false}>
-      {leading}
-      <View style={styles.rows}>
-        <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
-      </View>
+  const rows = <View style={styles.rows}>{children}</View>;
+  const body = (
+    <View style={FILL}>
+      {rows}
       <SidebarToastClearance />
       {bottomInset > 0 ? <View style={overlapStyle} /> : null}
       <View ref={tailRef} style={tailStyle} collapsable={false} onLayout={followLastReveal} />
     </View>
   );
+  const before = (
+    <View ref={contentRef} collapsable={false}>
+      {leading}
+      <View style={styles.rows}>{pinnedSection}</View>
+    </View>
+  );
+  const onHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    headerHeight.current = event.nativeEvent.layout.height;
+  }, []);
+  const bar = (
+    <View style={[styles.rows, styles.header]} onLayout={onHeaderLayout}>
+      {header}
+    </View>
+  );
+  const content = (
+    <View ref={contentRef} style={FILL} collapsable={false}>
+      {leading}
+      {pinnedSection ? <View style={styles.rows}>{pinnedSection}</View> : null}
+      {body}
+    </View>
+  );
+  // The native nestable host is a one-cell FlatList. Pin that cell between the preamble
+  // and rows; sticky indices on children nested inside the cell have no effect.
+  const nativeSections = sticky
+    ? { ListHeaderComponent: before, ListFooterComponent: body, stickyHeaderIndices: [1] }
+    : NATIVE_FILL_PROPS;
 
   return (
-    <View ref={viewportRef} style={styles.viewport} collapsable={false} onLayout={followLastReveal}>
-      {isNative ? (
-        <NestableScrollContainer
-          // Keep vertical scroll and the sidebar close pan mutually exclusive: whichever activates
-          // first cancels the other so slow vertical drift during a close drag never scrolls the list.
-          {...NATIVE_FILL_PROPS}
-          // The container hands out the host scroll view, typed as gesture-handler's.
-          ref={scrollRef as unknown as ComponentProps<typeof NestableScrollContainer>["ref"]}
-          style={styles.viewport}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          onContentSizeChange={followLastReveal}
-          onScrollBeginDrag={onDragStart}
-          onScrollEndDrag={onScroll}
-          onMomentumScrollEnd={onScroll}
-          testID={testID}
-        >
-          {content}
-        </NestableScrollContainer>
-      ) : (
-        <ScrollView
-          ref={scrollRef}
-          style={[styles.viewport, WEB_VIEWPORT_TOUCH_STYLE]}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          onScroll={onScroll}
-          scrollEventThrottle={16}
-          testID={testID}
-        >
-          {content}
-        </ScrollView>
-      )}
-      {topScrimStyle ? (
-        <EdgeFade
-          edge="top"
-          solidFraction={0}
-          backdrop="surfaceSidebar"
-          style={topScrimStyle}
-          testID="sidebar-top-scrim"
-        />
-      ) : null}
-    </View>
+    <RevealContext.Provider value={reveal}>
+      {header && !sticky ? bar : null}
+      <View
+        ref={viewportRef}
+        style={styles.viewport}
+        collapsable={false}
+        onLayout={followLastReveal}
+      >
+        {isNative ? (
+          <NestableScrollContainer
+            // Keep vertical scroll and the sidebar close pan mutually exclusive: whichever activates
+            // first cancels the other so slow vertical drift during a close drag never scrolls the list.
+            {...nativeSections}
+            // The container hands out the host scroll view, typed as gesture-handler's.
+            ref={scrollRef as unknown as ComponentProps<typeof NestableScrollContainer>["ref"]}
+            style={styles.viewport}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            onContentSizeChange={followLastReveal}
+            onScrollBeginDrag={onDragStart}
+            onScrollEndDrag={onScroll}
+            onMomentumScrollEnd={onScroll}
+            testID={testID}
+          >
+            {sticky ? bar : content}
+          </NestableScrollContainer>
+        ) : (
+          <ScrollView
+            ref={scrollRef}
+            style={[styles.viewport, WEB_VIEWPORT_TOUCH_STYLE]}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            onScroll={onScroll}
+            stickyHeaderIndices={sticky ? [1] : undefined}
+            scrollEventThrottle={16}
+            testID={testID}
+          >
+            {sticky ? before : content}
+            {sticky ? bar : null}
+            {sticky ? body : null}
+          </ScrollView>
+        )}
+        {topScrimStyle ? (
+          <EdgeFade
+            edge="top"
+            solidFraction={0}
+            backdrop="surfaceSidebar"
+            style={topScrimStyle}
+            testID="sidebar-top-scrim"
+          />
+        ) : null}
+      </View>
+    </RevealContext.Provider>
   );
 }
 
@@ -447,6 +546,7 @@ const styles = StyleSheet.create((theme) => ({
   listContent: {
     flexGrow: 1,
   },
+  header: { backgroundColor: theme.colors.surfaceSidebar },
   rows: {
     paddingHorizontal: theme.spacing[2],
   },

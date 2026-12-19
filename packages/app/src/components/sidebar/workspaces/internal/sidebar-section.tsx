@@ -147,6 +147,24 @@ function SectionMoreLink({
   );
 }
 
+export const WorkspacesBar = memo(function WorkspacesBar({
+  section,
+  callbacks,
+}: {
+  section: SidebarSection;
+  callbacks: SidebarSectionCallbacks;
+}) {
+  const resolved = useResolvedSectionRows(section.rows);
+  return section.header ? (
+    <SidebarHeader
+      header={section.header}
+      peek={resolved.leading !== null}
+      onToggleFold={callbacks.onToggleFold}
+      onBeforeCreateNavigate={callbacks.onBeforeCreateNavigate}
+    />
+  ) : null;
+});
+
 function TopLevelSectionView({
   section,
   callbacks,

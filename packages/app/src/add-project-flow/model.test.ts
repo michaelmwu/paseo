@@ -248,6 +248,7 @@ describe("Add Project options", () => {
 
 it("preserves custom clone names per host and repository across tabs and locations", () => {
   const repo = buildManualGithubRepositoryChoices("acme/api.git")[0]!;
+  expect(repo.cloneUrl).toBe("acme/api");
   const otherRepo = buildManualGithubRepositoryChoices("acme/other")[0]!;
   let state = openAddProjectFlow({ hosts: [HOST, REMOTE] });
   expect(getCloneFolderName(state, repo)).toBe("api");
