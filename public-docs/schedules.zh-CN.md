@@ -34,6 +34,10 @@ cron 是标准的节奏表示。CLI 接受 `5m` 或 `1h` 这样的简单预设�
 - **[通过 CLI](/docs/schedules-cli)**：`paseo schedule create`，适用于无界面的机器和脚本。
 - **[通过 MCP](/docs/mcp)**：Agent 以编程方式创建和管理定时任务。
 
+## 在额度重置后继续 Claude 对话 {#resume-a-claude-chat-after-a-quota-reset}
+
+Claude 拒绝本轮请求并报告确切的额度重置时间时，在聊天中选择 **额度重置后继续**。Paseo 会在报告的重置时间过后一分钟，在同一对话中继续一次。你可以关闭应用，即使 daemon 重启，定时任务也会保留。要撤销这次继续计划，请在聊天中选择 **取消**。如果你发送了新消息或归档了对话，Paseo 会跳过这次继续操作。
+
 ## 保留运行工作区 {#keep-run-workspaces}
 
 新建 Agent 的定时任务每次运行都会创建一个工作区。**Archive on finish** 默认开启：运行结束时，Paseo 会归档该工作区及其 Agent。使用 worktree 隔离时，最后一个使用该 worktree 的活跃工作区被归档后，归档还会删除这个 worktree。

@@ -55,7 +55,7 @@ interface SendActionContext {
   defaultSendBehavior: SendBehavior;
   isAgentRunning: boolean;
   onQueue: ((payload: MessagePayload) => void) | undefined;
-  handleSendMessage: () => void;
+  handleSendMessage: (sendNow?: true) => void;
   handleQueueMessage: () => void;
 }
 
@@ -160,7 +160,7 @@ export function runAlternateSendAction(ctx: SendActionContext): void {
     return;
   }
   if (action === "send") {
-    ctx.handleSendMessage();
+    ctx.handleSendMessage(true);
     return;
   }
   runDefaultSendAction(ctx);
