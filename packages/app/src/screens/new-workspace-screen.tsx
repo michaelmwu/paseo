@@ -70,8 +70,8 @@ import {
   generateDraftId,
 } from "@/stores/draft-keys";
 import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
-import { confirmDialog } from "@/utils/confirm-dialog";
-import { missingRemoteRepo } from "@/add-project-flow/missing-remote";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import { githubRepoFromProjectKey, missingRemoteRepo } from "@/add-project-flow/missing-remote";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-flow-store";
 import {
@@ -1117,6 +1117,154 @@ export function NewWorkspaceScreen(props: NewWorkspaceScreenProps) {
   return <NewWorkspaceScreenReady key={props.draftId ?? "new-workspace"} {...props} />;
 }
 
+function useCrossHostWorkspaceProject(input: {
+  selectedProject: ReturnType<typeof useNewWorkspaceProjectPicker>["selectedProject"];
+  projectByOptionId: ReturnType<typeof useNewWorkspaceProjectPicker>["projectByOptionId"];
+  selectedProjectOptionId: string;
+  projectTriggerLabel: string;
+  isSubmissionInFlight: boolean;
+  selectedServerId: string;
+  selectProjectOption: (id: string) => void;
+  projects: Parameters<typeof useNewWorkspaceProjectPicker>[0]["projects"];
+  allHosts: HostProfile[];
+  isConnected: boolean;
+  handleSelectHost: (id: string) => void;
+  clearPickerSelectionForTargetChange: (previous: string, next: string) => void;
+}) {
+  const {
+    selectedProject,
+    projectByOptionId,
+    selectedProjectOptionId,
+    selectedServerId,
+    selectProjectOption,
+    projects,
+    allHosts,
+    isConnected,
+    handleSelectHost,
+    clearPickerSelectionForTargetChange,
+  } = input;
+  const [retainedProject, setRetainedProject] = useState<typeof selectedProject>(null);
+  const retainedOption = retainedProject
+    ? [...projectByOptionId].find(
+        ([, project]) =>
+          project.viewKey === retainedProject.viewKey ||
+          (retainedProject.projectKey && project.projectKey === retainedProject.projectKey),
+      )
+    : undefined;
+  const retainedOptionId = retainedOption?.[0];
+  useEffect(() => {
+    if (retainedOptionId && retainedOptionId !== selectedProjectOptionId) {
+      selectProjectOption(retainedOptionId);
+    }
+  }, [retainedOptionId, selectProjectOption, selectedProjectOptionId]);
+  const unavailableProject = retainedOptionId ? null : retainedProject;
+  const retainedSelectionPending = Boolean(
+    retainedProject && retainedOptionId !== selectedProjectOptionId,
+  );
+  const unavailableRepo = githubRepoFromProjectKey(unavailableProject?.projectKey);
+  const canCloneOnHost = useHostFeature(selectedServerId, "projectGithubClone");
+  const selectedHostLabel =
+    allHosts.find((host) => host.serverId === selectedServerId)?.label ?? selectedServerId;
+  const [addedTarget, setAddedTarget] = useState<{ hostId: string; projectId: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!addedTarget || addedTarget.hostId !== selectedServerId) return;
+    for (const [optionId, project] of projectByOptionId) {
+      if (getHostProjectId(project, selectedServerId) !== addedTarget.projectId) continue;
+      selectProjectOption(optionId);
+      setAddedTarget(null);
+      setRetainedProject(null);
+      break;
+    }
+  }, [addedTarget, projectByOptionId, selectProjectOption, selectedServerId]);
+  const handleSelectWorkspaceHost = useCallback(
+    (id: string) => {
+      if (id !== selectedServerId) {
+        setAddedTarget(null);
+        setRetainedProject(unavailableProject ?? selectedProject);
+        clearPickerSelectionForTargetChange(selectedServerId, id);
+      }
+      handleSelectHost(id);
+    },
+    [
+      clearPickerSelectionForTargetChange,
+      handleSelectHost,
+      selectedProject,
+      selectedServerId,
+      unavailableProject,
+    ],
+  );
+
+  const cloneUnavailableProject = useCallback(() => {
+    if (!unavailableRepo || !canCloneOnHost || !isConnected) return;
+    useAddProjectFlowStore.getState().open(selectedServerId, {
+      cloneRepo: unavailableRepo,
+      lockHost: true,
+      onAdded: (hostId, addedProjectId) => {
+        if (hostId !== selectedServerId) return;
+        setAddedTarget({ hostId, projectId: addedProjectId });
+      },
+    });
+  }, [canCloneOnHost, isConnected, selectedServerId, unavailableRepo]);
+
+  const clearRetainedProject = useCallback(() => setRetainedProject(null), []);
+  const hosts = useMemo(
+    () =>
+      allHosts.map((host) => ({
+        serverId: host.serverId,
+        label: host.label,
+        hint: missingRemoteRepo(unavailableProject ?? selectedProject, projects, host.serverId)
+          ? "Project unavailable"
+          : undefined,
+      })),
+    [allHosts, projects, selectedProject, unavailableProject],
+  );
+  return {
+    hosts,
+    projectLabel: unavailableProject?.projectName ?? input.projectTriggerLabel,
+    chatSubmitBlocked: input.isSubmissionInFlight || retainedSelectionPending,
+    unavailableProject,
+    retainedSelectionPending,
+    clearRetainedProject,
+    hostLabel: selectedHostLabel,
+    selectHost: handleSelectWorkspaceHost,
+    clone: unavailableRepo && canCloneOnHost && isConnected ? cloneUnavailableProject : undefined,
+  };
+}
+
+function UnavailableWorkspaceProject({
+  project,
+  hostLabel,
+  clone,
+  choose,
+}: {
+  project: ReturnType<typeof useNewWorkspaceProjectPicker>["selectedProject"];
+  hostLabel: string;
+  clone?: () => void;
+  choose: () => void;
+}) {
+  if (!project) return null;
+  const name = githubRepoFromProjectKey(project.projectKey) ?? project.projectName;
+  return (
+    <View style={styles.unavailableProject} testID="new-workspace-project-unavailable">
+      <Text style={styles.unavailableText}>
+        {name} isn’t on {hostLabel} yet
+      </Text>
+      <View style={styles.unavailableActions}>
+        {clone ? (
+          <PressHighlight accessibilityRole="button" onPress={clone}>
+            <Text style={styles.unavailableAction}>Clone from GitHub</Text>
+          </PressHighlight>
+        ) : null}
+        <PressHighlight accessibilityRole="button" onPress={choose}>
+          <Text style={styles.unavailableAction}>Choose another project</Text>
+        </PressHighlight>
+      </View>
+    </View>
+  );
+}
+
 function NewWorkspaceScreenReady({
   serverId,
   sourceDirectory: sourceDirectoryProp,
@@ -1468,69 +1616,32 @@ function NewWorkspaceScreenReady({
     [chatDraft, dispatchPickerSelection],
   );
 
+  const crossHost = useCrossHostWorkspaceProject({
+    selectedProject,
+    selectedServerId,
+    selectedProjectOptionId,
+    projectByOptionId,
+    selectProjectOption,
+    allHosts,
+    projects,
+    isConnected,
+    handleSelectHost,
+    clearPickerSelectionForTargetChange,
+    projectTriggerLabel,
+    isSubmissionInFlight,
+  });
+  const { retainedSelectionPending, unavailableProject } = crossHost;
   const handleSelectProjectOption = useCallback(
     (id: string) => {
       // selectProjectOption enforces selectability (worktree-only when
       // multiplicity is off, any project when it's on); don't re-gate here on
       // canCreateWorktree or non-git projects become unselectable.
+      crossHost.clearRetainedProject();
       selectProjectOption(id);
       setProjectPickerOpen(false);
       clearPickerSelectionForTargetChange(selectedProjectOptionId, id);
     },
-    [clearPickerSelectionForTargetChange, selectProjectOption, selectedProjectOptionId],
-  );
-
-  const [addedTarget, setAddedTarget] = useState<{ hostId: string; projectId: string } | null>(
-    null,
-  );
-  useEffect(() => {
-    if (!addedTarget || addedTarget.hostId !== selectedServerId) return;
-    for (const [optionId, project] of projectByOptionId) {
-      if (getHostProjectId(project, selectedServerId) !== addedTarget.projectId) continue;
-      selectProjectOption(optionId);
-      setAddedTarget(null);
-      break;
-    }
-  }, [addedTarget, projectByOptionId, selectProjectOption, selectedServerId]);
-  const handleSelectWorkspaceHost = useCallback(
-    async (id: string) => {
-      const switchHost = (hostId: string) => {
-        handleSelectHost(hostId);
-        clearPickerSelectionForTargetChange(selectedServerId, hostId);
-      };
-      const repo = missingRemoteRepo(selectedProject, projects, id);
-      if (id !== selectedServerId && repo) {
-        handleHostPickerOpenChange(false);
-        const hostName = allHosts.find((host) => host.serverId === id)?.label ?? id;
-        const clone = await confirmDialog({
-          title: `Add ${repo} to ${hostName}?`,
-          message: `Clone from GitHub on ${hostName}, or switch hosts and choose a different project. Local edits, unpushed commits and running processes stay on this host. Check the branch before sending.`,
-          confirmLabel: "Clone from remote",
-          cancelLabel: "Switch host only",
-        });
-        if (clone) {
-          useAddProjectFlowStore.getState().open(id, {
-            cloneRepo: repo,
-            onAdded: (hostId, addedProjectId) => {
-              setAddedTarget({ hostId, projectId: addedProjectId });
-              switchHost(hostId);
-            },
-          });
-          return;
-        }
-      }
-      setAddedTarget(null);
-      switchHost(id);
-    },
-    [
-      allHosts,
-      projects,
-      selectedProject,
-      handleHostPickerOpenChange,
-      clearPickerSelectionForTargetChange,
-      handleSelectHost,
-      selectedServerId,
-    ],
+    [clearPickerSelectionForTargetChange, crossHost, selectProjectOption, selectedProjectOptionId],
   );
 
   const handleAddProject = useCallback(() => {
@@ -1594,6 +1705,7 @@ function NewWorkspaceScreenReady({
       preparedId?: string,
       composerSetup?: WorkspaceDraftTabSetup,
     ) => {
+      if (retainedSelectionPending) throw new Error("Choose a project available on this host");
       if (creationResult.workspace) {
         return creationResult;
       }
@@ -1705,6 +1817,7 @@ function NewWorkspaceScreenReady({
       queryClient,
       selectedItem,
       selectedProject,
+      retainedSelectionPending,
       selectedServerId,
       selectedSourceDirectory,
       setup,
@@ -1992,7 +2105,7 @@ function NewWorkspaceScreenReady({
       iconDataByProjectViewKey: projectIconDataByProjectViewKey,
       selectedProject,
       selectedOptionId: selectedProjectOptionId,
-      triggerLabel: projectTriggerLabel,
+      triggerLabel: crossHost.projectLabel,
       selectedServerId,
       supportsWorkspaceMultiplicity,
       onSelect: handleSelectProjectOption,
@@ -2003,9 +2116,9 @@ function NewWorkspaceScreenReady({
       open: openHostPicker,
       openState: hostPickerOpen,
       onOpenChange: handleHostPickerOpenChange,
-      allHosts,
+      allHosts: crossHost.hosts,
       selectedServerId,
-      onSelect: handleSelectWorkspaceHost,
+      onSelect: crossHost.selectHost,
       onAddHost: handleAddHost,
     },
     isolation: {
@@ -2070,6 +2183,7 @@ function NewWorkspaceScreenReady({
       allowEmptySubmit={true}
       submitButtonAccessibilityLabel={t("newWorkspace.launch.submit")}
       submitButtonTestID="new-workspace-launch-submit"
+      isSubmitBlocked={retainedSelectionPending}
       isSubmitLoading={isPending}
       submitBehavior="preserve-and-lock"
       blurOnSubmit={true}
@@ -2099,7 +2213,7 @@ function NewWorkspaceScreenReady({
       submitButtonTestID="workspace-create-submit"
       submitIcon="return"
       isSubmitLoading={isPending || !chatDraft.isHydrated}
-      isSubmitBlocked={isSubmissionInFlight}
+      isSubmitBlocked={crossHost.chatSubmitBlocked}
       waitForForgeAutoAttachOnSubmit
       submitBehavior="preserve-and-lock"
       blurOnSubmit={true}
@@ -2132,6 +2246,12 @@ function NewWorkspaceScreenReady({
         onImportSession={importSession.open}
       >
         <DraftHydrationError draft={chatDraft} />
+        <UnavailableWorkspaceProject
+          project={unavailableProject}
+          hostLabel={crossHost.hostLabel}
+          clone={crossHost.clone}
+          choose={openProjectPicker}
+        />
         {composer}
       </NewWorkspaceLayout>
       {importSession.sheet}
@@ -2295,6 +2415,11 @@ function NewWorkspaceLayout({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  unavailableProject: { padding: theme.spacing[3], gap: theme.spacing[2] },
+  unavailableActions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[3] },
+  unavailableText: { color: theme.colors.foreground },
+  unavailableAction: { color: theme.colors.accent, paddingVertical: theme.spacing[2] },
+
   container: {
     flex: 1,
     backgroundColor: theme.colors.surface0,
