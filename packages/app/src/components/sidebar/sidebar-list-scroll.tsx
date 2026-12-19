@@ -187,7 +187,12 @@ function rowJumpLayout(
   // Top-aligning the last rows requires extra room beyond the natural content.
   const room =
     offset > 0.5 ? Math.max(0, Math.ceil(content.y + offset + viewport.height - tail.y)) : 0;
-  return { alignTop, offset, room, needsLayout: offset > content.height - viewport.height + 0.5 };
+  return {
+    alignTop,
+    offset,
+    room,
+    needsLayout: offset > Math.max(0, content.height - viewport.height) + 0.5,
+  };
 }
 
 function measure(view: View | null): Promise<VerticalBounds | null> {
