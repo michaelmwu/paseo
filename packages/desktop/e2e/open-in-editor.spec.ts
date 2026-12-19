@@ -9,6 +9,8 @@ import {
   archiveWorkspaceFromDaemon,
 } from "../../app/e2e/support/helpers/new-workspace";
 import type { WithWorkspace } from "../../app/e2e/support/helpers/with-workspace";
+import { openProjects, openProjectSettings } from "../../app/e2e/support/helpers/project-settings";
+import { seedWorkspace } from "../../app/e2e/support/helpers/seed-client";
 import { installDesktopRuntime } from "./support/runtime";
 import { clickSettingsBackToWorkspace } from "../../app/e2e/support/helpers/settings";
 import {
@@ -388,4 +390,84 @@ test.describe("Workspace open in editor", () => {
       afterCount: recordsAfterReturnOpen,
     });
   });
+});
+
+const projectSettingsTest = test.extend<{ project: Awaited<ReturnType<typeof seedWorkspace>> }>({
+  project: async ({ page: _page }, provide) => {
+    const project = await seedWorkspace({
+      repoPrefix: "project-settings-editor-",
+      repo: { paseoConfig: { worktree: { setup: ["echo initial setup"] } } },
+    });
+    try {
+      await provide(project);
+    } finally {
+      await project.cleanup();
+    }
+  },
+});
+
+const finderTarget = {
+  id: "finder",
+  label: "Finder",
+  kind: "file-manager",
+  icon: { kind: "symbol", name: "folder" },
+} as const;
+
+projectSettingsTest.describe("Project settings file manager", () => {
+  projectSettingsTest(
+    "opens the source directory in Finder on the local desktop",
+    async ({ page, project }) => {
+      const opened: EditorOpenRecord[] = [];
+      let failOpen = false;
+      await page.exposeFunction("__recordDesktopEditorOpen", (target: EditorOpenRecord) => {
+        if (failOpen) throw new Error("Unable to open directory");
+        opened.push(target);
+      });
+      await installDesktopRuntime(page, {
+        serverId: requireE2EEnv("E2E_SERVER_ID"),
+        editorTargets: [finderTarget],
+      });
+      await openProjects(page);
+      await openProjectSettings(page, project.projectDisplayName);
+
+      const details = page.getByTestId("project-details-section");
+      const worktreeHeading = page.getByText("Worktree lifecycle hooks", { exact: true });
+      const groupFontSize = await worktreeHeading.evaluate((heading) => {
+        return getComputedStyle(heading).fontSize;
+      });
+      await expect(details.getByText("Project details", { exact: true })).toHaveCSS(
+        "font-size",
+        groupFontSize,
+      );
+
+      const open = details.getByRole("button", { name: "Open in Finder" });
+      await open.click();
+      await expect
+        .poll(() => opened)
+        .toEqual([{ editorId: "finder", workspacePath: project.repoPath }]);
+
+      failOpen = true;
+      await open.click();
+      await expect(page.getByText("Couldn't open folder", { exact: true })).toBeVisible();
+    },
+  );
+
+  projectSettingsTest(
+    "keeps only the copy action for a project on another host",
+    async ({ page, project }) => {
+      await page.exposeFunction("__recordDesktopEditorOpen", () => {
+        throw new Error("Should not open a path from a remote host");
+      });
+      await installDesktopRuntime(page, {
+        serverId: "another-desktop-daemon",
+        editorTargets: [finderTarget],
+      });
+      await openProjects(page);
+      await openProjectSettings(page, project.projectDisplayName);
+
+      const details = page.getByTestId("project-details-section");
+      await expect(details.getByRole("button", { name: "Copy source directory" })).toBeVisible();
+      await expect(details.getByRole("button", { name: "Open in Finder" })).toHaveCount(0);
+    },
+  );
 });
