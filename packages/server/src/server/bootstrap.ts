@@ -1248,6 +1248,13 @@ async function assemblePaseoDaemon({
       workspaceGitService.markUnwatchedStateStale(previousCwd);
     }
   });
+
+  // A login that succeeds fixes the agents whose last turn failed on that provider's login.
+  providerSnapshotManager.logins.onLoggedIn((provider) => {
+    void agentManager.clearProviderAuthErrors(provider).catch((error) => {
+      logger.warn({ err: error, provider }, "Failed to clear provider login errors");
+    });
+  });
   const syncPluginProviders = () => {
     agentManager.updateProviderRegistry(
       providerSnapshotManager.replacePluginProviders(pluginRuntime.getProviderRegistrations()),

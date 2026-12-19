@@ -1481,6 +1481,10 @@ export class Session {
         invalidateProviderAvailability: (provider) =>
           this.agentManager.invalidateProviderAvailability(provider),
         listDraftControls: (config) => this.agentManager.listDraftControls(config),
+        sessionId: this.sessionId,
+        allowsProviderLogin: () =>
+          this.authorization.allowsPermission("daemon.manage") &&
+          this.authorization.allowsPermission("access.manage"),
       },
       providerSnapshotManager,
       logger: this.sessionLogger,
@@ -4399,6 +4403,13 @@ export class Session {
         return this.providerCatalogSession.handleCheckProviderUpdatesRequest(msg);
       case "provider.installation.update.request":
         return this.providerCatalogSession.handleUpdateProviderRequest(msg);
+      case "provider.login.start.request":
+        return this.providerCatalogSession.handleProviderLoginStartRequest(msg);
+      case "provider.login.complete.request":
+        return this.providerCatalogSession.handleProviderLoginCompleteRequest(msg);
+      case "provider.login.cancel.request":
+        this.providerCatalogSession.handleProviderLoginCancelRequest(msg);
+        return Promise.resolve();
       case "provider.usage.list.request":
         return this.usageSession.handleLegacyList(msg);
       case "usage.list_reports.request":
