@@ -7,6 +7,7 @@ import {
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   ForgeWebSchema,
+  ProjectPlacementPayloadSchema,
   WorkspaceGitHubRuntimePayloadSchema,
   WorkspaceLaunchPayloadSchema,
 } from "@getpaseo/protocol/messages";
@@ -387,6 +388,9 @@ const StoredWorkspaceSchema = z.strictObject({
   githubRuntime: WorkspaceGitHubRuntimePayloadSchema,
   forge: z.string().optional(),
   forgeWeb: ForgeWebSchema.optional(),
+  // Legacy rows can still paint while the expired checkpoint forces a refresh of checkout facts.
+  // The daemon may also omit project placement from a current workspace descriptor.
+  project: ProjectPlacementPayloadSchema.optional(),
 });
 
 const StoredProjectSchema = z.strictObject({
@@ -449,11 +453,10 @@ const DirectoryCheckpointSchema = z.strictObject({
 
 // A checkpoint is trusted only when this version wrote it. Earlier writers could store one for a
 // directory the cache no longer held: unversioned ones after an overlapping refresh, version 1
-// after an eviction, and version 2 after another tab evicted the host. The two version 4
-// writers persisted launches or received workspaces without a project. Either could advance
-// the cursor past data the other would have cached. Rejecting their checkpoints revalidates
-// directory contents once without evicting cached rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 5;
+// after an eviction, and version 2 after another tab evicted the host. Versions 3–5 could
+// omit projectless workspaces, launches or checkout facts while advancing the same cursor.
+// Revalidate directories once while keeping the cached rows and timelines.
+const DIRECTORY_CHECKPOINT_VERSION = 6;
 
 const StoredDirectoryCheckpointSchema = z.strictObject({
   version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
@@ -907,6 +910,7 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     githubRuntime: workspace.githubRuntime,
     forge: workspace.forge,
     forgeWeb: workspace.forgeWeb,
+    project: workspace.project,
   };
 }
 

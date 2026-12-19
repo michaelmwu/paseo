@@ -398,6 +398,37 @@ describe("ReplicaCache", () => {
     expect(restored.workspaces.get(workspace.id)?.forgeWeb).toEqual(forgeWeb);
   });
 
+  it("preserves workspace checkout facts across cache reopen", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const baseline = directory({ workspaces: { generation: "g", afterSeq: 8 } });
+    const project = {
+      projectKey: "remote:github.com/acme/paseo",
+      projectName: "paseo",
+      checkout: {
+        cwd: "/repo/paseo",
+        isGit: true as const,
+        currentBranch: "main",
+        remoteUrl: "https://github.com/acme/paseo.git",
+        worktreeRoot: "/repo/paseo",
+        isPaseoOwnedWorktree: false as const,
+        mainRepoRoot: null,
+      },
+    };
+    const workspace = normalizeWorkspaceDescriptor({
+      ...workspacePayload(),
+      gitRuntime: { remoteUrl: "https://github.com/acme/paseo.git" },
+      project,
+    });
+    baseline.workspaces.set(workspace.id, workspace);
+    commitDirectory(writer, SERVER_ID, baseline);
+    await writer.flush();
+
+    const restored = await createCache(storage).readDirectory(SERVER_ID);
+
+    expect(restored.workspaces.get(workspace.id)?.project).toEqual(project);
+  });
+
   it("preserves a waiting workspace status across cache reopen", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
@@ -539,7 +570,11 @@ describe("ReplicaCache", () => {
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 3, cursors: checkpoint }),
     ],
     [
-      "by either version 4 writer",
+      "before launches and checkout facts were both cached",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 5, cursors: checkpoint }),
+    ],
+    [
+      "by a version 4 writer",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 4, cursors: checkpoint }),
     ],
   ])(

@@ -1,5 +1,8 @@
 import { useSidebarJump } from "./sidebar-jump";
-import { resolveActiveProjectFilters } from "./sidebar-project-filter";
+import {
+  resolveActiveProjectFilters,
+  type SidebarProjectFilterTarget,
+} from "@/projects/sidebar-project-filter";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import type {
@@ -12,17 +15,14 @@ import { filterWorkspacesByLabels } from "./sidebar-labels";
 /** The sidebar's host-scoped directory may hydrate after Cmd-K's cached catalog. */
 export function reconcileSidebarProjectFilters(
   key: string,
-  catalog: readonly Pick<SidebarProjectEntry, "viewKey" | "workspaces">[],
+  catalog: readonly (SidebarProjectFilterTarget & Pick<SidebarProjectEntry, "workspaces">)[],
   entriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>,
 ) {
   const project = catalog.find((item) => item.viewKey === key);
   if (!project) return;
   const view = useSidebarViewStore.getState();
-  const effective = resolveActiveProjectFilters(
-    view.projectFilters,
-    new Set(catalog.map((item) => item.viewKey)),
-  );
-  if (effective.length && !effective.includes(key)) view.toggleProjectFilter(key);
+  const effective = resolveActiveProjectFilters(view.projectFilters, catalog);
+  if (effective.length && !effective.includes(key)) view.toggleProjectFilter(project);
 
   const entries = project.workspaces.flatMap((row) => {
     const entry = entriesByKey.get(row.workspaceKey);
