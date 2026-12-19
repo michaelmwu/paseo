@@ -68,6 +68,7 @@ function buildTracker(
     initialFocusedTerminalId: overrides.initialFocusedTerminalId ?? null,
     initialAppVisible: overrides.initialAppVisible ?? true,
     now: clock.now,
+    getTimeZone: overrides.getTimeZone,
     onAppResumed: overrides.onAppResumed,
   });
   return { tracker, client, clock };
@@ -252,5 +253,71 @@ describe("client activity tracker", () => {
     tracker.setFocusedAgentId("agent-2");
 
     expect(client.recordedHeartbeats).toHaveLength(0);
+  });
+});
+
+describe("Loop presence evidence", () => {
+  it.each(["web", "mobile"] as const)("requires genuine foreground input on %s", (deviceType) => {
+    const { tracker, client, clock } = buildTracker({
+      deviceType,
+      getTimeZone: () => "Asia/Tokyo",
+    });
+    tracker.sendHeartbeat();
+    expect(client.latest().lastInputAt).toBeUndefined();
+
+    tracker.notifyAppVisibility(false);
+    tracker.recordAppInput();
+    tracker.notifyAppVisibility(true);
+    tracker.recordUserActivity(); // A window focus or other legacy activity signal.
+    tracker.setFocusedAgentId("restored-agent");
+    expect(client.latest().lastInputAt).toBeUndefined();
+
+    clock.advance(5_000);
+    tracker.recordAppInput();
+    const realInputAt = new Date(clock.now()).toISOString();
+    expect(client.latest()).toMatchObject({
+      lastInputAt: realInputAt,
+      clientTimeZone: "Asia/Tokyo",
+    });
+    client.isConnected = false;
+    clock.advance(60_000);
+    tracker.setFocusedAgentId("automated-agent-change");
+    client.isConnected = true;
+    tracker.sendHeartbeat();
+    expect(client.latest().lastInputAt).toBe(realInputAt);
+  });
+
+  it("detects new desktop input but leaves idle, power events, and polling gaps alone", () => {
+    const { tracker, client, clock } = buildTracker({
+      initialAppVisible: false,
+      getTimeZone: () => "America/New_York",
+    });
+    const sample = (idleMs: number, powerEpoch = 0, state: "idle" | "locked" = "idle") => {
+      tracker.observeDesktopInput({ idleMs, sampledAtMs: clock.now(), powerEpoch, state });
+      tracker.sendHeartbeat();
+      return client.latest();
+    };
+
+    expect(sample(0).lastDeviceInputAt).toBeUndefined();
+    clock.advance(5_000);
+    expect(sample(0).lastDeviceInputAt).toBeUndefined();
+    clock.advance(5_000);
+    expect(sample(5_000).lastDeviceInputAt).toBeUndefined();
+    clock.advance(5_000);
+    const deviceInputAt = new Date(clock.now() - 1_999).toISOString();
+    expect(sample(1_000)).toMatchObject({
+      lastDeviceInputAt: deviceInputAt,
+      clientTimeZone: "America/New_York",
+    });
+    expect(client.latest().lastInputAt).toBeUndefined();
+
+    clock.advance(5_000);
+    expect(sample(6_000).lastDeviceInputAt).toBe(deviceInputAt);
+    clock.advance(5_000);
+    expect(sample(0, 1, "locked").lastDeviceInputAt).toBe(deviceInputAt);
+    clock.advance(5_000);
+    expect(sample(0, 2).lastDeviceInputAt).toBe(deviceInputAt);
+    clock.advance(30_000);
+    expect(sample(0, 2).lastDeviceInputAt).toBe(deviceInputAt);
   });
 });
