@@ -1736,6 +1736,8 @@ export const fr: TranslationResources = {
         archivedCount: "{{count}} espaces de travail archivés",
         undoArchive: "Annuler",
         undoArchiveFailed: "Impossible d’annuler l’archivage",
+        markAsReadFailed: "Impossible de marquer l’espace de travail comme lu",
+        markAsUnreadFailed: "Impossible de marquer l’espace de travail comme non lu",
         archivedDirectoryLeftBehind:
           "Espace de travail archivé. Son dossier est toujours sur le disque : {{path}}",
       },
@@ -4128,6 +4130,13 @@ export const fr: TranslationResources = {
       },
     },
     project: {
+      details: {
+        title: "Détails du projet",
+        sourceDirectory: "Dossier source",
+        copySourceDirectory: "Copier le dossier source",
+        repository: "Dépôt",
+        openRepositoryFailed: "Impossible d’ouvrir le dépôt.",
+      },
       noEditableTarget: "Ce projet n’est pas modifiable sur cet hôte.",
       backToProjects: "Retour aux projets",
       edit: {

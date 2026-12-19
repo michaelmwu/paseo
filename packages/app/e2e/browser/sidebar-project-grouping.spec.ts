@@ -859,6 +859,14 @@ test.describe("Sidebar project grouping", () => {
     await expect(page).toHaveURL(
       buildProjectSettingsRoute(getServerId(), crossHostProject.primaryProjectId),
     );
+    const details = page.getByTestId("project-details-section");
+    const repository = details.getByRole("link", { name: "Repository" });
+    await expect(details.getByText(PRIMARY_HOST_LABEL, { exact: true })).toBeVisible();
+    await expect(details.getByText(/[/\\]grouped-primary-/)).toBeVisible();
+    await expect(repository).toBeVisible();
+    await expect(
+      details.getByText("https://github.com/paseo-e2e/grouped-project", { exact: true }),
+    ).toBeVisible();
     await renameProject(page, "Primary-only project name");
     await expectProjectSettingsName(page, "Primary-only project name");
     await returnToProjectsList(page);
@@ -875,6 +883,12 @@ test.describe("Sidebar project grouping", () => {
       buildProjectSettingsRoute(secondaryHost.serverId, crossHostProject.secondaryProjectId),
     );
     await expectProjectSettingsName(page, GROUPED_PROJECT_NAME);
+    await expect(details.getByText(SECONDARY_HOST_LABEL, { exact: true })).toBeVisible();
+    await expect(details.getByText(/[/\\]grouped-secondary-/)).toBeVisible();
+    await expect(repository).toBeVisible();
+    await expect(
+      details.getByText("https://github.com/paseo-e2e/grouped-project", { exact: true }),
+    ).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(buildProjectsSettingsRoute(secondaryHost.serverId));
     await expect(groupedProjectRow).toBeVisible();

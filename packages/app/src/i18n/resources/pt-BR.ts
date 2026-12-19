@@ -1732,6 +1732,8 @@ export const ptBR: TranslationResources = {
         archivedCount: "{{count}} workspaces arquivados",
         undoArchive: "Desfazer",
         undoArchiveFailed: "Não foi possível desfazer o arquivamento",
+        markAsReadFailed: "Não foi possível marcar o workspace como lido",
+        markAsUnreadFailed: "Não foi possível marcar o workspace como não lido",
         archivedDirectoryLeftBehind:
           "Workspace arquivado. A pasta dele continua no disco: {{path}}",
       },
@@ -4037,6 +4039,13 @@ export const ptBR: TranslationResources = {
       },
     },
     project: {
+      details: {
+        title: "Detalhes do projeto",
+        sourceDirectory: "Diretório de origem",
+        copySourceDirectory: "Copiar diretório de origem",
+        repository: "Repositório",
+        openRepositoryFailed: "Não foi possível abrir o repositório.",
+      },
       noEditableTarget: "Este projeto não pode ser editado neste host.",
       backToProjects: "Voltar para projetos",
       edit: {

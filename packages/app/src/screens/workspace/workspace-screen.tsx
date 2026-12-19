@@ -228,7 +228,9 @@ import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import {
   WorkspaceHeaderMenuDesktop,
   WorkspaceHeaderMenuMobile,
+  type WorkspaceHeaderWorkspaceActions,
 } from "@/screens/workspace/workspace-header-menu";
+import { useWorkspaceHeaderManagement } from "@/screens/workspace/workspace-header-management";
 import { PluginHeaderButtons } from "@/plugins";
 import {
   createWorkspaceFileTabTarget,
@@ -552,20 +554,12 @@ export const WorkspaceScreen = memo(function WorkspaceScreen({
   return <WorkspaceScreenContent workspace={workspace} model={model} isFocused={isFocused} />;
 });
 
-interface WorkspaceHeaderTitleBarProps {
+interface WorkspaceHeaderTitleBarProps extends WorkspaceHeaderWorkspaceActions {
   isLoading: boolean;
   title: string;
   subtitle: string | null;
   isSubtitleDistinct: boolean;
-  currentBranchName: string | null;
   workspace: WorkspaceRef;
-  showWorkspaceSetup: boolean;
-  importAgentDisabled: boolean;
-  copyPathDisabled: boolean;
-  onOpenImportSheet: () => void;
-  onCopyWorkspacePath: () => void;
-  onCopyBranchName: () => void;
-  onOpenSetupTab: () => void;
 }
 
 function WorkspaceHeaderTitleBar({
@@ -573,15 +567,8 @@ function WorkspaceHeaderTitleBar({
   title,
   subtitle,
   isSubtitleDistinct,
-  currentBranchName,
   workspace,
-  showWorkspaceSetup,
-  importAgentDisabled,
-  copyPathDisabled,
-  onOpenImportSheet,
-  onCopyWorkspacePath,
-  onCopyBranchName,
-  onOpenSetupTab,
+  ...workspaceActions
 }: WorkspaceHeaderTitleBarProps) {
   const isCompact = useIsCompactFormFactor();
   const actionsInBar = resolveWorkspaceActionPlacement(useWindowLayout()) === "vertical-bar";
@@ -619,17 +606,7 @@ function WorkspaceHeaderTitleBar({
               : styles.compactHeaderMenuClusterWide,
           ]}
         >
-          <WorkspaceHeaderMenuDesktop
-            workspace={workspace}
-            currentBranchName={currentBranchName}
-            showWorkspaceSetup={showWorkspaceSetup}
-            importAgentDisabled={importAgentDisabled}
-            copyPathDisabled={copyPathDisabled}
-            onOpenImportSheet={onOpenImportSheet}
-            onCopyWorkspacePath={onCopyWorkspacePath}
-            onCopyBranchName={onCopyBranchName}
-            onOpenSetupTab={onOpenSetupTab}
-          />
+          <WorkspaceHeaderMenuDesktop workspace={workspace} {...workspaceActions} />
         </View>
       )}
     </View>
@@ -1285,6 +1262,10 @@ function WorkspaceScreenContent({
   useActiveRefusalHost(normalizedServerId, isRouteFocused);
 
   const workspaceDescriptor = useWorkspace(normalizedServerId, normalizedWorkspaceId);
+  const workspaceHeaderManagement = useWorkspaceHeaderManagement({
+    workspace,
+    descriptor: workspaceDescriptor,
+  });
   useEffect(() => {
     if (workspaceDescriptor) return;
     void getHostRuntimeStore()
@@ -2931,6 +2912,7 @@ function WorkspaceScreenContent({
                 isSubtitleDistinct={isWorkspaceHeaderSubtitleDistinct}
                 currentBranchName={currentBranchName}
                 workspace={workspace}
+                management={workspaceHeaderManagement}
                 showWorkspaceSetup={showWorkspaceSetup}
                 importAgentDisabled={!canOpenImportSheet}
                 copyPathDisabled={!workspaceDirectory}
@@ -2957,6 +2939,7 @@ function WorkspaceScreenContent({
       showScreenHeader,
       showWorkspaceSetup,
       workspaceDirectory,
+      workspaceHeaderManagement,
       workspaceHeaderSubtitle,
       workspaceHeaderTitle,
       isWorkspaceHeaderSubtitleDistinct,
@@ -3060,6 +3043,7 @@ function WorkspaceScreenContent({
             workspace={workspace}
             launches={compactHeaderLaunches}
             scripts={compactHeaderScripts}
+            management={workspaceHeaderManagement}
             currentBranchName={currentBranchName}
             showWorkspaceSetup={showWorkspaceSetup}
             showCreateBrowserTab={showCreateBrowserTab}
@@ -3106,6 +3090,7 @@ function WorkspaceScreenContent({
       showCreateBrowserTab,
       showWorkspaceSetup,
       workspaceDirectory,
+      workspaceHeaderManagement,
       workspaceHeaderSubtitle,
       workspaceHeaderTitle,
     ],

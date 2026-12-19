@@ -1736,6 +1736,8 @@ export const ru: TranslationResources = {
         archivedCount: "Архивировано рабочих пространств: {{count}}",
         undoArchive: "Отменить",
         undoArchiveFailed: "Не удалось отменить архивацию",
+        markAsReadFailed: "Не удалось отметить рабочее пространство как прочитанное",
+        markAsUnreadFailed: "Не удалось отметить рабочее пространство как непрочитанное",
         archivedDirectoryLeftBehind:
           "Рабочее пространство архивировано. Его папка осталась на диске: {{path}}",
       },
@@ -4110,6 +4112,13 @@ export const ru: TranslationResources = {
       },
     },
     project: {
+      details: {
+        title: "Сведения о проекте",
+        sourceDirectory: "Исходный каталог",
+        copySourceDirectory: "Копировать путь к исходному каталогу",
+        repository: "Репозиторий",
+        openRepositoryFailed: "Не удалось открыть репозиторий.",
+      },
       noEditableTarget: "Этот проект нельзя редактировать на этом хосте.",
       backToProjects: "Вернуться к проектам",
       edit: {
