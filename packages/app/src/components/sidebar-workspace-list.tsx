@@ -1,3 +1,12 @@
+import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { githubRepoFromProjectKey } from "@/add-project-flow/missing-remote";
+import { useAddProjectHosts } from "@/add-project-flow/use-add-project-hosts";
+import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
 import { takeSidebarJump, useSidebarJump } from "./sidebar/sidebar-jump";
 import { useRetainedPanelActive } from "./retained-panel";
 import { buildMenuRepositoryUrl } from "@/git/forge-url";
@@ -514,6 +523,57 @@ const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
 
+const crossHostMenuIcon = <MoreVertical size={14} />;
+
+function CrossHostProjectKebab({ project }: { project: SidebarProjectEntry }) {
+  if (!githubRepoFromProjectKey(project.projectKey)) return null;
+  return (
+    <DropdownMenu compactMode="sheet">
+      <DropdownMenuTrigger
+        accessibilityLabel="Project actions"
+        testID={`sidebar-project-kebab-${project.viewKey}`}
+      >
+        {crossHostMenuIcon}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" width={220} sheetTitle="Project actions">
+        <CrossHostProjectMenuItem project={project} projectHosts={project.hosts} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function CrossHostProjectMenuItem({
+  project,
+  projectHosts,
+}: {
+  project: SidebarProjectEntry;
+  projectHosts: readonly ProjectLinkPlacementRef[];
+}) {
+  const projectViewKey = project.viewKey;
+  const cloneRepo = githubRepoFromProjectKey(project.projectKey);
+  const hosts = useAddProjectHosts();
+  const otherHost = hosts.find(
+    (host) =>
+      host.online &&
+      host.canCloneGithubRepositories &&
+      !projectHosts.some((entry) => entry.serverId === host.serverId),
+  );
+  const openCrossHostClone = useCallback(() => {
+    if (cloneRepo && otherHost)
+      useAddProjectFlowStore.getState().open(otherHost.serverId, { cloneRepo });
+  }, [cloneRepo, otherHost]);
+
+  return cloneRepo && hosts.length > 1 ? (
+    <ContextMenuItem
+      testID={`sidebar-project-menu-add-to-host-${projectViewKey}`}
+      disabled={!otherHost}
+      onSelect={openCrossHostClone}
+    >
+      Add to another host…
+    </ContextMenuItem>
+  ) : null;
+}
+
 function ProjectMenuItems({
   project,
   projectViewKey,
@@ -603,6 +663,7 @@ function ProjectMenuItems({
           {t("common.openRepository")}
         </ContextMenuItem>
       ) : null}
+      <CrossHostProjectMenuItem project={project} projectHosts={projectHosts} />
       {canOpenInNewWindow ? (
         <ContextMenuItem
           testID={`sidebar-project-menu-open-new-window-${projectViewKey}`}
@@ -1020,6 +1081,7 @@ function ProjectHeaderRow({
       {isTouchSizing ? (
         <CompactProjectLinksAction project={project} onOpen={handleOpenProjectLinks} />
       ) : null}
+      {isTouchSizing ? <CrossHostProjectKebab project={project} /> : null}
       <ProjectRowTrailingActions
         projectViewKey={project.viewKey}
         displayName={displayName}

@@ -17,6 +17,7 @@ export interface GithubRepositoryChoice {
   cloneProtocol?: "https" | "ssh";
   description: string | null;
   updatedAt: string | null;
+  sourceHosts?: string[];
 }
 
 /** The three ways to add a project, in the order the segmented control and Mod+1/2/3 walk them. */
@@ -45,7 +46,7 @@ interface NewFolderDraft {
 export type AddProjectSubmission =
   | { status: "idle" }
   | { status: "submitting"; tab: AddProjectTab }
-  | { status: "failed"; tab: AddProjectTab; message: string };
+  | { status: "failed"; tab: AddProjectTab; message: string; existingCheckout?: string };
 
 export interface AddProjectFlowState {
   hosts: AddProjectHost[];
@@ -203,9 +204,13 @@ export function startAddProjectSubmission(state: AddProjectFlowState): AddProjec
 export function failAddProjectSubmission(
   state: AddProjectFlowState,
   message: string,
+  existingCheckout?: string,
 ): AddProjectFlowState {
   if (state.submission.status !== "submitting") return state;
-  return { ...state, submission: { status: "failed", tab: state.submission.tab, message } };
+  return {
+    ...state,
+    submission: { status: "failed", tab: state.submission.tab, message, existingCheckout },
+  };
 }
 
 export function moveAddProjectActiveIndex(

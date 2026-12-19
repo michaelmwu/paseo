@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -70,6 +71,11 @@ for (const viewport of [
       const legacy = await client.cloneGithubProject({ repo: remote, targetDirectory: parent });
       expect(legacy.error).toBeNull();
       expect(legacy.checkoutPath).toBe(path.join(parent, "api"));
+      // The test daemon rewrites HTTPS URLs to a local fixture. Keep the matching
+      // checkout identity independent of that transport rewrite.
+      execFileSync("git", ["remote", "set-url", "origin", "git@github.invalid:acme/api.git"], {
+        cwd: path.join(parent, "api"),
+      });
 
       await gotoAppShell(page);
       await addConnectedHostAndReload(page, {
@@ -89,9 +95,22 @@ for (const viewport of [
       const preview = page.getByTestId("add-project-flow-location");
       await expect(preview).toContainText("api");
       await page.getByRole("button", { name: "Clone project", exact: true }).click();
-      await expect(page.getByTestId("add-project-flow-error")).toHaveText(
-        `Checkout path already exists: ${path.join(parent, "api")}`,
-      );
+      if (viewport.repositoryInput === remote) {
+        await expect(page.getByTestId("add-project-matching-checkout")).toContainText(
+          path.join(parent, "api"),
+        );
+        await expect(
+          page.getByRole("button", { name: "Use existing checkout", exact: true }),
+        ).toBeEnabled();
+        await page.screenshot({
+          path: testInfo.outputPath("matching-checkout.png"),
+          mask: [page.getByRole("button", { name: /^Usage:/ })],
+        });
+      } else {
+        await expect(page.getByTestId("add-project-flow-error")).toHaveText(
+          `Checkout path already exists: ${path.join(parent, "api")}`,
+        );
+      }
 
       await folderNameInput.fill("../escape");
       await expect(page.getByRole("button", { name: "Clone project", exact: true })).toBeDisabled();

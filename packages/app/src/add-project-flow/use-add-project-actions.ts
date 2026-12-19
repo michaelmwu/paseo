@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { router } from "expo-router";
 import type { WorkspaceProjectDescriptorPayload } from "@getpaseo/protocol/messages";
-import { confirmDialog } from "@/utils/confirm-dialog";
 import { pickDirectory } from "@/desktop/pick-directory";
 import { getOpenProjectFailureReason, registerProjectDescriptor } from "@/hooks/open-project";
 import { useCloneGithubProject, useOpenProject } from "@/hooks/use-open-project";
@@ -33,7 +32,7 @@ export interface AddProjectActions {
 /** What a submission's work reports: the project to open, or why it failed. */
 type SubmissionOutcome =
   | { ok: true; project: WorkspaceProjectDescriptorPayload }
-  | { ok: false; error: string };
+  | { ok: false; error: string; existingCheckout?: string };
 
 /**
  * The three ways a project gets added. Each one records its progress and failure in the flow
@@ -84,7 +83,9 @@ export function useAddProjectActions(input: {
       if (!isCurrent()) return;
       submissionRef.current = null;
       if (!outcome.ok) {
-        setState((state) => failAddProjectSubmission(state, outcome.error));
+        setState((state) =>
+          failAddProjectSubmission(state, outcome.error, outcome.existingCheckout),
+        );
         return;
       }
       onClose();
@@ -142,23 +143,19 @@ export function useAddProjectActions(input: {
       if (!hostId) return;
       void run(
         hostId,
-        async (isCurrent) => {
-          let result = await cloneGithubProject({
+        async () => {
+          const result = await cloneGithubProject({
             repo: repository.cloneUrl,
             targetDirectory: location,
             cloneProtocol: repository.cloneProtocol,
             folderName,
           });
-          if (!result.ok && result.existingCheckout && isCurrent()) {
-            const useExisting = await confirmDialog({
-              title: "Folder already exists",
-              message: `${result.existingCheckout} already contains ${repository.nameWithOwner}. Use this checkout with its current branch and local changes?`,
-              confirmLabel: "Use existing folder",
-              cancelLabel: "Choose another location",
-            });
-            if (!isCurrent() || !useExisting)
-              return { ok: false, error: "Choose another location to clone this repository." };
-            result = await openProject(result.existingCheckout);
+          if (!result.ok && result.existingCheckout) {
+            return {
+              ok: false,
+              error: "",
+              existingCheckout: result.existingCheckout,
+            };
           }
           if (!result.ok) return { ok: false, error: result.error ?? "Unable to clone project" };
           rememberLocation(hostId, location);
@@ -167,7 +164,7 @@ export function useAddProjectActions(input: {
         "Unable to clone project",
       );
     },
-    [cloneGithubProject, hostId, openProject, rememberLocation, run],
+    [cloneGithubProject, hostId, rememberLocation, run],
   );
 
   const createFolder = useCallback(
