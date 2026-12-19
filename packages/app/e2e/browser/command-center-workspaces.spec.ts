@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { expect } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
-import { createIdleAgent } from "../support/helpers/archive-tab";
+import { createIdleAgent, createMockIdleAgent } from "../support/helpers/archive-tab";
 import { expectAgentTabActive } from "../support/helpers/launcher";
 import {
   commandCenterSection,
@@ -174,7 +174,7 @@ test.describe("Command center workspaces", () => {
 
   test("archived workspaces follow active matches and open where they can be unarchived", async ({
     page,
-  }) => {
+  }, testInfo) => {
     const active = await seedWorkspace({
       repoPrefix: "command-center-archived-active-",
       title: "Billing dashboard",
@@ -184,7 +184,8 @@ test.describe("Command center workspaces", () => {
       title: "Billing cleanup",
     });
     try {
-      await createIdleAgent(archived.client, {
+      await active.client.renameProject(active.projectId, "Billing tools");
+      await createMockIdleAgent(archived.client, {
         cwd: archived.repoPath,
         workspaceId: archived.workspaceId,
         title: "Audit invoice totals",
@@ -216,6 +217,27 @@ test.describe("Command center workspaces", () => {
         const activeTop = (await activeRow.boundingBox())?.y ?? Number.NaN;
         const archivedTop = (await archivedRow.boundingBox())?.y ?? Number.NaN;
         expect(archivedTop).toBeGreaterThan(activeTop);
+      });
+
+      await test.step("All places a project before matching active and archived workspaces", async () => {
+        await selectCommandCenterTab(panel, "All");
+        await input.fill("billing");
+        await expect(commandCenterSection(panel, "Projects")).toBeVisible();
+        const projectRow = panel.getByRole("button", { name: /^Billing tools/ });
+        await expect(projectRow).toBeVisible();
+        await expect(activeRow).toBeVisible();
+        await expect(archivedRow).toBeVisible();
+        const projectTop = (await projectRow.boundingBox())?.y ?? Number.NaN;
+        const activeTop = (await activeRow.boundingBox())?.y ?? Number.NaN;
+        const archivedTop = (await archivedRow.boundingBox())?.y ?? Number.NaN;
+        expect(projectTop).toBeLessThan(activeTop);
+        expect(activeTop).toBeLessThan(archivedTop);
+        const screenshot = testInfo.outputPath("cmd-k-project-and-archive.png");
+        await panel.screenshot({ path: screenshot, animations: "disabled" });
+        await testInfo.attach("Projects and archived matches in Cmd-K", {
+          path: screenshot,
+          contentType: "image/png",
+        });
       });
 
       await test.step("an agent title finds the archived workspace on All", async () => {
@@ -350,4 +372,61 @@ test.describe("Compact sidebar inspection", () => {
       await seeded.cleanup();
     }
   });
+});
+
+test("Cmd-K finds an active workspace and its agent through name typos", async ({
+  page,
+}, testInfo) => {
+  const workspace = await seedWorkspace({
+    repoPrefix: "atlas-demo-",
+    title: "Atlas migration",
+  });
+  const earlier = await seedWorkspace({ repoPrefix: "atlas-earlier-", title: "Atlas staging" });
+  try {
+    await workspace.client.renameProject(workspace.projectId, "Migration demo");
+    await earlier.client.renameProject(earlier.projectId, "Staging demo");
+    const agent = await createMockIdleAgent(workspace.client, {
+      cwd: workspace.repoPath,
+      workspaceId: workspace.workspaceId,
+      title: "Receipt reconciliation",
+    });
+    await page.goto(buildHostWorkspaceRoute(getServerId(), earlier.workspaceId));
+    const earlierPanel = await openCommandCenter(page);
+    await selectCommandCenterTab(earlierPanel, "Workspaces");
+    await earlierPanel
+      .getByTestId(`command-center-workspace-${getServerId()}:${workspace.workspaceId}`)
+      .click();
+    await expectAppRoute(page, buildHostWorkspaceRoute(getServerId(), workspace.workspaceId));
+    const panel = await openCommandCenter(page);
+    await selectCommandCenterTab(panel, "Workspaces");
+    const field = panel.getByTestId("command-center-input");
+    const row = panel.getByTestId(
+      `command-center-workspace-${getServerId()}:${workspace.workspaceId}`,
+    );
+
+    await field.fill("Atals");
+    const earlierRow = panel.getByTestId(
+      `command-center-workspace-${getServerId()}:${earlier.workspaceId}`,
+    );
+    await expect(row).toContainText("Atlas migration");
+    await expect(earlierRow).toContainText("Atlas staging");
+    await expect
+      .poll(async () => {
+        const [recent, previous] = await Promise.all([row.boundingBox(), earlierRow.boundingBox()]);
+        return recent !== null && previous !== null && recent.y < previous.y;
+      })
+      .toBe(true);
+    await panel.screenshot({ path: testInfo.outputPath("workspace-typo.png") });
+
+    await field.fill("Recepit");
+    await expect(row.getByTestId("command-center-workspace-agent")).toHaveText(
+      "Receipt reconciliation",
+    );
+    await panel.screenshot({ path: testInfo.outputPath("agent-title-typo.png") });
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeHidden();
+    await expectAgentTabActive(page, agent.id);
+  } finally {
+    await Promise.allSettled([workspace.cleanup(), earlier.cleanup()]);
+  }
 });

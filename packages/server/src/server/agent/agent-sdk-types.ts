@@ -24,6 +24,8 @@ import type {
   ProviderUpdateResult,
 } from "@getpaseo/plugin/server/provider";
 import type { PaseoToolCatalog } from "./tools/types.js";
+import type { ProviderEnvSpec } from "./provider-launch-config.js";
+import type { ProviderLoginDefinition } from "./provider-login/login-definitions.js";
 
 export { AGENT_MODE_PERMISSION_TIERS };
 export type {
@@ -234,7 +236,22 @@ export type AgentPromptContentBlock =
 
 export type AgentPromptInput = string | AgentPromptContentBlock[];
 
+/** Internal admission constraints for a turn started from a plan review. */
+export interface PlanReviewTurn {
+  mode: "plan" | "implement";
+  permissionRequestId: string;
+  signal: AbortSignal;
+}
+
+export interface SubmittedMessageFingerprint {
+  clientMessageId: string;
+  promptFingerprint: string;
+}
 export interface AgentRunOptions {
+  submittedMessages?: readonly SubmittedMessageFingerprint[];
+  /** Recheck the session after a provider refresh, before submitting a guarded prompt. */
+  validateBeforeProviderPrompt?: () => void;
+  planReview?: PlanReviewTurn;
   outputSchema?: unknown;
   resumeFrom?: AgentPersistenceHandle;
   maxThinkingTokens?: number;
@@ -253,7 +270,10 @@ export type SteerResult =
   | { status: "unavailable" };
 
 export interface SteerActiveTurnOptions extends AgentSteerOptions {
+  /** Supersede only this proposal while delivering a review steer. */
+  planPermissionRequestId?: string;
   expectedTurnId: string;
+  deferredOnly?: boolean;
 }
 
 export interface AgentUsage {
@@ -438,7 +458,7 @@ export interface PluginTimelineItem {
 
 export type AgentTimelineItem =
   | { type: "user_message"; text: string; messageId?: string; clientMessageId?: string }
-  | { type: "assistant_message"; text: string; messageId?: string }
+  | { type: "assistant_message"; text: string; messageId?: string; quotaResetAt?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
@@ -494,6 +514,7 @@ export type AgentStreamEvent =
       error: string;
       code?: string;
       diagnostic?: string;
+      quotaResetAt?: string;
       turnId?: string;
     }
   | {
@@ -602,8 +623,8 @@ export type AgentPermissionResponse =
 
 /** A requested turn was canceled before the provider accepted it. */
 export class AgentTurnStartCanceledError extends Error {
-  constructor() {
-    super("Turn was canceled before starting");
+  constructor(message = "Turn was canceled before starting") {
+    super(message);
     this.name = "AgentTurnStartCanceledError";
   }
 }
@@ -830,6 +851,13 @@ export interface AgentPermissionResult {
   followUpPrompt?: AgentPromptInput;
 }
 
+export interface AgentPermissionResolutionOptions {
+  /** Release a blocking native plan prompt while retaining the proposal for a separate turn. */
+  deferPlanApproval?: true;
+  /** Withdraw a plain plan approval before the provider commits it. */
+  planApprovalSignal?: AbortSignal;
+}
+
 export interface AgentUsageSession {
   launch?: import("@getpaseo/plugin/server/provider").ProviderLaunch;
   provider: string;
@@ -855,6 +883,10 @@ export interface ProviderUsageEnvironment {
 export interface AgentSession {
   /** Persist the session's current handle immediately after an interactive resume. */
   readonly persistenceUpdatedOnResume?: boolean;
+  /** Canonical model selected at open or resume, when the provider can report it synchronously. */
+  getResolvedModelId?(): string | null;
+  matchesConfiguredModel?(modelId: string): boolean | undefined;
+  matchesObservedMode?(modeId: string | null): boolean;
   usageSession?(): AgentUsageSession | null;
   readonly provider: AgentProvider;
   readonly id: string | null;
@@ -874,6 +906,8 @@ export interface AgentSession {
   /** Returns an ID unique across the agent lifetime, including resumed sessions and daemon restarts. */
   startTurn(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<{ turnId: string }>;
   steerActiveTurn?(prompt: AgentPromptInput, options: SteerActiveTurnOptions): Promise<SteerResult>;
+  /** Whether a guarded steer can enter this turn while the model is passively waiting. */
+  canSteerDeferredTurn?(turnId: string): boolean;
   subscribe(callback: (event: AgentStreamEvent) => void): () => void;
   streamHistory(): AsyncGenerator<AgentStreamEvent>;
   getRuntimeInfo(): Promise<AgentRuntimeInfo>;
@@ -881,9 +915,12 @@ export interface AgentSession {
   getCurrentMode(): Promise<string | null>;
   setMode(modeId: string): Promise<void | AgentProviderNotice>;
   getPendingPermissions(): AgentPermissionRequest[];
+  /** A provider-held plan approval whose native request was released and survives turn termination. */
+  getDeferredPlanApprovalId?(): string | undefined;
   respondToPermission(
     requestId: string,
     response: AgentPermissionResponse,
+    options?: AgentPermissionResolutionOptions,
   ): Promise<AgentPermissionResult | void>;
   /** Null until a new provider process could resume this session; see docs/providers.md. */
   describePersistence(): AgentPersistenceHandle | null;
@@ -993,6 +1030,20 @@ export interface AgentClientInstallationContext {
   signal: AbortSignal;
 }
 
+/** The provider's login command, resolved with the command and environment its agents launch with. */
+export interface AgentClientLoginCommand {
+  command: string;
+  /** Arguments the configuration puts before any subcommand. */
+  args: string[];
+  env: ProviderEnvSpec;
+  definition: ProviderLoginDefinition;
+}
+
+export interface AgentClientLogin {
+  /** Null when the provider's CLI is not installed. */
+  resolve(): Promise<AgentClientLoginCommand | null>;
+}
+
 export interface AgentClientInstallation {
   installUrl?: string;
   updateUrl?: string;
@@ -1035,6 +1086,12 @@ export interface AgentClient {
   >;
   readonly provider: AgentProvider;
   readonly capabilities: AgentCapabilityFlags;
+  /**
+   * A `history` resume reads the stored conversation, changes nothing in the provider, and holds
+   * no runtime once closed. Paseo imports a chat's history in the background only through a
+   * client that says so; any other chat's history is imported when the user opens it.
+   */
+  readonly readsHistoryWithoutSideEffects?: boolean;
   /** How ProviderSnapshotManager schedules and caches catalog discovery for this client. */
   readonly catalogRefresh?: ProviderCatalogRefreshMode;
   /** Sessions honor `AgentLaunchContext.wrap`. The provider registry sets it from the provider contract. */
@@ -1125,6 +1182,8 @@ export interface AgentClient {
    * Never consulted by availability, discovery, or session creation.
    */
   readonly installation?: AgentClientInstallation;
+  /** Runs the provider CLI's own login on the host. Undefined when Paseo cannot drive it. */
+  readonly login?: AgentClientLogin;
   /**
    * Archive a durable native session (best-effort). Runtime release belongs to AgentSession.close().
    * Called when Paseo archives an agent so the provider's own UI reflects the same state.
