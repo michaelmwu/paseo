@@ -35,6 +35,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
+import { TERMINAL_WORKER_PROTOCOL_VERSION } from "../../server/src/terminal/terminal-worker-protocol.js";
 
 if (process.platform === "win32") {
   console.log("Skipping terminal worker upgrade CLI test on Windows (POSIX shell terminals).");
@@ -49,7 +50,7 @@ const paseoHome = join(root, "home");
 const cliHome = join(root, "os-home");
 const workDir = join(root, "work");
 for (const dir of [paseoHome, cliHome, workDir]) mkdirSync(dir, { recursive: true });
-const currentProtocolVersion = 8;
+
 const zsh = ["/bin/zsh", "/usr/bin/zsh"].find((candidate) => existsSync(candidate)) ?? null;
 
 interface Installation {
@@ -401,7 +402,11 @@ try {
   const t1 = await openTerminal(a, "t1");
   const [firstWorker] = workerRecords();
   assert(firstWorker, "one worker runs");
-  assert.equal(firstWorker.protocolVersion, currentProtocolVersion, "the current wire is adopted");
+  assert.equal(
+    firstWorker.protocolVersion,
+    TERMINAL_WORKER_PROTOCOL_VERSION,
+    "the current wire is adopted",
+  );
   assert.match(firstWorker.runtime ?? "", /^0\.98\.0-[0-9a-f]{12}$/);
   const copyA = join(paseoHome, "terminal-worker", firstWorker.runtime!);
   assert(
@@ -480,7 +485,7 @@ try {
     const [current] = workerRecords();
     assert.equal(workerRecords().length, 1, "one current worker runs");
     assert(current);
-    assert.equal(current.protocolVersion, currentProtocolVersion);
+    assert.equal(current.protocolVersion, TERMINAL_WORKER_PROTOCOL_VERSION);
     assert.match(current.runtime ?? "", /^0\.99\.0-/);
     await waitFor(
       () => !runtimeCopies().includes(obsolete.runtime),
@@ -508,7 +513,7 @@ try {
   }
 
   console.log("Test 5: a worker from a newer Paseo is left running and reported");
-  const newer = await leaveWorkerWithProtocol(a, currentProtocolVersion + 1, "newer");
+  const newer = await leaveWorkerWithProtocol(a, TERMINAL_WORKER_PROTOCOL_VERSION + 1, "newer");
   await startDaemon(b);
   const listed = await run(b, ["terminal", "ls", "--all", "--json"]);
   assert.notEqual(listed.exitCode, 0, "terminal ls fails");

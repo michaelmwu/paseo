@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import {
+  createHostTransportFactory,
   createLeanHostClient,
   parseHostTarget,
   type DaemonClientCore,
@@ -178,7 +179,7 @@ function resolveCliClientInfo(): HelloClientInfo {
   };
 }
 
-async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonClient> {
+async function resolveDaemonTarget(options: ConnectOptions) {
   const timeout = options.timeout ?? defaultConnectTimeout(options.target);
   const home = resolveClientPaseoHome(options.target);
   // COMPAT(ownerIpc): added in v0.21.4, remove after 2027-06-15.
@@ -188,7 +189,18 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
     options.target.kind === "instance"
       ? await waitForDaemonReady(home, { timeoutMs: timeout, instance: options.instance })
       : { listen: options.target.host, ownerEndpoint: undefined };
-  const host = target.ownerEndpoint ?? target.listen;
+  return { ...target, host: target.ownerEndpoint ?? target.listen };
+}
+
+export async function resolveDaemonConnection(options: ConnectOptions): Promise<string> {
+  return (await resolveDaemonTarget(options)).host;
+}
+
+export async function connectToDaemonWithTransport(options: ConnectOptions) {
+  const timeout = options.timeout ?? defaultConnectTimeout(options.target);
+  const home = resolveClientPaseoHome(options.target);
+  const target = await resolveDaemonTarget(options);
+  const { host } = target;
   const password = target.ownerEndpoint ? undefined : resolveDaemonPassword(host);
   let legacyLocalCredential: string | undefined;
   if (!target.ownerEndpoint && !password) {
@@ -197,7 +209,9 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
         ? readLegacyLocalCredential(home)
         : await resolveLegacyLocalCredentialForPreIpcEndpoint(home, host);
   }
+  const transportFactory = createHostTransportFactory(host);
   const client = createLeanHostClient(host, {
+    transportFactory,
     clientId: await getOrCreateCliClientId(home),
     clientType: "cli",
     clientInfo: resolveCliClientInfo(),
@@ -213,7 +227,7 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
   });
   try {
     await client.connect();
-    return client;
+    return { client, transportFactory };
   } catch (error) {
     await client.close();
     throw error;
@@ -222,7 +236,7 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
 
 export async function connectToDaemon(options: ConnectOptions): Promise<DaemonClient> {
   try {
-    return await connectSelectedDaemon(options);
+    return (await connectToDaemonWithTransport(options)).client;
   } catch (error) {
     throw buildDaemonConnectionCommandError({ ...options, error });
   }

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyStreamEvent,
   createUserMessage,
+  findSubmittedUserMessage,
   handoffCreatedAgentUserMessageToStream,
   hydrateStreamState,
   mergeToolCallDetail,
@@ -3040,4 +3041,20 @@ it("live canonical user_message ack keeps prompt in place past late same-turn ou
     source: "live",
   });
   expect(twoPendingFromEmpty.tail.map((item) => item.id)).toEqual(["client-u2", "client-u3"]);
+});
+
+it("locates a submitted message by identity across both timeline lanes", () => {
+  const first = createUserMessage({
+    clientMessageId: "first",
+    text: "same text",
+    timestamp: new Date(0),
+  });
+  const second = createUserMessage({
+    clientMessageId: "second",
+    text: "same text",
+    timestamp: new Date(1),
+  });
+  expect(findSubmittedUserMessage([first], [second], "second")).toBe(second);
+  expect(findSubmittedUserMessage([first], [second], "first")).toBe(first);
+  expect(findSubmittedUserMessage([first], [second], "absent")).toBeUndefined();
 });

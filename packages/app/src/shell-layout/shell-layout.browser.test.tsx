@@ -767,9 +767,10 @@ describe("Phase 3 persistent RegionSlot, LeftSidebar, WorkspaceCenterColumn, and
       expect(firstHeaderTitle).not.toBeNull();
       expect(topScrim!.getBoundingClientRect().height).toBe(16);
       expect(getComputedStyle(topScrim!).pointerEvents).toBe("none");
-      // Resting section header sits completely clear of the top dissolve scrim at scroll y = 0.
-      expect(firstHeaderTitle!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        topScrim!.getBoundingClientRect().bottom,
+      // With no pins, the desktop header stays above the scrolling list and its fade.
+      expect(listScroll!.contains(firstHeaderTitle!)).toBe(false);
+      expect(firstHeaderTitle!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        topScrim!.getBoundingClientRect().top,
       );
       expect(getComputedStyle(slot!).position).toBe("relative");
       expect(slot!.getBoundingClientRect().height).toBe(600);

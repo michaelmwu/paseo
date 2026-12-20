@@ -22,6 +22,7 @@ import {
 import { createGitHubService, GitHubCommandError } from "../services/github-service.js";
 import { createFileObserver } from "./file-observer/index.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
+
 import type { FileChange, FileObserver, SubscribeToFileChanges } from "./file-observer/index.js";
 
 function createLogger(): pino.Logger {
@@ -1007,8 +1008,12 @@ test("a branch switch made before the Git metadata watcher starts still reaches 
   const root = createTempDirSync("paseo-git-metadata-gap-");
   const repo = path.join(root, "repo");
   mkdirSync(repo);
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: repo, stdio: "pipe" });
+  function git(...args: string[]) {
+    return execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
+      cwd: repo,
+      stdio: "pipe",
+    });
+  }
   git("init", "-b", "main");
   git("config", "user.email", "test@example.com");
   git("config", "user.name", "Test");
@@ -1037,15 +1042,19 @@ test("a branch switch made before the Git metadata watcher starts still reaches 
   });
 
   expect((await service.getSnapshot(repo, { includeForge: false })).git.currentBranch).toBe("main");
-  git("switch", "-c", "feature");
+  expect((await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef).toBe(
+    "refs/heads/main",
+  );
+  git("branch", "-m", "trunk");
+  expect((await readCheckoutStatus(repo)).defaultBaseRef).toBe("refs/heads/trunk");
   metadataWatchGate.resolve();
 
   await expect
     .poll(
-      async () => (await service.getSnapshot(repo, { includeForge: false })).git.currentBranch,
+      async () => (await service.getSnapshot(repo, { includeForge: false })).git.defaultBaseRef,
       { timeout: 10_000 },
     )
-    .toBe("feature");
+    .toBe("refs/heads/trunk");
 }, 30_000);
 
 test("adding an origin remote before the Git metadata watcher starts still reaches the cached snapshot", async () => {

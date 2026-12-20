@@ -182,6 +182,10 @@ function areMenusEqual(a: ProjectHeaderMenu | null, b: ProjectHeaderMenu | null)
   return (
     a.viewKey === b.viewKey &&
     a.projectName === b.projectName &&
+    a.projectKey === b.projectKey &&
+    a.projectKind === b.projectKind &&
+    a.repositoryPlacement?.serverId === b.repositoryPlacement?.serverId &&
+    a.repositoryPlacement?.workspaceId === b.repositoryPlacement?.workspaceId &&
     (a.hosts === b.hosts || equal(a.hosts, b.hosts))
   );
 }
@@ -1164,6 +1168,9 @@ function buildProjectModeBody(args: {
           viewKey: project.viewKey,
           hosts: project.hosts,
           projectName: project.projectName,
+          projectKey: project.projectKey,
+          projectKind: project.projectKind,
+          repositoryPlacement: project.workspaces[0] ?? null,
         },
         testID: `sidebar-project-row-${project.viewKey}`,
         inlineChevronTestID: `sidebar-project-chevron-${project.viewKey}`,
