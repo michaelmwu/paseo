@@ -99,6 +99,10 @@ cron 是标准的周期格式（`--cron "<5-field expr>"`）。对于新建 Agen
 
 默认情况下，定时任务会等待下一次匹配的 cron 时刻。创建时传入 `--run-now` 可立即触发一次运行。
 
+## 在额度重置后继续 Claude 对话 {#resume-a-claude-chat-after-a-quota-reset}
+
+Claude 拒绝本轮请求并报告确切的额度重置时间时，在聊天中选择 **额度重置后继续**。Paseo 会在报告的重置时间过后一分钟，在同一对话中继续一次。你可以关闭应用，即使 daemon 重启，定时任务也会保留。要撤销这次继续计划，请在聊天中选择 **取消**。如果你发送了新消息或归档了对话，Paseo 会跳过这次继续操作。
+
 ## 保留运行工作区 {#keep-run-workspaces}
 
 定时任务每次运行都会创建一个工作区。**运行结束后归档**（Archive on finish）默认开启：运行结束时，Paseo 会归档该工作区及其 Agent 会话，并在最后一个活跃工作区归档后移除 Paseo 管理的 worktree。
