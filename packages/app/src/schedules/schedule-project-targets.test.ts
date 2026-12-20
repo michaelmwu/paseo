@@ -52,6 +52,40 @@ describe("buildScheduleProjectTargets", () => {
     });
   });
 
+  it("keeps active agents scoped to a host and workspace even with colliding IDs", () => {
+    const workspace = {
+      id: "w",
+      name: "Review",
+      workspaceKind: "directory" as const,
+      background: false,
+      status: "done" as const,
+      currentBranch: null,
+      changeRequestNumber: null,
+      statusEnteredAt: null,
+    };
+    const host = makeHost({
+      workspaces: [workspace, { ...workspace, id: "closing", archivingAt: "2026-01-01" }],
+    });
+    const agent = {
+      id: "a",
+      workspaceId: "w",
+      serverId: host.serverId,
+      title: "Report",
+      provider: "mock",
+      archivedAt: null,
+    };
+    const [target] = buildScheduleProjectTargets(
+      [makeProject({ hosts: [host] })],
+      [
+        agent,
+        { ...agent, id: "b", workspaceId: "another" },
+        { ...agent, id: "c", serverId: "elsewhere" },
+        { ...agent, id: "d", archivedAt: new Date() },
+      ],
+    );
+    expect(target?.workspaces).toMatchObject([{ id: "w", agents: [{ id: "a" }] }]);
+  });
+
   it("skips offline hosts and blank repo roots", () => {
     const targets = buildScheduleProjectTargets([
       makeProject({

@@ -118,6 +118,7 @@ interface UserMessageProps {
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
   isPending?: boolean;
+  isHighlighted?: boolean;
   disableOuterSpacing?: boolean;
 }
 
@@ -273,6 +274,11 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     justifyContent: "flex-end",
     ...(isWeb ? { userSelect: "text" as const } : {}),
   },
+  highlightedBubble: {
+    outlineStyle: "solid",
+    outlineWidth: theme.borderWidth[2],
+    outlineColor: theme.colors.accent,
+  },
   content: {
     alignItems: "flex-end",
     maxWidth: "100%",
@@ -395,6 +401,10 @@ function useAttachmentPreviewStyle(hasText: boolean) {
   );
 }
 
+function showUserMessageActions(pending: boolean, hasContent: boolean, visible: boolean) {
+  return !pending && hasContent && visible;
+}
+
 export const UserMessage = memo(function UserMessage({
   itemId,
   sender,
@@ -411,6 +421,7 @@ export const UserMessage = memo(function UserMessage({
   isFirstInGroup = true,
   isLastInGroup = true,
   isPending = false,
+  isHighlighted = false,
   disableOuterSpacing,
 }: UserMessageProps) {
   const revealsWithoutHover = useRevealsWithoutHover();
@@ -424,7 +435,11 @@ export const UserMessage = memo(function UserMessage({
     setAttachmentLineWidth(event.nativeEvent.layout.width);
   }, []);
   const hasContent = hasText || hasAttachments;
-  const showTrailingRow = !isPending && hasContent && (revealsWithoutHover || isHovered);
+  const showTrailingRow = showUserMessageActions(
+    isPending,
+    hasContent,
+    revealsWithoutHover || isHovered,
+  );
   const formattedTimestamp = useMemo(
     () => formatMessageTimestamp(new Date(timestamp)),
     [timestamp],
@@ -459,6 +474,10 @@ export const UserMessage = memo(function UserMessage({
     ],
     [resolvedDisableOuterSpacing, isFirstInGroup, isLastInGroup],
   );
+  const bubbleStyle = useMemo(
+    () => [userMessageStylesheet.bubble, isHighlighted && userMessageStylesheet.highlightedBubble],
+    [isHighlighted],
+  );
   const trailingRowStyle = useMemo(
     () => [
       userMessageStylesheet.trailingRow,
@@ -478,7 +497,7 @@ export const UserMessage = memo(function UserMessage({
       >
         {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
         <MessageAuthor serverId={serverId} author={author} />
-        <View style={userMessageStylesheet.bubble}>
+        <View style={bubbleStyle} testID={isHighlighted ? "user-message-highlight" : undefined}>
           <MessagePreview itemId={itemId}>
             <UserMessageAttachments
               images={images}

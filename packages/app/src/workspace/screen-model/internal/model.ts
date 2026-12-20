@@ -73,6 +73,7 @@ export function createWorkspaceScreenModel(
       openTunnel: scripts.openTunnel,
       closeTunnel: scripts.closeTunnel,
       viewTerminal: scripts.viewTerminal,
+      recordStartedTerminal: scripts.recordStartedTerminal,
     },
     mountedTabs: { open: mountedTabs.open },
     diffDocuments: {

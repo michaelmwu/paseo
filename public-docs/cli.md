@@ -38,6 +38,9 @@ Pass the [global options](/docs/reference/cli#global-options) `--home <path>` or
 
 Local-only commands (`onboard`, `start`, `daemon run`, `daemon config`, and `daemon set-password`) reject `--host` and ignore `PASEO_HOST`.
 
+Use `paseo script forward web --workspace <id> --host <connection>` to reach a running service on IPv4 loopback. If the service port is busy locally, the command selects a free port. Pass `--local-port <port>` to require a specific port. Ctrl+C closes the forward and leaves the service running.
+
+By default, Paseo selects the workspace whose directory is the current directory. Pass `--cwd <path>` to select a different directory, or `--workspace <workspace-id>` when a directory has multiple workspaces. Use the global `--host` option to target another daemon. These commands also accept standard output options such as `--json`.
 The `--host` option and `PASEO_HOST` accept any standard Paseo daemon endpoint:
 
 | Endpoint format             | Example                                      |

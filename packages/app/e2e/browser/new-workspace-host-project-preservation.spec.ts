@@ -93,7 +93,9 @@ const test = base.extend<{ crossHostProject: CrossHostProjectScenario }>({
     const secondaryDaemon: IsolatedHostDaemon = await startIsolatedHostDaemon(
       "new-workspace-project-preservation-secondary",
     );
-    const contextRepo = await createTempGitRepo("new-workspace-context-");
+    const contextRepo = await createTempGitRepo("new-workspace-context-", {
+      originUrl: "https://github.com/synthetic-team/context-project.git",
+    });
     const primarySharedRepo = await createTempGitRepo("new-workspace-paseo-primary-", {
       originUrl: SHARED_REMOTE_URL,
     });
@@ -184,6 +186,68 @@ const test = base.extend<{ crossHostProject: CrossHostProjectScenario }>({
 
 test.describe("New workspace host project preservation", () => {
   test.describe.configure({ timeout: 180_000 });
+
+  test("switches immediately, blocks the missing project and prefills the destination clone", async ({
+    page,
+    crossHostProject,
+  }, testInfo) => {
+    await openNewWorkspaceFromContextProject(page, crossHostProject);
+    await selectNewWorkspaceHost(page, SECONDARY_HOST_LABEL);
+    const missing = page.getByTestId("new-workspace-project-unavailable");
+    await expect(missing).toContainText(
+      "synthetic-team/context-project isn’t on Secondary host yet",
+    );
+    await expect(page.getByTestId("workspace-create-submit")).toBeDisabled();
+    await page.screenshot({
+      path: testInfo.outputPath("project-unavailable.png"),
+      mask: [page.getByRole("button", { name: /^Usage:/ })],
+      maskColor: "#eeeeee",
+    });
+    await missing.getByRole("button", { name: "Clone from GitHub" }).click();
+    await expect(page.getByTestId("add-project-flow-input")).toHaveValue(
+      "synthetic-team/context-project",
+    );
+    await expect(page.getByTestId("add-project-flow-host-trigger")).toContainText(
+      SECONDARY_HOST_LABEL,
+    );
+    await expect(page.getByRole("heading", { name: "From your other hosts" })).toBeVisible();
+    await expect(
+      page.getByTestId("add-project-flow-repository-remote:synthetic-team/context-project"),
+    ).toContainText(PRIMARY_HOST_LABEL);
+    await page.waitForTimeout(300); // Capture the settled sheet after the opening animation.
+    await page.screenshot({
+      path: testInfo.outputPath("clone-other-hosts.png"),
+      mask: [page.getByRole("button", { name: /^Usage:/ })],
+      maskColor: "#eeeeee",
+    });
+  });
+
+  test("sidebar opens the shared clone flow and identifies the already-added host", async ({
+    page,
+    crossHostProject,
+  }, testInfo) => {
+    await openProjectDirectoryWithHosts(page, {
+      hosts: [crossHostProject.secondaryHost],
+      primaryLabel: PRIMARY_HOST_LABEL,
+    });
+    await page
+      .getByRole("group", { name: "Context project", exact: true })
+      .getByTestId(/^sidebar-project-row-/)
+      .click({
+        button: "right",
+      });
+    await page.getByTestId(/^sidebar-project-menu-add-to-host-/).click({ timeout: 10000 });
+    await expect(page.getByTestId("add-project-flow-input")).toHaveValue(
+      "synthetic-team/context-project",
+    );
+    await page.getByTestId("add-project-flow-host-trigger").click();
+    await expect(page.getByText("Already added", { exact: true })).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("sidebar-add-to-host.png"),
+      mask: [page.getByRole("button", { name: /^Usage:/ })],
+      maskColor: "#eeeeee",
+    });
+  });
 
   test("keeps the equivalent project selected when one host has another clone", async ({
     page,
