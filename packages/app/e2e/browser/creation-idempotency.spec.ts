@@ -21,7 +21,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expectOneWorkspaceWithOneAgentCreated } from "../support/helpers/creation";
 import { gotoAppShell } from "../support/helpers/app";
-import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
+import {
+  switchWorkspaceViaSidebar,
+  waitForSidebarHydration,
+} from "../support/helpers/workspace-ui";
 import {
   attachComposerTestImage,
   composerLocator,
@@ -1582,8 +1585,12 @@ for (const action of ["branch-off", "checkout"] as const) {
       await fillComposerDraft(page, "Recover the admitted release-branch task");
       await page.getByRole("button", { name: "Create", exact: true }).click();
       await delay.waitForCreateRequest();
-      await page.goBack();
-      await expect(page).not.toHaveURL(/\/new(?:\?.*)?$/);
+      // Keep the app mounted so it can receive the background failure.
+      await switchWorkspaceViaSidebar({
+        page,
+        serverId: getServerId(),
+        workspaceId: routedProject.workspaceId,
+      });
       await startup.fail();
       delay.release();
       await expect(
@@ -1592,7 +1599,8 @@ for (const action of ["branch-off", "checkout"] as const) {
           .filter({ visible: true })
           .first(),
       ).toBeVisible();
-      await page.goForward();
+      expect((await project.client.fetchAgents()).entries).toHaveLength(0);
+      await openNewWorkspaceComposer(page, routedProject);
       await page.reload();
       await expectNewWorkspaceProjectSelected(page, project.projectDisplayName);
       await expectPickerSelected(page, "release");
