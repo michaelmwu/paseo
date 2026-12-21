@@ -677,6 +677,54 @@ function OutboxRow({
   );
 }
 
+function OutboxDeliveryAnnouncement({
+  agentId,
+  serverId,
+  foregroundItem,
+}: {
+  agentId: string;
+  serverId: string;
+  foregroundItem: React.RefObject<string | null>;
+}) {
+  const { t } = useTranslation();
+  const [announcedItemId, setAnnouncedItemId] = useState<string | null>(null);
+
+  useEffect(
+    () =>
+      useOutboxStore.subscribe((current, previous) => {
+        const id = foregroundItem.current;
+        if (!id || !previous.hydrated) return;
+        const item = current.items.find((entry) => entry.id === id);
+        if (
+          item?.agentId !== agentId ||
+          item.serverId !== serverId ||
+          item.status !== "needs_review" ||
+          previous.items.find((entry) => entry.id === id)?.status !== "sending"
+        ) {
+          return;
+        }
+
+        // Consume the foreground send once. Receipt checks can return this item to needs_review.
+        foregroundItem.current = null;
+        setAnnouncedItemId(id);
+      }),
+    [agentId, foregroundItem, serverId],
+  );
+
+  return (
+    <View
+      role="status"
+      accessibilityLiveRegion="polite"
+      style={styles.outboxAnnouncement}
+      testID="composer-outbox-announcement"
+    >
+      {announcedItemId ? (
+        <Text key={announcedItemId}>{t("composer.outbox.needsReview")}</Text>
+      ) : null}
+    </View>
+  );
+}
+
 interface ComposerProps {
   agentId: string;
   serverId: string;
@@ -1116,6 +1164,7 @@ function ComposerContentImpl({
     [providerSnapshotEntries],
   );
   const [foregroundOutboxItemId, setForegroundOutboxItemId] = useState<string | null>(null);
+  const foregroundOutboxAnnouncement = useRef<string | null>(null);
   const outboxItems = useOutboxStore(
     useShallow((state) =>
       state.items.filter((item) => item.serverId === serverId && item.agentId === agentId),
@@ -1776,11 +1825,17 @@ function ComposerContentImpl({
             const delivered = await submitOutboxMessage({
               item,
               client: isConnected ? client : null,
-              onOptimistic: () => setForegroundOutboxItemId(item.id),
+              onOptimistic: () => {
+                foregroundOutboxAnnouncement.current = item.id;
+                setForegroundOutboxItemId(item.id);
+              },
               onSaved: onMessageSent,
             });
             if (delivered) onAttentionPromptSend?.();
           } finally {
+            if (foregroundOutboxAnnouncement.current === item.id) {
+              foregroundOutboxAnnouncement.current = null;
+            }
             setForegroundOutboxItemId((current) => (current === item.id ? null : current));
           }
         },
@@ -2677,6 +2732,14 @@ function ComposerContentImpl({
 
   return (
     <>
+      {isWeb && inputRevealed ? (
+        <OutboxDeliveryAnnouncement
+          key={JSON.stringify([serverId, agentId])}
+          agentId={agentId}
+          serverId={serverId}
+          foregroundItem={foregroundOutboxAnnouncement}
+        />
+      ) : null}
       <ComposerKeyboardRegistration
         messageInputRef={messageInputRef}
         isAgentRunning={isAgentRunning}
@@ -2908,6 +2971,12 @@ const styles = StyleSheet.create((theme: Theme) => ({
     flex: 1,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
+  },
+  outboxAnnouncement: {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    overflow: "hidden",
   },
   outboxDescription: {
     flex: 1,
