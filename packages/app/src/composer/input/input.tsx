@@ -26,7 +26,6 @@ import {
   useRef,
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useImperativeHandle,
   useMemo,
@@ -556,15 +555,21 @@ function usePasteEffect(args: PasteEffectArgs): void {
     onPasteFiles,
   } = args;
 
-  const pasteFiles = useEffectEvent((clipboardData: DataTransfer | null) => {
-    if (!isConnected || isSubmitLoading || !onPasteFiles || getIsElectron()) return false;
+  const pasteFiles = useRef<(clipboardData: DataTransfer | null) => boolean>(() => false);
+  useLayoutEffect(() => {
+    // Keep the native listener alive during uploads so pending image decoding can finish.
+    pasteFiles.current = (clipboardData) => {
+      if (!isConnected || isSubmitLoading || !onPasteFiles || getIsElectron()) return false;
 
-    const files = Array.from(clipboardData?.files ?? []).filter((file) => !isRasterImageFile(file));
-    if (files.length === 0) return false;
+      const files = Array.from(clipboardData?.files ?? []).filter(
+        (file) => !isRasterImageFile(file),
+      );
+      if (files.length === 0) return false;
 
-    onPasteFiles(files);
-    return true;
-  });
+      onPasteFiles(files);
+      return true;
+    };
+  }, [isConnected, isSubmitLoading, onPasteFiles]);
 
   useEffect(() => {
     if (!isWeb) return;
@@ -576,7 +581,7 @@ function usePasteEffect(args: PasteEffectArgs): void {
       if (disabled || isDictating || isRealtimeVoiceForCurrentAgent) return;
 
       const imageFiles = collectImageFilesFromClipboardData(event.clipboardData);
-      const didPasteFiles = pasteFiles(event.clipboardData);
+      const didPasteFiles = pasteFiles.current(event.clipboardData);
       if (didPasteFiles) event.preventDefault();
 
       if (imageFiles.length === 0) {
