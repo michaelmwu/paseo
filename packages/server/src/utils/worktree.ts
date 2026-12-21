@@ -3191,11 +3191,30 @@ async function ensureLocalBranch({
   branchName,
   remoteRef,
 }: EnsureLocalBranchInput): Promise<void> {
-  if (await localBranchExists(cwd, branchName)) {
-    return;
-  }
   if (remoteRef) {
     await refreshRemoteBaseRef(cwd, remoteRef);
+    const localTip = await readLocalBranchTip(cwd, branchName);
+    if (localTip) {
+      const { stdout } = await runGitCommand(
+        ["rev-parse", "--verify", "--end-of-options", `${remoteRef}^{commit}`],
+        { cwd, envOverlay: READ_ONLY_GIT_ENV },
+      );
+      if (localTip !== stdout.trim()) {
+        throw new Error(
+          `Local branch "${branchName}" points to a different commit than "${remoteRef}". Choose a new branch name to start from the remote branch.`,
+        );
+      }
+      const { stdout: upstream } = await runGitCommand(
+        ["for-each-ref", "--format=%(upstream)", `refs/heads/${branchName}`],
+        { cwd, envOverlay: READ_ONLY_GIT_ENV },
+      );
+      if (upstream.trim() && upstream.trim() !== remoteRef) {
+        throw new Error(
+          `Local branch "${branchName}" tracks "${upstream.trim()}" instead of "${remoteRef}". Choose a new branch name to start from the selected remote branch.`,
+        );
+      }
+      return;
+    }
     try {
       await runGitCommand(["branch", "--track", branchName, remoteRef], {
         cwd,
@@ -3210,6 +3229,9 @@ async function ensureLocalBranch({
         throw error;
       await runGitCommand(["branch", "--no-track", branchName, remoteRef], { cwd });
     }
+    return;
+  }
+  if (await localBranchExists(cwd, branchName)) {
     return;
   }
   try {

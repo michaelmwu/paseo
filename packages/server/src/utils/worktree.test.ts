@@ -722,6 +722,51 @@ process.exitCode = 1;`,
       expect(git(["config", "--get-all", "remote.origin.fetch"], repoDir)).toBe(fetchRefspecs);
     });
 
+    it("rejects a checkout when a local branch differs from the selected remote branch", async () => {
+      const remoteTip = pushPastCachedRemoteRef("company");
+      const localTip = git(["rev-parse", "refs/heads/main"], repoDir);
+      const remoteRef = "refs/remotes/company/main";
+
+      await expect(
+        createLegacyWorktreeForTest({
+          cwd: repoDir,
+          source: { kind: "checkout-branch", branchName: "main", remoteRef },
+          worktreeSlug: "from-selected-remote",
+          paseoHome,
+        }),
+      ).rejects.toThrow(
+        'Local branch "main" points to a different commit than "refs/remotes/company/main"',
+      );
+      expect(git(["rev-parse", "refs/heads/main"], repoDir)).toBe(localTip);
+      expect(git(["rev-parse", remoteRef], repoDir)).toBe(remoteTip);
+    });
+
+    it("rejects a checkout when a local branch tracks a different remote at the same commit", async () => {
+      const remoteDir = join(tempDir, "remote.git");
+      git(["clone", "--bare", "-q", repoDir, remoteDir], tempDir);
+      git(["remote", "add", "origin", remoteDir], repoDir);
+      git(["fetch", "-q", "origin"], repoDir);
+      git(["branch", "--set-upstream-to", "origin/main", "main"], repoDir);
+      git(["remote", "add", "company", remoteDir], repoDir);
+      git(["fetch", "-q", "company"], repoDir);
+
+      await expect(
+        createLegacyWorktreeForTest({
+          cwd: repoDir,
+          source: {
+            kind: "checkout-branch",
+            branchName: "main",
+            remoteRef: "refs/remotes/company/main",
+          },
+          worktreeSlug: "from-selected-remote",
+          paseoHome,
+        }),
+      ).rejects.toThrow('Local branch "main" tracks "refs/remotes/origin/main"');
+      expect(git(["rev-parse", "--symbolic-full-name", "main@{upstream}"], repoDir)).toBe(
+        "refs/remotes/origin/main",
+      );
+    });
+
     it("refreshes a base on a remote other than origin", async () => {
       const remoteTip = pushPastCachedRemoteRef("team/upstream");
 
