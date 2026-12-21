@@ -517,6 +517,7 @@ describe("runWorktreeAutoTerminals", () => {
       branchName: "feature-runtime-env",
       scriptName: "compose",
       runtimeStore,
+      projectConfigStore: createTestProjectConfigStore(),
       terminalManager: createStubTerminalManager(createTerminalCalls, terminalRecords),
       workspaceRuntimeEnvironment: { ensure },
     });
@@ -578,6 +579,7 @@ describe("runWorktreeAutoTerminals", () => {
       branchName: "feature-legacy-service-ports",
       scriptName: "compose",
       runtimeStore,
+      projectConfigStore: createTestProjectConfigStore(),
       terminalManager: createStubTerminalManager(createTerminalCalls),
       workspaceRuntimeEnvironment,
     });
@@ -587,6 +589,7 @@ describe("runWorktreeAutoTerminals", () => {
       branchName: "feature-legacy-service-ports",
       scriptName: "api",
       runtimeStore,
+      projectConfigStore: createTestProjectConfigStore(),
       terminalManager: createStubTerminalManager(createTerminalCalls),
       workspaceRuntimeEnvironment,
     });
@@ -635,6 +638,7 @@ describe("runWorktreeAutoTerminals", () => {
         branchName: "feature-service-after-launch",
         scriptName: "api",
         runtimeStore,
+        projectConfigStore: createTestProjectConfigStore(),
         terminalManager: createStubTerminalManager(createTerminalCalls),
         workspaceRuntimeEnvironment,
       }),
@@ -666,6 +670,7 @@ describe("runWorktreeAutoTerminals", () => {
       scriptName: "api",
       suppressedScriptNames: new Set(["dev"]),
       runtimeStore: new WorkspaceScriptRuntimeStore(),
+      projectConfigStore: createTestProjectConfigStore(),
       terminalManager: createStubTerminalManager(createTerminalCalls),
       workspaceRuntimeEnvironment,
     });
@@ -709,6 +714,7 @@ describe("runWorktreeAutoTerminals", () => {
         scriptName: "inspect",
         suppressedScriptNames: new Set(["dev"]),
         runtimeStore: new WorkspaceScriptRuntimeStore(),
+        projectConfigStore: createTestProjectConfigStore(),
         terminalManager: createStubTerminalManager(createTerminalCalls),
         workspaceRuntimeEnvironment,
       });
@@ -793,6 +799,7 @@ describe("runWorktreeAutoTerminals", () => {
             scriptName: "inspect",
             suppressedScriptNames: new Set(["dev"]),
             runtimeStore,
+            projectConfigStore: createTestProjectConfigStore(),
             terminalManager,
             workspaceRuntimeEnvironment,
           }),
@@ -835,6 +842,7 @@ describe("runWorktreeAutoTerminals", () => {
         branchName: "feature-explicit-service-after-launch",
         scriptName: "api",
         runtimeStore: new WorkspaceScriptRuntimeStore(),
+        projectConfigStore: createTestProjectConfigStore(),
         terminalManager: createStubTerminalManager(createTerminalCalls),
         workspaceRuntimeEnvironment,
       }),
@@ -877,6 +885,7 @@ describe("runWorktreeAutoTerminals", () => {
         branchName: "feature-script-block",
         scriptName: "compose",
         runtimeStore: new WorkspaceScriptRuntimeStore(),
+        projectConfigStore: createTestProjectConfigStore(),
         terminalManager: createStubTerminalManager(createTerminalCalls),
         workspaceRuntimeEnvironment: runtimeEnvironment,
       });
@@ -945,6 +954,7 @@ describe("runWorktreeAutoTerminals", () => {
       branchName: null,
       scriptName: "check",
       runtimeStore: new WorkspaceScriptRuntimeStore(),
+      projectConfigStore: createTestProjectConfigStore(),
       terminalManager,
       workspaceRuntimeEnvironment,
     };
