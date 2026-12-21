@@ -177,3 +177,7 @@ paseo host ls --json
 ```bash
 paseo schedule create --every 30m --provider codex --cwd ~/dev/my-app "Check CI status and summarize failures"
 ```
+
+### 转发工作区服务 {#forward-a-workspace-service}
+
+使用 `paseo script forward web --workspace <id> --host <connection>`，即可通过本机 IPv4 环回地址访问正在运行的服务。如果本地的同一端口已被占用，命令会选择一个空闲端口。要指定端口，请传入 `--local-port <port>`。按 Ctrl+C 会停止转发，服务会继续运行。
