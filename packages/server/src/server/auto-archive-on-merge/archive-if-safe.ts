@@ -109,6 +109,10 @@ export async function archiveIfSafe(input: {
       return;
     }
 
+    if (options.isWorkspaceRetained && (await options.isWorkspaceRetained(workspaceId)) !== false) {
+      return;
+    }
+
     const archiveRecordForMerge = (workspaceIdToArchive: string, archivedAt: string) =>
       options.archiveWorkspaceRecord(
         workspaceIdToArchive,
