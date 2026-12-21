@@ -1052,7 +1052,7 @@ interface AgentMetadataPatch {
 }
 
 type SessionEventQueueItem =
-  | ({ kind: "event" } & SessionEvent)
+  | ({ kind: "event"; expectedRunToken?: string } & SessionEvent)
   | { kind: "barrier"; wait: Promise<unknown> };
 
 const MAX_PROVIDER_SUBAGENT_TIMELINE_BATCH = 256;
@@ -5721,13 +5721,13 @@ export class AgentManager {
     this.enqueueSessionQueueItem(agent.id, { kind: "barrier", wait: pendingRun.settledPromise });
 
     // These updates belong to the session independently of the rejected prompt.
-    for (const event of pendingRun.stagedEvents.splice(0)) {
+    for (const { event, delivery } of pendingRun.stagedEvents.splice(0)) {
       if (
         event.type === "mode_changed" ||
         event.type === "permission_requested" ||
         event.type === "permission_resolved"
       ) {
-        this.enqueueSessionEvent(agent.id, event);
+        this.enqueueSessionEvent(agent.id, event, delivery);
       }
     }
   }
