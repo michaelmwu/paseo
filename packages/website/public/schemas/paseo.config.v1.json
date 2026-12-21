@@ -288,6 +288,26 @@
           },
           "additionalProperties": false
         },
+        "loopPresence": {
+          "type": "object",
+          "properties": {
+            "clientIds": {
+              "minItems": 1,
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^cid_[a-z0-9]{8,64}$"
+              }
+            },
+            "readTokenSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          "required": ["clientIds", "readTokenSha256"],
+          "additionalProperties": false
+        },
         "mcpServer": {
           "description": "MCP Server: Paseo's tools over HTTP at /mcp for clients outside Paseo.",
           "type": "object",
