@@ -2,7 +2,6 @@ import { parseHostTarget } from "@getpaseo/protocol/host-target";
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, ipcMain, session as electronSession, type WebContents } from "electron";
 import log from "electron-log/main";
-import { z } from "zod";
 import {
   createBrowserProxyManager,
   type BrowserProxyManager,
@@ -10,26 +9,6 @@ import {
   type BrowserProxyStatusSnapshot,
 } from "./internal/proxy-manager.js";
 import { parseBrowserProxyTarget } from "./internal/target.js";
-
-const forwardId = z.string().min(1).max(255);
-const forwardScope = z.object({ serverId: forwardId, workspaceId: forwardId });
-const forwardEndpoint = z.object({
-  terminalId: forwardId,
-  port: z.number().int().min(1).max(65535),
-});
-const forwardRequest = z.discriminatedUnion("action", [
-  forwardScope.extend({ ...forwardEndpoint.shape, action: z.literal("get") }),
-  forwardScope.extend({ ...forwardEndpoint.shape, action: z.literal("stop") }),
-  forwardScope.extend({
-    ...forwardEndpoint.shape,
-    action: z.literal("start"),
-    target: z.unknown(),
-  }),
-  forwardScope.extend({
-    action: z.literal("prune"),
-    endpoints: z.array(forwardEndpoint).max(4096),
-  }),
-]);
 
 export {
   createBrowserProxyManager,
@@ -132,6 +111,7 @@ export function createElectronBrowserProxyController(): {
       ) {
         throw new Error("Only the Paseo window can manage workspace forwards");
       }
+      const { forwardRequest } = await import("./internal/workspace-forward-request.js");
       const request = forwardRequest.parse(raw);
       const owner = event.sender.id;
       if (!forwardOwners.has(owner)) {

@@ -12,7 +12,7 @@ import {
   socks5ReplyForTunnelCloseReason,
   writeSocks5Reply,
 } from "./socks5.js";
-import { TunnelMuxClient } from "./tunnel-mux.js";
+import type { TunnelMuxClient } from "./tunnel-mux.js";
 import { startLocalForward, type LocalForward } from "./local-forward.js";
 import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
 import { targetsEqual } from "./target.js";
@@ -401,6 +401,10 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     setEntryStatus(entry, nextStatus, null);
 
     const connectTask = (async () => {
+      const { TunnelMuxClient } = await import("./tunnel-mux.js");
+      if (entry.disposed) {
+        throw new Error("Host browser proxy was disposed");
+      }
       const ticket = await deps.requestTicket(entry.serverId);
       if (entry.disposed) {
         throw new Error("Host browser proxy was disposed");
