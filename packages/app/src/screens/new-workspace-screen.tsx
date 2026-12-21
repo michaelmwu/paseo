@@ -2534,11 +2534,24 @@ function useRefPickerQueries(input: {
         throw new Error("Choose a project");
       }
       const connectedClient = withConnectedClient();
-      return connectedClient.getBranchSuggestions({
+      const request = {
         cwd: sourceDirectory,
         query: debouncedSearchQuery || undefined,
         limit: 20,
+      };
+      const [branches, exact] = await Promise.all([
+        connectedClient.getBranchSuggestions(request),
+        connectedClient.getBranchSuggestions({ ...request, refMode: "exact" }).catch(() => null),
+      ]);
+      // Keep the combined local/origin rows and their divergence. Exact suggestions add
+      // other configured remotes, whose identities cannot be inferred from a legacy name.
+      const otherRemotes = (exact?.branchDetails ?? []).flatMap((detail) => {
+        const { remoteName, branchName, name } = detail;
+        if (!remoteName || remoteName === "origin" || !branchName) return [];
+        if (name !== `refs/remotes/${remoteName}/${branchName}`) return [];
+        return [{ ...detail, refName: name }];
       });
+      return { branchDetails: [...normalizeBranchDetails(branches), ...otherRemotes] };
     },
     // Keep the previous result while typing a search query in the same project so rows do not
     // blank out mid-search, without carrying branches across project or host switches.
