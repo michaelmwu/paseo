@@ -1,4 +1,4 @@
-import { en, type TranslationResources } from "./en";
+import { type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -456,7 +456,7 @@ export const zhCN: TranslationResources = {
     deviceCode: "一次性代码",
     waiting: "正在等待你完成登录...",
     succeededTitle: "{{name}} 已登录",
-    succeeded: "此主机上的 Agent 从下一轮开始使用新的登录。",
+    succeeded: "此主机上的智能体将从下一轮开始使用新的登录凭据。",
     failedTitle: "登录失败",
     hostUnavailable: "主机未连接",
     tryAgain: "重试",
@@ -3654,7 +3654,49 @@ export const zhCN: TranslationResources = {
         removeErrorMessage: "无法移除连接",
         timeout: "超时",
       },
-      instructions: en.settings.host.instructions,
+      instructions: {
+        title: "允许来自其他主机的指令",
+        help: "为发送指令的主机设置默认审批策略。你可以为单个工作区设置不同的策略。",
+        trust:
+          "任何能在发送主机上指挥智能体的人都可以使用这项授权。已有的完全访问连接保留当前权限。",
+        offline: "连接到此主机以管理收到的指令。",
+        update: "更新此主机以管理收到的指令。",
+        source: "发送主机",
+        policy: "默认审批策略",
+        workspace: "工作区策略",
+        workspacePolicy: "工作区审批策略",
+        inherit: "使用主机的默认策略",
+        blocked: "阻止指令",
+        chooseWorkspace: "选择工作区",
+        noWorkspaces: "没有活动的工作区",
+        save: "保存指令策略",
+        allWorkspaces: "所有工作区",
+        legacyConversation: "对话授权",
+        summaryTitle: "共享活动摘要",
+        summaryHelp:
+          "允许另一台主机以只读方式查看一个工作区中的智能体状态、轮次结果和需要关注的事项。此授权独立于指令权限。",
+        summaryReader: "读取摘要的主机",
+        summaryChooseReader: "选择主机",
+        summaryWorkspace: "工作区",
+        summaryReaderUnavailable: "{{host}} 必须在线并支持活动摘要。",
+        summaryShare: "共享活动摘要",
+        summaryRefresh: "刷新活动摘要授权",
+        ask: "每次询问",
+        unattended: "允许无人值守",
+        allow: "允许指令",
+        approve: "批准",
+        deny: "拒绝",
+        revoke: "撤销",
+        noSources: "请先在设置中连接另一台主机。",
+        pending: "等待你的批准",
+        sourceOffline: "{{host}} 已离线。请在「设置 → 主机」中重新连接，然后保存此授权。",
+        sourceChecking: "正在检查 {{host}} 是否支持主机指令…",
+        sourceUnsupported:
+          "{{host}} 上的守护进程不支持主机指令。请在 {{host}} 上安装包含此功能的版本，然后重新连接。",
+        loadFailed: "无法加载指令策略。请检查与此主机的连接。",
+        workspacesFailed: "无法加载工作区。请检查与此主机的连接。",
+        changeFailed: "无法更新收到的指令设置。请重试。",
+      },
       pairDevices: {
         rowTitle: "配对设备",
       },
