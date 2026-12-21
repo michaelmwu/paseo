@@ -20,10 +20,8 @@ import {
   filterWorkspacesByLabels,
   resolveActiveLabelFilter,
 } from "@/components/sidebar/sidebar-labels";
-import {
-  filterWorkspacesByProjects,
-  resolveActiveProjectFilters,
-} from "@/components/sidebar/sidebar-project-filter";
+import { filterWorkspacesByProjects } from "@/components/sidebar/sidebar-project-filter";
+import { resolveActiveProjectFilters } from "@/projects/sidebar-project-filter";
 import {
   useSidebarSelectedWorkspace,
   useSidebarWorkspaceHighlightEnabled,
