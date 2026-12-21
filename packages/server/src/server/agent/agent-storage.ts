@@ -478,8 +478,8 @@ export class AgentStorage {
     agentId: string,
     mutate: (existing: StoredAgentRecord | null) => StoredAgentRecord | null,
   ): Promise<void> {
-    const previous = this.waitForPendingWrite(agentId);
-    const next = previous.then(async () => {
+    const pendingWrite = this.waitForPendingWrite(agentId);
+    const next = pendingWrite.then(async () => {
       if (this.deleting.has(agentId)) {
         return undefined;
       }
