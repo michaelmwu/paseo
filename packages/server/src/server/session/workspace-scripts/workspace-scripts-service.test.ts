@@ -12,6 +12,7 @@ import type {
   SessionOutboundMessage,
   StartWorkspaceScriptRequest,
 } from "../../messages.js";
+import type { TerminalSession } from "../../../terminal/terminal.js";
 import type { TerminalManager } from "../../../terminal/terminal-manager.js";
 import type { TunnelTarget } from "@getpaseo/plugin/server";
 import type {
@@ -34,10 +35,8 @@ import {
   createPersistedWorkspaceRecord,
 } from "../../workspace-registry.js";
 
-// The production module reads only WorkspaceRuntimeStore.get,
-// WorkspaceRegistry.get, and forwards the launcher + opaque managers to the injected
-// spawnWorkspaceScript port. The fakes below implement exactly that slice; the service proxy and
-// runtime store are the real in-memory implementations, and spawning is injected so no process runs.
+// The service uses real in-memory runtime state and a terminal fixture for workspace-scoped
+// discovery and stopping. Spawning is injected so no process runs.
 
 const logger = pino({ level: "silent" });
 
@@ -69,12 +68,51 @@ function fakeRuntimeStore() {
   };
 }
 
-const availableTerminalManager = {} as unknown as TerminalManager;
+const availableTerminalManager = {
+  async getTerminals() {
+    return [];
+  },
+} satisfies Pick<TerminalManager, "getTerminals">;
+
+function fakeRunningScriptTerminal(
+  workspace: Pick<PersistedWorkspaceRecord, "cwd" | "workspaceId">,
+  id: string,
+  onStop: () => void,
+) {
+  const terminal = {
+    id,
+    cwd: workspace.cwd,
+    workspaceId: workspace.workspaceId,
+    getExitInfo: () => null,
+  } satisfies Pick<TerminalSession, "id" | "cwd" | "workspaceId" | "getExitInfo">;
+  let running = true;
+
+  return {
+    async getTerminals(cwd, options) {
+      return running &&
+        cwd === workspace.cwd &&
+        (options?.workspaceId === undefined || options.workspaceId === workspace.workspaceId)
+        ? [terminal as TerminalSession]
+        : [];
+    },
+    getTerminal(terminalId) {
+      return running && terminalId === id ? (terminal as TerminalSession) : undefined;
+    },
+    async killTerminalAndWait(terminalId) {
+      expect(terminalId).toBe(id);
+      running = false;
+      onStop();
+    },
+  } satisfies Pick<TerminalManager, "getTerminals" | "getTerminal" | "killTerminalAndWait">;
+}
 
 interface BuildOptions {
   project?: PersistedProjectRecord | null;
   scriptRuntimeStore?: WorkspaceScriptRuntimeStore | null;
-  terminalManager?: TerminalManager | null;
+  terminalManager?: Pick<
+    TerminalManager,
+    "getTerminals" | "getTerminal" | "killTerminalAndWait"
+  > | null;
   tunnelManager?: TunnelManager | null;
   workspace?: PersistedWorkspaceRecord | null;
   spawnThrows?: string;
@@ -99,8 +137,9 @@ function buildService(options: BuildOptions = {}) {
       options.scriptRuntimeStore === undefined
         ? new WorkspaceScriptRuntimeStore()
         : options.scriptRuntimeStore,
-    terminalManager:
-      options.terminalManager === undefined ? availableTerminalManager : options.terminalManager,
+    terminalManager: (options.terminalManager === undefined
+      ? availableTerminalManager
+      : options.terminalManager) as TerminalManager | null,
     tunnelManager: options.tunnelManager ?? null,
     projectConfigStore: createTestProjectConfigStore(),
     workspaceRegistry: fakeWorkspaceRegistry(workspace),
@@ -346,23 +385,20 @@ describe("stop", () => {
     });
     expect(tunnelManager.getExposure(exposureId)).not.toBeNull();
 
-    const terminalManager = {
-      getTerminal: (terminalId: string) => (terminalId === "terminal-1" ? {} : undefined),
-      async killTerminalAndWait(terminalId: string) {
-        expect(terminalId).toBe("terminal-1");
-        runtimeStore.set({
-          workspaceId: "ws-1",
-          scriptName: "web",
-          type: "service",
-          lifecycle: "stopped",
-          terminalId,
-          exitCode: 143,
-          port: null,
-        });
-      },
-    } as unknown as TerminalManager;
+    const workspace = { workspaceId: "ws-1", cwd: dir } as PersistedWorkspaceRecord;
+    const terminalManager = fakeRunningScriptTerminal(workspace, "terminal-1", () => {
+      runtimeStore.set({
+        workspaceId: "ws-1",
+        scriptName: "web",
+        type: "service",
+        lifecycle: "stopped",
+        terminalId: "terminal-1",
+        exitCode: 143,
+        port: null,
+      });
+    });
     const { service } = buildService({
-      workspace: { workspaceId: "ws-1", cwd: dir } as PersistedWorkspaceRecord,
+      workspace,
       scriptRuntimeStore: runtimeStore,
       terminalManager,
       tunnelManager,
@@ -535,19 +571,16 @@ describe("tunnels", () => {
       terminalId: "terminal-dev",
       exitCode: null,
     });
-    const terminalManager = {
-      getTerminal: (terminalId: string) => (terminalId === "terminal-dev" ? {} : undefined),
-      async killTerminalAndWait(terminalId: string) {
-        runtimeStore.set({
-          workspaceId: workspace.workspaceId,
-          scriptName: "dev",
-          type: "service",
-          lifecycle: "stopped",
-          terminalId,
-          exitCode: 143,
-        });
-      },
-    } as unknown as TerminalManager;
+    const terminalManager = fakeRunningScriptTerminal(workspace, "terminal-dev", () => {
+      runtimeStore.set({
+        workspaceId: workspace.workspaceId,
+        scriptName: "dev",
+        type: "service",
+        lifecycle: "stopped",
+        terminalId: "terminal-dev",
+        exitCode: 143,
+      });
+    });
     const { service } = buildService({
       workspace,
       project,
