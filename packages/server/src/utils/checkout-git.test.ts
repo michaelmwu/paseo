@@ -797,6 +797,21 @@ describe("checkout git utilities", () => {
     expect((await getCheckoutStatus(repoDir)).defaultBaseRef).toBe("refs/remotes/origin/origin");
   });
 
+  it("keeps the origin default when the local branch tracks a different remote", async () => {
+    setupRemoteTrackingMain(repoDir, tempDir);
+    execFileSync("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], {
+      cwd: repoDir,
+    });
+    execFileSync("git", ["remote", "add", "upstream", "."], { cwd: repoDir });
+    execFileSync("git", ["update-ref", "refs/remotes/upstream/main", "HEAD"], { cwd: repoDir });
+    execFileSync("git", ["branch", "--set-upstream-to=upstream/main", "main"], { cwd: repoDir });
+
+    expect(await getCheckoutStatus(repoDir)).toMatchObject({
+      upstreamRef: "refs/remotes/upstream/main",
+      defaultBaseRef: "refs/remotes/origin/main",
+    });
+  });
+
   it("uses upstream when multiple non-origin remotes advertise different defaults", async () => {
     for (const [remote, branch] of [
       ["company", "main"],

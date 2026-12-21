@@ -1178,14 +1178,11 @@ test.describe("New workspace flow", () => {
         const openedProject = await openWorktreeComposerForRepo(page, tempRepo.path);
 
         await openStartingRefPicker(page);
-        // Branch suggestions only know about origin, so the upstream the fork actually
-        // tracks gets its own row rather than silently sharing origin's. Two rows reading
-        // "main" is the ambiguity this whole change exists to remove.
         await expectStartingRefRows(page, [
-          "main (upstream), default branch",
           "main, origin branch",
+          "main (upstream), upstream branch",
         ]);
-        await expectPickerSelected(page, "main (upstream)");
+        await expectPickerSelected(page, "main");
         const screenshotPath = testInfo.outputPath("ref-picker-fork.png");
         await captureStartingRefPicker(page, screenshotPath);
         await testInfo.attach("Ref picker: fork tracking upstream/main", {

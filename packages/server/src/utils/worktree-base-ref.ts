@@ -59,7 +59,7 @@ async function defaultRef(
   knownCurrentBranch?: string | null,
 ): Promise<string | null> {
   const origin = s.remoteHeads.get("origin");
-  if (origin) return tracked(s, origin.slice("refs/remotes/origin/".length)) ?? origin;
+  if (origin) return origin;
   if (s.remoteHeads.size === 1) return [...s.remoteHeads.values()][0];
   if (s.remoteHeads.size > 1) {
     const current =
