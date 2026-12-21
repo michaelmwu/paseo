@@ -767,7 +767,16 @@ describe("Phase 3 persistent RegionSlot, LeftSidebar, WorkspaceCenterColumn, and
       expect(firstHeaderTitle).not.toBeNull();
       expect(topScrim!.getBoundingClientRect().height).toBe(16);
       expect(getComputedStyle(topScrim!).pointerEvents).toBe("none");
-      // Resting section header sits completely clear of the top dissolve scrim at scroll y = 0.
+      // Without plugin navigation, the desktop preamble puts the sticky header in the scroll body.
+      let headerCell = firstHeaderTitle!.parentElement;
+      while (
+        headerCell &&
+        headerCell !== listScroll &&
+        getComputedStyle(headerCell).position !== "sticky"
+      ) {
+        headerCell = headerCell.parentElement;
+      }
+      expect(headerCell !== listScroll && listScroll!.contains(headerCell)).toBe(true);
       expect(firstHeaderTitle!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
         topScrim!.getBoundingClientRect().bottom,
       );

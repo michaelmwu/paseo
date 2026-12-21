@@ -357,6 +357,85 @@ afterEach(() => {
 });
 
 describe("archiveIfSafe", () => {
+  test("keeps a workspace retained by a schedule active after merge", async () => {
+    const harness = createHarness();
+    harness.options.isWorkspaceRetained = async (id) => id === "ws-auto-archive";
+    await runArchiveIfSafe(harness);
+    expect(harness.deps.archiveByScope).not.toHaveBeenCalled();
+  });
+
+  describe.each(["fallback", "daemon factory"] as const)("%s retention guard", (archivePath) => {
+    function createRetentionHarness() {
+      const harness = createHarness();
+      const archive = vi.fn(
+        async (): Promise<ArchiveResult> => ({
+          status: "archived",
+          archivedAt: "2026-12-15T00:00:00.000Z",
+          archivedAgentIds: [],
+          archivedWorkspaceIds: ["ws-auto-archive"],
+          removedDirectory: false,
+        }),
+      );
+      const createWorkspaceArchive = vi.fn(() => ({
+        archive,
+        inspect: vi.fn(),
+        archiveSet: vi.fn(),
+      }));
+      if (archivePath === "daemon factory") {
+        harness.options.createWorkspaceArchive = createWorkspaceArchive;
+      }
+      return { ...harness, archive, createWorkspaceArchive };
+    }
+
+    test("checks retention before archiving an eligible workspace", async () => {
+      const harness = createRetentionHarness();
+      const isWorkspaceRetained = vi.fn().mockResolvedValue(false);
+      harness.options.isWorkspaceRetained = isWorkspaceRetained;
+
+      await runArchiveIfSafe(harness);
+
+      const archive =
+        archivePath === "daemon factory" ? harness.archive : harness.deps.archiveByScope;
+      expect(isWorkspaceRetained).toHaveBeenCalledExactlyOnceWith("ws-auto-archive");
+      expect(isWorkspaceRetained).toHaveBeenCalledBefore(archive);
+      expect(archive).toHaveBeenCalledTimes(1);
+      if (archivePath === "daemon factory") {
+        expect(harness.archive).toHaveBeenCalledWith({
+          scope: { kind: "workspace", workspaceId: "ws-auto-archive" },
+          requestId: "auto-archive-on-merge",
+        });
+        expect(harness.deps.archiveByScope).not.toHaveBeenCalled();
+      }
+    });
+
+    test.each([true, new Error("schedule store unavailable")])(
+      "keeps the workspace active when the retention check returns or throws %s",
+      async (retention) => {
+        const harness = createRetentionHarness();
+        const isWorkspaceRetained = vi.fn();
+        if (retention instanceof Error) {
+          isWorkspaceRetained.mockRejectedValue(retention);
+        } else {
+          isWorkspaceRetained.mockResolvedValue(retention);
+        }
+        harness.options.isWorkspaceRetained = isWorkspaceRetained;
+
+        await runArchiveIfSafe(harness);
+
+        expect(isWorkspaceRetained).toHaveBeenCalledExactlyOnceWith("ws-auto-archive");
+        expect(harness.createWorkspaceArchive).not.toHaveBeenCalled();
+        expect(harness.archive).not.toHaveBeenCalled();
+        expect(harness.deps.archiveByScope).not.toHaveBeenCalled();
+        if (retention instanceof Error) {
+          expect(harness.log.warn).toHaveBeenCalledWith(
+            { err: retention, cwd: CWD },
+            "Auto-archive after merge failed",
+          );
+        }
+      },
+    );
+  });
+
   test("denies archive when checkout facts do not establish safety", async () => {
     for (const git of [{ headSha: undefined }, { behindOfOrigin: 1 }, { isDirty: null }]) {
       const harness = createHarness({ snapshot: createSnapshot({ git }) });

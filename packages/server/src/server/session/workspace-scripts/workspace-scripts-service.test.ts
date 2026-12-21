@@ -1,7 +1,7 @@
 import { DaemonConfigStore } from "../../daemon-config-store.js";
 import type { PaseoServicePortAllocation } from "@getpaseo/protocol/paseo-config-schema";
 import { buildServiceTunnelExposureId } from "../../tunnels/index.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import type {
   SessionOutboundMessage,
   StartWorkspaceScriptRequest,
 } from "../../messages.js";
+import type { TerminalSession } from "../../../terminal/terminal.js";
 import type { TerminalManager } from "../../../terminal/terminal-manager.js";
 import type { TunnelTarget } from "@getpaseo/plugin/server";
 import type {
@@ -29,6 +30,13 @@ import type {
 import type { WorkspaceRuntimeStore } from "../../workspace-runtime-store/index.js";
 import { createTestProjectConfigStore } from "../../../test-utils/project-config-store.js";
 import { createWorkspaceScriptsService } from "./workspace-scripts-service.js";
+import {
+  createPersistedProjectRecord,
+  createPersistedWorkspaceRecord,
+} from "../../workspace-registry.js";
+
+// The service uses real in-memory runtime state and a terminal fixture for workspace-scoped
+// discovery and stopping. Spawning is injected so no process runs.
 
 const logger = pino({ level: "silent" });
 
@@ -60,17 +68,59 @@ function fakeRuntimeStore() {
   };
 }
 
-const availableTerminalManager = {} as unknown as TerminalManager;
+const availableTerminalManager = {
+  async getTerminals() {
+    return [];
+  },
+} satisfies Pick<TerminalManager, "getTerminals">;
+
+function fakeRunningScriptTerminal(
+  workspace: Pick<PersistedWorkspaceRecord, "cwd" | "workspaceId">,
+  id: string,
+  onStop: () => void,
+) {
+  const terminal = {
+    id,
+    cwd: workspace.cwd,
+    workspaceId: workspace.workspaceId,
+    getExitInfo: () => null,
+  } satisfies Pick<TerminalSession, "id" | "cwd" | "workspaceId" | "getExitInfo">;
+  let running = true;
+
+  return {
+    async getTerminals(cwd, options) {
+      return running &&
+        cwd === workspace.cwd &&
+        (options?.workspaceId === undefined || options.workspaceId === workspace.workspaceId)
+        ? [terminal as TerminalSession]
+        : [];
+    },
+    getTerminal(terminalId) {
+      return running && terminalId === id ? (terminal as TerminalSession) : undefined;
+    },
+    async killTerminalAndWait(terminalId) {
+      expect(terminalId).toBe(id);
+      running = false;
+      onStop();
+    },
+  } satisfies Pick<TerminalManager, "getTerminals" | "getTerminal" | "killTerminalAndWait">;
+}
 
 interface BuildOptions {
+  project?: PersistedProjectRecord | null;
   scriptRuntimeStore?: WorkspaceScriptRuntimeStore | null;
-  terminalManager?: TerminalManager | null;
+  terminalManager?: Pick<
+    TerminalManager,
+    "getTerminals" | "getTerminal" | "killTerminalAndWait"
+  > | null;
   tunnelManager?: TunnelManager | null;
   workspace?: PersistedWorkspaceRecord | null;
   spawnThrows?: string;
   runtimeStore?: Pick<WorkspaceRuntimeStore, "get">;
   automationError?: Error;
   getGlobalServicePorts?: () => Promise<PaseoServicePortAllocation | undefined>;
+  runWorkspaceOperation?: <T>(workspaceId: string, operation: () => Promise<T>) => Promise<T>;
+  onSpawn?: () => void;
 }
 
 function buildService(options: BuildOptions = {}) {
@@ -87,11 +137,13 @@ function buildService(options: BuildOptions = {}) {
       options.scriptRuntimeStore === undefined
         ? new WorkspaceScriptRuntimeStore()
         : options.scriptRuntimeStore,
-    terminalManager:
-      options.terminalManager === undefined ? availableTerminalManager : options.terminalManager,
+    terminalManager: (options.terminalManager === undefined
+      ? availableTerminalManager
+      : options.terminalManager) as TerminalManager | null,
     tunnelManager: options.tunnelManager ?? null,
     projectConfigStore: createTestProjectConfigStore(),
     workspaceRegistry: fakeWorkspaceRegistry(workspace),
+    projectRegistry: { get: async () => options.project ?? null },
     workspaceRuntimeStore: options.runtimeStore ?? fakeRuntimeStore(),
     getDaemonTcpHost: () => "127.0.0.1",
     resolveScriptHealth: null,
@@ -99,7 +151,9 @@ function buildService(options: BuildOptions = {}) {
     logger,
     emit: (message) => emitted.push(message),
     publishStatusUpdate: (message) => published.push(message),
+    runWorkspaceOperation: options.runWorkspaceOperation,
     async spawnWorkspaceScript(spawnOptions): Promise<WorktreeScriptResult> {
+      options.onSpawn?.();
       spawnCalls.push(spawnOptions);
       if (options.spawnThrows) {
         throw new Error(options.spawnThrows);
@@ -214,6 +268,62 @@ describe("buildSnapshot", () => {
     await service.start({ ...request, workspaceId: workspace.workspaceId });
     expect(spawnCalls[0]?.branchName).toBe(workspace.branch);
   });
+
+  test("excludes project launches when starting sibling worktree scripts", async () => {
+    const projectDirectory = mkdtempSync(join(tmpdir(), "project-launch-config-"));
+    const workspaceDirectory = mkdtempSync(join(tmpdir(), "workspace-legacy-script-"));
+    tempDirs.push(projectDirectory, workspaceDirectory);
+    writeFileSync(
+      join(projectDirectory, "paseo.json"),
+      JSON.stringify({ launches: { dev: { command: "./bin/project-dev" } } }),
+    );
+    writeFileSync(
+      join(workspaceDirectory, "paseo.json"),
+      JSON.stringify({
+        scripts: {
+          dev: { type: "service", command: "./bin/legacy-dev" },
+          api: { type: "service", command: "./bin/api" },
+        },
+      }),
+    );
+    const project = {
+      projectId: "prj-launches",
+      rootPath: projectDirectory,
+      kind: "git",
+      displayName: "app",
+      customName: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      archivedAt: null,
+    } as PersistedProjectRecord;
+    const workspace = {
+      workspaceId: "ws-launches",
+      projectId: project.projectId,
+      cwd: workspaceDirectory,
+    } as PersistedWorkspaceRecord;
+    const { service, spawnCalls, emitted } = buildService({ workspace, project });
+
+    expect(
+      (await service.buildSnapshot(workspace, project)).map((script) => script.scriptName),
+    ).toEqual(["api"]);
+    await service.start({ ...request, workspaceId: workspace.workspaceId, scriptName: "dev" });
+    expect(spawnCalls).toEqual([]);
+    expect(emitted).toContainEqual({
+      type: "start_workspace_script_response",
+      payload: {
+        requestId: request.requestId,
+        workspaceId: workspace.workspaceId,
+        scriptName: "dev",
+        terminalId: null,
+        error:
+          "Script 'dev' is configured as a project launch; use 'paseo launch start dev' instead",
+      },
+    });
+
+    await service.start({ ...request, workspaceId: workspace.workspaceId, scriptName: "api" });
+    expect(spawnCalls).toHaveLength(1);
+    expect(spawnCalls[0]?.suppressedScriptNames).toEqual(new Set(["dev"]));
+  });
 });
 
 describe("emitStatusUpdate", () => {
@@ -275,23 +385,20 @@ describe("stop", () => {
     });
     expect(tunnelManager.getExposure(exposureId)).not.toBeNull();
 
-    const terminalManager = {
-      getTerminal: (terminalId: string) => (terminalId === "terminal-1" ? {} : undefined),
-      async killTerminalAndWait(terminalId: string) {
-        expect(terminalId).toBe("terminal-1");
-        runtimeStore.set({
-          workspaceId: "ws-1",
-          scriptName: "web",
-          type: "service",
-          lifecycle: "stopped",
-          terminalId,
-          exitCode: 143,
-          port: null,
-        });
-      },
-    } as unknown as TerminalManager;
+    const workspace = { workspaceId: "ws-1", cwd: dir } as PersistedWorkspaceRecord;
+    const terminalManager = fakeRunningScriptTerminal(workspace, "terminal-1", () => {
+      runtimeStore.set({
+        workspaceId: "ws-1",
+        scriptName: "web",
+        type: "service",
+        lifecycle: "stopped",
+        terminalId: "terminal-1",
+        exitCode: 143,
+        port: null,
+      });
+    });
     const { service } = buildService({
-      workspace: { workspaceId: "ws-1", cwd: dir } as PersistedWorkspaceRecord,
+      workspace,
       scriptRuntimeStore: runtimeStore,
       terminalManager,
       tunnelManager,
@@ -427,9 +534,156 @@ describe("tunnels", () => {
     ).rejects.toThrow("Service 'web' is not running");
     expect(targets).toEqual([]);
   });
+
+  test("can stop a running legacy service after a project launch supersedes it", async () => {
+    const projectDirectory = mkdtempSync(join(tmpdir(), "project-launch-config-"));
+    const workspaceDirectory = mkdtempSync(join(tmpdir(), "workspace-legacy-script-"));
+    tempDirs.push(projectDirectory, workspaceDirectory);
+    writeFileSync(
+      join(projectDirectory, "paseo.json"),
+      JSON.stringify({ launches: { dev: { command: "./bin/project-dev" } } }),
+    );
+    writeFileSync(
+      join(workspaceDirectory, "paseo.json"),
+      JSON.stringify({ scripts: { dev: { type: "service", command: "./bin/legacy-dev" } } }),
+    );
+    const project = {
+      projectId: "prj-launches",
+      rootPath: projectDirectory,
+      kind: "git",
+      displayName: "app",
+      customName: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      archivedAt: null,
+    } as PersistedProjectRecord;
+    const workspace = {
+      workspaceId: "ws-launches",
+      projectId: project.projectId,
+      cwd: workspaceDirectory,
+    } as PersistedWorkspaceRecord;
+    const runtimeStore = new WorkspaceScriptRuntimeStore();
+    runtimeStore.set({
+      workspaceId: workspace.workspaceId,
+      scriptName: "dev",
+      type: "service",
+      lifecycle: "running",
+      terminalId: "terminal-dev",
+      exitCode: null,
+    });
+    const terminalManager = fakeRunningScriptTerminal(workspace, "terminal-dev", () => {
+      runtimeStore.set({
+        workspaceId: workspace.workspaceId,
+        scriptName: "dev",
+        type: "service",
+        lifecycle: "stopped",
+        terminalId: "terminal-dev",
+        exitCode: 143,
+      });
+    });
+    const { service } = buildService({
+      workspace,
+      project,
+      scriptRuntimeStore: runtimeStore,
+      terminalManager,
+    });
+
+    await expect(
+      service.stop({ workspaceId: workspace.workspaceId, scriptName: "dev" }),
+    ).resolves.toMatchObject({
+      scriptName: "dev",
+      type: "service",
+      lifecycle: "stopped",
+      exitCode: 143,
+      terminalId: "terminal-dev",
+    });
+    expect(await service.buildSnapshot(workspace, project)).toEqual([]);
+  });
 });
 
 describe("start", () => {
+  test.each([
+    {
+      name: "malformed JSON",
+      breakConfig(path: string) {
+        writeFileSync(path, "{");
+      },
+    },
+    {
+      name: "a non-file config",
+      breakConfig(path: string) {
+        rmSync(path);
+        mkdirSync(path);
+      },
+    },
+  ])("rejects script execution after the project config becomes $name", async ({ breakConfig }) => {
+    const projectDirectory = mkdtempSync(join(tmpdir(), "project-launch-config-"));
+    const workspaceDirectory = mkdtempSync(join(tmpdir(), "workspace-legacy-script-"));
+    tempDirs.push(projectDirectory, workspaceDirectory);
+    const configPath = join(projectDirectory, "paseo.json");
+    writeFileSync(
+      configPath,
+      JSON.stringify({ launches: { dev: { command: "./bin/project-dev" } } }),
+    );
+    writeFileSync(
+      join(workspaceDirectory, "paseo.json"),
+      JSON.stringify({ scripts: { dev: { type: "service", command: "./bin/legacy-dev" } } }),
+    );
+    const project = createPersistedProjectRecord({
+      projectId: "prj-config-failure",
+      rootPath: projectDirectory,
+      kind: "git",
+      displayName: "app",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const workspace = createPersistedWorkspaceRecord({
+      workspaceId: "ws-config-failure",
+      projectId: project.projectId,
+      cwd: workspaceDirectory,
+      kind: "worktree",
+      displayName: "feature",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const { service, spawnCalls, emitted } = buildService({ workspace, project });
+    expect(await service.buildSnapshot(workspace, project)).toEqual([]);
+    breakConfig(configPath);
+
+    const input = { workspaceId: workspace.workspaceId, scriptName: "dev" };
+    await expect(service.launch(input)).rejects.toThrow(
+      `Failed to parse paseo.json at ${configPath}`,
+    );
+    await service.start({ ...request, ...input });
+    expect(spawnCalls).toEqual([]);
+    expect(emitted).toContainEqual({
+      type: "start_workspace_script_response",
+      payload: {
+        requestId: request.requestId,
+        ...input,
+        terminalId: null,
+        error: expect.stringContaining(`Failed to parse paseo.json at ${configPath}`),
+      },
+    });
+  });
+
+  test("runs the complete script launch inside the workspace operation lock", async () => {
+    const order: string[] = [];
+    const { service } = buildService({
+      runWorkspaceOperation: async (workspaceId, operation) => {
+        order.push(`lock:${workspaceId}:start`);
+        const result = await operation();
+        order.push(`lock:${workspaceId}:end`);
+        return result;
+      },
+      onSpawn: () => order.push("spawn"),
+    });
+
+    await service.start(request);
+
+    expect(order).toEqual(["lock:ws-1:start", "spawn", "lock:ws-1:end"]);
+  });
+
   test("refuses to start a script while repository automation is blocked", async () => {
     const { service, emitted, spawnCalls } = buildService({
       automationError: new Error(
@@ -488,7 +742,54 @@ describe("start", () => {
     ]);
   });
 
-  test("spawns the script with resolved branch metadata and reports success", async () => {
+  test("directs a same-named legacy service to the project launch instead", async () => {
+    const projectDirectory = mkdtempSync(join(tmpdir(), "project-launch-config-"));
+    const workspaceDirectory = mkdtempSync(join(tmpdir(), "workspace-legacy-script-"));
+    tempDirs.push(projectDirectory, workspaceDirectory);
+    writeFileSync(
+      join(projectDirectory, "paseo.json"),
+      JSON.stringify({ launches: { dev: { command: "./bin/project-dev" } } }),
+    );
+    writeFileSync(
+      join(workspaceDirectory, "paseo.json"),
+      JSON.stringify({ scripts: { dev: { type: "service", command: "./bin/legacy-dev" } } }),
+    );
+    const project = {
+      projectId: "prj-launches",
+      rootPath: projectDirectory,
+      kind: "git",
+      displayName: "app",
+      customName: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      archivedAt: null,
+    } as PersistedProjectRecord;
+    const workspace = {
+      workspaceId: "ws-launches",
+      projectId: project.projectId,
+      cwd: workspaceDirectory,
+    } as PersistedWorkspaceRecord;
+    const { service, emitted, spawnCalls } = buildService({ workspace, project });
+
+    await service.start({ ...request, workspaceId: workspace.workspaceId, scriptName: "dev" });
+
+    expect(spawnCalls).toEqual([]);
+    expect(emitted).toEqual([
+      {
+        type: "start_workspace_script_response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: workspace.workspaceId,
+          scriptName: "dev",
+          terminalId: null,
+          error:
+            "Script 'dev' is configured as a project launch; use 'paseo launch start dev' instead",
+        },
+      },
+    ]);
+  });
+
+  test("spawns the script with resolved git metadata and reports success", async () => {
     const { service, emitted, published, spawnCalls } = buildService();
     await service.start(request);
 

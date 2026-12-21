@@ -93,7 +93,7 @@ describe("worktree base refs", () => {
     expect(await resolveBaseRefInput(repo, "refs/heads/feature")).toBe("refs/heads/feature");
   });
 
-  it("uses configured tracking before origin, and preserves explicit local refs", async () => {
+  it("uses origin HEAD as the default while keeping explicitly named branches", async () => {
     const remote = join(dir, "remote.git");
     git(dir, "clone", "--bare", repo, remote);
     git(repo, "remote", "add", "origin", remote);
@@ -102,14 +102,14 @@ describe("worktree base refs", () => {
     git(repo, "fetch", "upstream");
     git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
     git(repo, "branch", "--set-upstream-to=upstream/main", "main");
-    expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/upstream/main");
+    expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/origin/main");
     expect(await resolveBaseRefInput(repo, "main")).toBe("refs/remotes/upstream/main");
     expect(await resolveBaseRefInput(repo, "origin/main")).toBe("refs/remotes/origin/main");
     expect(await resolveBaseRefInput(repo, "refs/heads/main")).toBe("refs/heads/main");
     git(repo, "checkout", "-b", "feature/unrelated");
-    expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/upstream/main");
+    expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/origin/main");
     git(repo, "checkout", "--detach");
-    expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/upstream/main");
+    expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/origin/main");
   });
 
   it("keeps a local branch whose upstream is a differently named remote branch", async () => {
@@ -214,10 +214,10 @@ describe("worktree base refs", () => {
     const remote = join(dir, "remote.git");
     git(dir, "clone", "--bare", repo, remote);
     git(repo, "remote", "add", "company", remote);
-    git(repo, "fetch", "company");
+    git(repo, "-c", "remote.company.followRemoteHEAD=never", "fetch", "company");
     expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/company/main");
     git(repo, "remote", "add", "origin", remote);
-    git(repo, "fetch", "origin");
+    git(repo, "-c", "remote.origin.followRemoteHEAD=never", "fetch", "origin");
     expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/origin/main");
     git(repo, "branch", "--set-upstream-to=company/main", "main");
     expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/remotes/company/main");

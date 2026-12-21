@@ -1,9 +1,11 @@
+import type { WorkspacePlacement } from "./setup-storage";
 import { useSyncExternalStore } from "react";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { CheckoutWorktree } from "@getpaseo/protocol/messages";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
 import {
   branchNameFromRef,
+  checkoutBranchName,
   DEFAULT_REF_ACTION,
   pickerItemToCheckoutRequest,
   type PickerCheckoutRequest,
@@ -146,8 +148,9 @@ export function refActionOf(input: {
 /** The worktree that has `branchName` checked out. Git keeps a branch in one worktree at a time. */
 export function worktreeHoldingBranch(
   worktrees: readonly CheckoutWorktree[],
-  branchName: string,
+  branchName: string | null,
 ): CheckoutWorktree | undefined {
+  if (branchName === null) return undefined;
   return worktrees.find((worktree) => worktree.branchName === branchName);
 }
 
@@ -178,6 +181,7 @@ const LOCKED_MESSAGE = "The New workspace screen is locked while the workspace i
 export function createNewWorkspaceSetup(
   initial: SetupInputs,
   effects: SetupEffects,
+  placement?: WorkspacePlacement,
 ): NewWorkspaceSetup {
   let state: SetupState = {
     pickerSelection: initialPickerSelectionState,
@@ -187,8 +191,20 @@ export function createNewWorkspaceSetup(
     existingWorktreePath: null,
     refActions: {},
   };
+  const restoresPlacement =
+    placement?.target.serverId === initial.serverId &&
+    (initial.placement.kind === "unset" ||
+      placement.target.projectId === setupTargetOf(initial).projectId);
+  if (restoresPlacement) state = placement.state;
   let inputs = initial;
-  let choiceScope = choiceScopeOf(initial);
+  let choiceScope = restoresPlacement
+    ? choiceScopeOf({
+        serverId: placement.target.serverId,
+        placement: placement.target.projectId
+          ? { kind: "project", id: placement.target.projectId, name: "" }
+          : { kind: "no-project" },
+      })
+    : choiceScopeOf(initial);
   const listeners = new Set<() => void>();
   const update = (patch: Partial<SetupState>) => {
     state = { ...state, ...patch };
@@ -217,7 +233,7 @@ export function createNewWorkspaceSetup(
   /** The worktree a checkout of `item` would collide with, if `item` is a branch one holds. */
   const worktreeHolding = (item: PickerItem): CheckoutWorktree | undefined => {
     if (item.kind !== "branch" || refActionFor(item.kind) !== "checkout") return undefined;
-    return worktreeHoldingBranch(inputs.worktrees, branchNameFromRef(item.refName));
+    return worktreeHoldingBranch(inputs.worktrees, checkoutBranchName(item));
   };
   const chooseRef = (item: PickerItem) => {
     const holder = worktreeHolding(item);
@@ -300,7 +316,18 @@ export function createNewWorkspaceSetup(
       const nextScope = choiceScopeOf(next);
       if (!nextScope) return;
       if (choiceScope && choiceScope !== nextScope) {
-        update({ branch: null, metadata: {}, existingWorktreePath: null });
+        update({
+          branch: null,
+          metadata: {},
+          existingWorktreePath: null,
+          ...(restoresPlacement
+            ? {
+                pickerSelection: initialPickerSelectionState,
+                refActions: {},
+                manualIsolation: null,
+              }
+            : {}),
+        });
       }
       choiceScope = nextScope;
     },

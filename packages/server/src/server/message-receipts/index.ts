@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { MessageDeliveryError, deliveryFailureOutcome } from "./outcome.js";
+import { messageFingerprint } from "./fingerprint.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -8,16 +9,18 @@ const ReceiptSchema = z.object({
   fingerprint: z.string(),
   state: z.enum(["pending", "completed"]),
   agentId: z.string(),
+  failure: z.object({ outcome: z.enum(["not_submitted", "rejected"]) }).optional(),
 });
 interface SendMessageInput {
   agentId: string;
   messageId: string;
   request: unknown;
+  isAccepted?: () => Promise<boolean>;
+  isQueued?: () => Promise<boolean>;
+  onCompleted?: () => Promise<void>;
   /**
    * Delivers the message. It awaits `beforeDispatch` immediately before the provider can receive
-   * the message; a failure before that call proves nothing was submitted and leaves no receipt.
-   * Returning `"queued"` hands delivery ownership to the queue, so no completed receipt is written
-   * until `complete` is called on dispatch.
+   * the message; a failure before that call proves nothing was submitted and records negative evidence.
    */
   send: (beforeDispatch: () => Promise<void>) => Promise<"queued" | void>;
 }
@@ -32,8 +35,14 @@ interface AcceptMessageInput {
 
 /** The identity `send` and `accept` compare a retried request against. */
 export function fingerprintRequest(request: unknown): string {
-  return digest(request);
+  return messageFingerprint(request);
 }
+
+export interface MessageDeliveryStatus {
+  status: "accepted" | "rejected" | "in_flight" | "unknown";
+  failure?: { outcome: "not_submitted" | "rejected"; message: string };
+}
+type MessageDeliveryStatusInput = Omit<SendMessageInput, "send" | "onCompleted">;
 
 /** Owns message delivery receipts; creation is owned by CreationService. */
 export class MessageReceipts {
@@ -41,18 +50,29 @@ export class MessageReceipts {
   constructor(private readonly directory: string) {}
 
   send(input: SendMessageInput): Promise<void> {
-    const key = receiptKey(input);
+    // Preserve the existing on-disk identity and shape across daemon upgrades.
+    const key = messageFingerprint(["send", input.agentId, input.messageId]);
     return this.exclusive(key, () => this.sendOnce(key, input));
   }
 
-  /**
-   * Hands a message to an owner that delivers it later. A delivered message is not handed over
-   * again, and no receipt is written until that owner calls `complete`.
-   */
   accept(input: AcceptMessageInput): Promise<void> {
     const key = receiptKey(input);
     return this.exclusive(key, async () => {
-      if (!(await this.isDelivered(key, digest(input.request)))) await input.admit();
+      const existing = await readReceipt(this.file(key));
+      if (existing && existing.fingerprint !== messageFingerprint(input.request)) {
+        throw new MessageDeliveryError({
+          outcome: "not_submitted",
+          message: "agent_request_key_conflict",
+        });
+      }
+      if (existing?.state === "completed") return;
+      if (existing && !existing.failure) {
+        throw new MessageDeliveryError({
+          outcome: "unknown",
+          message: "agent_request_outcome_unknown",
+        });
+      }
+      await input.admit();
     });
   }
 
@@ -82,34 +102,103 @@ export class MessageReceipts {
     return path.join(this.directory, `${key}.json`);
   }
 
-  private async isDelivered(key: string, fingerprint: string): Promise<boolean> {
-    const existing = await readReceipt(this.file(key));
-    if (!existing) return false;
-    if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
-    if (existing.state === "completed") return true;
-    // A provider may have accepted the message before its receipt was committed.
-    throw new Error("agent_request_outcome_unknown");
+  async getStatus(input: MessageDeliveryStatusInput): Promise<MessageDeliveryStatus> {
+    const key = messageFingerprint(["send", input.agentId, input.messageId]);
+    const existing = await readReceipt(path.join(this.directory, `${key}.json`));
+    if (existing && existing.fingerprint !== messageFingerprint(input.request))
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "agent_request_key_conflict",
+      });
+    if (existing?.state === "completed" || (await input.isAccepted?.()))
+      return { status: "accepted" };
+    if (this.pending.has(key) || (await input.isQueued?.())) return { status: "in_flight" };
+    if (existing?.failure) return this.rejectedStatus(existing.failure);
+    // A completed receipt may replace the acceptance record during this read.
+    const latest = await readReceipt(path.join(this.directory, `${key}.json`));
+    if (latest && latest.fingerprint !== messageFingerprint(input.request))
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "agent_request_key_conflict",
+      });
+    if (latest?.state === "completed") return { status: "accepted" };
+    if (latest?.failure) return this.rejectedStatus(latest.failure);
+    // Absence is not proof of non-delivery: the message may predate durable receipts.
+    return { status: "unknown" };
+  }
+
+  private rejectedStatus(failure: {
+    outcome: "not_submitted" | "rejected";
+  }): MessageDeliveryStatus {
+    return {
+      status: "rejected",
+      failure: {
+        outcome: failure.outcome,
+        message:
+          failure.outcome === "not_submitted"
+            ? "The message was not submitted. You can retry it."
+            : "The provider rejected this message. You can retry it.",
+      },
+    };
   }
 
   private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
-    const file = this.file(key);
-    const fingerprint = digest(input.request);
-    if (await this.isDelivered(key, fingerprint)) return;
+    const file = path.join(this.directory, `${key}.json`);
+    const fingerprint = messageFingerprint(input.request);
+    const existing = await readReceipt(file);
+    if (existing) {
+      if (existing.fingerprint !== fingerprint)
+        throw new MessageDeliveryError({
+          outcome: "not_submitted",
+          message: "agent_request_key_conflict",
+        });
+      if (existing.state === "completed") {
+        await input.onCompleted?.().catch(() => undefined);
+        return;
+      }
+      // A provider may have accepted the message before its receipt was committed.
+      if (await input.isAccepted?.()) {
+        await writeJsonFileAtomic(file, { ...existing, state: "completed" });
+        await input.onCompleted?.().catch(() => undefined);
+        return;
+      }
+      if (!existing.failure)
+        throw new MessageDeliveryError({
+          outcome: "unknown",
+          message: "agent_request_outcome_unknown",
+        });
+    }
     const receipt = { fingerprint, agentId: input.agentId };
     let pending: Promise<void> | null = null;
-    const outcome = await input.send(() => {
-      pending ??= writeJsonFileAtomic(file, { ...receipt, state: "pending" });
-      return pending;
-    });
-    if (outcome !== "queued") {
-      await writeJsonFileAtomic(file, { ...receipt, state: "completed" });
+    try {
+      const outcome = await input.send(() => {
+        pending ??= writeJsonFileAtomic(file, { ...receipt, state: "pending" });
+        return pending.catch((cause) => {
+          throw new MessageDeliveryError({ outcome: "not_submitted", cause });
+        });
+      });
+      if (outcome === "queued") return;
+    } catch (error) {
+      if (!(await input.isAccepted?.())) {
+        const outcome = deliveryFailureOutcome(error, pending ? "unknown" : "not_submitted");
+        if (outcome !== "unknown") {
+          await writeJsonFileAtomic(file, {
+            ...receipt,
+            state: "pending",
+            failure: { outcome },
+          });
+        }
+        throw new MessageDeliveryError({ outcome, cause: error });
+      }
     }
+    await writeJsonFileAtomic(file, { ...receipt, state: "completed" });
+    await input.onCompleted?.().catch(() => undefined);
   }
 }
 
 // Preserve the existing on-disk identity and shape across daemon upgrades.
 function receiptKey(input: { agentId: string; messageId: string }): string {
-  return digest(["send", input.agentId, input.messageId]);
+  return messageFingerprint(["send", input.agentId, input.messageId]);
 }
 
 async function readReceipt(file: string): Promise<z.infer<typeof ReceiptSchema> | null> {
@@ -119,19 +208,4 @@ async function readReceipt(file: string): Promise<z.infer<typeof ReceiptSchema> 
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
   }
-}
-
-function digest(value: unknown): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify(value, (_key, candidate: unknown) => {
-        if (candidate !== null && typeof candidate === "object" && !Array.isArray(candidate)) {
-          return Object.fromEntries(
-            Object.entries(candidate).sort(([a], [b]) => a.localeCompare(b)),
-          );
-        }
-        return candidate;
-      }),
-    )
-    .digest("hex");
 }

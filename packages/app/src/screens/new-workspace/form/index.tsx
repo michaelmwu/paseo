@@ -20,7 +20,7 @@ import { NO_PROJECT_OPTION_ID, type NewWorkspaceProjectChoice } from "../project
 import type { HostProfile } from "@/types/host-connection";
 import { shortenPath } from "@/utils/shorten-path";
 import {
-  branchNameFromRef,
+  checkoutBranchName,
   refListOptions,
   type PickerItem,
   type RefAction,
@@ -81,6 +81,7 @@ export interface NewWorkspaceFormProps {
     projectByOptionId: Map<string, HostProjectListItem>;
     iconDataByProjectViewKey: Map<string, string | null>;
     choice: NewWorkspaceProjectChoice;
+    triggerLabel?: string;
     selectedOptionId: string;
     selectedServerId: string;
     /** COMPAT(workspaceMultiplicity): without it only worktree-capable projects are selectable. */
@@ -89,7 +90,7 @@ export interface NewWorkspaceFormProps {
     onAddProject: () => void;
   };
   host: PickerControl & {
-    allHosts: HostProfile[];
+    allHosts: (Pick<HostProfile, "serverId" | "label"> & { hint?: string })[];
     selectedServerId: string;
     onSelect: (id: string) => void;
     onAddHost: () => void;
@@ -289,7 +290,7 @@ function branchHolderOf(
   worktrees: readonly CheckoutWorktree[],
 ): BranchHolder {
   if (item?.kind !== "branch" || action !== "checkout") return null;
-  const holder = worktreeHoldingBranch(worktrees, branchNameFromRef(item.refName));
+  const holder = worktreeHoldingBranch(worktrees, checkoutBranchName(item));
   if (!holder) return null;
   return holder.containsCwd ? "project-directory" : "worktree";
 }
@@ -381,7 +382,7 @@ function useRefPicker(base: NewWorkspaceFormProps["base"], isPending: boolean) {
       ...trigger,
       icon,
       // A checkout works on the branch itself, so its origin and local rows read the same.
-      value: checksOutBranch ? branchNameFromRef(shown.refName) : base.triggerLabel,
+      value: checksOutBranch ? (checkoutBranchName(shown) ?? shown.refName) : base.triggerLabel,
     },
   };
 }
@@ -413,7 +414,7 @@ function useProjectTrigger(project: NewWorkspaceFormProps["project"]): {
     "no-project": t("newWorkspace.fields.noProject"),
     unset: "Choose project",
   }[choice.kind];
-  return { icon, value };
+  return { icon, value: project.triggerLabel ?? value };
 }
 
 /**
