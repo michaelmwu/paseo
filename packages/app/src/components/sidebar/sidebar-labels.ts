@@ -1,3 +1,4 @@
+import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import type { WorkspaceLabelProjection } from "@/workspace-labels";
 import { workspaceLabelKey } from "@getpaseo/protocol/workspace-labels";
 import { SIDEBAR_UNLABELLED_LABEL_KEY, type SidebarLabelFilter } from "@/stores/sidebar-view-store";

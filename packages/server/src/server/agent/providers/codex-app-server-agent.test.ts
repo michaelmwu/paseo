@@ -8031,7 +8031,7 @@ describe("Codex app-server provider", () => {
             signal: new AbortController().signal,
           },
         }),
-      ).rejects.toThrow(/Codex app-server exited/);
+      ).rejects.toThrow("Codex stopped unexpectedly.");
 
       await appServer.waitForRequest("turn/start");
       appServer.disconnect();
