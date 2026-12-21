@@ -1669,8 +1669,14 @@ test("disabled recovery closes stale active records without resuming sessions", 
       archivedAt: index === 1 ? "2025-01-03T00:00:00.000Z" : null,
     }),
   );
-  for (const record of records) await storage.upsert(record);
+  for (const record of records) {
+    if (record.lastStatus === "closed") {
+      record.lifecycleChangedAt = Date.parse(timestamp);
+    }
+    await storage.upsert(record);
+  }
   let sessionsCreated = 0;
+  const startupStartedAt = Date.now();
   const handle = await createTestPaseoDaemon({
     paseoHomeRoot: root,
     resumeOnStartup: false,
@@ -1680,22 +1686,36 @@ test("disabled recovery closes stale active records without resuming sessions", 
       },
     }),
   });
+  const startupFinishedAt = Date.now();
   const client = new DaemonClient({ url: `ws://127.0.0.1:${handle.port}/ws` });
   try {
-    const expected = records.map((record) =>
-      record.lastStatus === "running" || record.lastStatus === "initializing"
-        ? { ...record, resumeOnStartup: false, lastStatus: "closed" as const }
-        : record,
+    const stored = (await handle.daemon.agentStorage.listAll()).sort((a, b) =>
+      a.id.localeCompare(b.id),
     );
-    expect(
-      (await handle.daemon.agentStorage.listAll()).sort((a, b) => a.id.localeCompare(b.id)),
-    ).toEqual(expected.sort((a, b) => a.id.localeCompare(b.id)));
+    const expected = records
+      .map((record) => {
+        if (record.lastStatus !== "running" && record.lastStatus !== "initializing") {
+          return record;
+        }
+        const lifecycleChangedAt = stored.find(({ id }) => id === record.id)?.lifecycleChangedAt;
+        expect(Number.isInteger(lifecycleChangedAt)).toBe(true);
+        expect(lifecycleChangedAt).toBeGreaterThanOrEqual(startupStartedAt);
+        expect(lifecycleChangedAt).toBeLessThanOrEqual(startupFinishedAt);
+        return {
+          ...record,
+          resumeOnStartup: false,
+          lastStatus: "closed" as const,
+          lifecycleChangedAt,
+        };
+      })
+      .sort((a, b) => a.id.localeCompare(b.id));
+    expect(stored).toStrictEqual(expected);
     // A fresh reader proves the repaired states were written, rather than projected only in memory.
     expect(
       (await new AgentStorage(storagePath, logger).listAll()).sort((a, b) =>
         a.id.localeCompare(b.id),
       ),
-    ).toEqual(expected);
+    ).toStrictEqual(expected);
     expect(handle.daemon.agentManager.listAgents()).toEqual([]);
     expect(sessionsCreated).toBe(0);
     await client.connect();
