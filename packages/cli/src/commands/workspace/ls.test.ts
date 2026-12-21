@@ -183,43 +183,43 @@ describe("workspace ls", () => {
     expect(output).toMatch(/waiting/);
   });
 
-  it("prints No project and managed isolation for projectless workspaces", () => {
-    const projectless = {
-      ...descriptor("done"),
-      id: "wks_1234567890abcdef",
-      projectId: null,
-      projectDisplayName: null,
-      projectRootPath: null,
-      projectKind: null,
-      workspaceKind: "directory" as const,
-      workspaceDirectory: "/tmp/paseo-home/workspaces/wks_1234567890abcdef",
-      name: "No project task",
-    } as WorkspaceDescriptorPayload;
-    const output = render(
-      { type: "list", data: [toWorkspaceRow(projectless)], schema: workspaceSchema },
-      { format: "table", noColor: true },
+  it("prints No project and managed isolation for projectless workspaces", async () => {
+    fetchWorkspaces.mockResolvedValue(
+      page([
+        workspace("wks_1234567890abcdef", {
+          projectId: null,
+          projectDisplayName: null,
+          projectRootPath: null,
+          projectKind: null,
+          workspaceKind: "directory",
+          workspaceDirectory: "/tmp/paseo-home/workspaces/wks_1234567890abcdef",
+          name: "No project task",
+        }),
+      ]),
     );
+
+    const output = await list();
     expect(output).toMatch(/No project/);
-    expect(output).toMatch(/managed/);
+    expect(output).toMatch(/managed +done/);
   });
 
-  it("keeps managed isolation for projectless workspaces after git init reconciles workspaceKind to local_checkout", () => {
-    const initialized = {
-      ...descriptor("done"),
-      id: "wks_1234567890abcdef",
-      projectId: null,
-      projectDisplayName: null,
-      projectRootPath: null,
-      projectKind: null,
-      workspaceKind: "local_checkout" as const,
-      workspaceDirectory: "/tmp/paseo-home/workspaces/wks_1234567890abcdef",
-      name: "Initialized standalone task",
-    } as WorkspaceDescriptorPayload;
-    const output = render(
-      { type: "list", data: [toWorkspaceRow(initialized)], schema: workspaceSchema },
-      { format: "table", noColor: true },
+  it("keeps managed isolation for projectless workspaces after git init reconciles workspaceKind to local_checkout", async () => {
+    fetchWorkspaces.mockResolvedValue(
+      page([
+        workspace("wks_1234567890abcdef", {
+          projectId: null,
+          projectDisplayName: null,
+          projectRootPath: null,
+          projectKind: null,
+          workspaceKind: "local_checkout",
+          workspaceDirectory: "/tmp/paseo-home/workspaces/wks_1234567890abcdef",
+          name: "Initialized standalone task",
+        }),
+      ]),
     );
+
+    const output = await list();
     expect(output).toMatch(/No project/);
-    expect(output).toMatch(/managed/);
+    expect(output).toMatch(/managed +done/);
   });
 });
