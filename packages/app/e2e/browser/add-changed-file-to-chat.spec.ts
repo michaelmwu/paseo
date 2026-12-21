@@ -3,6 +3,7 @@ import path from "node:path";
 import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
 import { expectComposerDraft, submitMessage } from "../support/helpers/composer";
 import { expectAgentIdle } from "../support/helpers/agent-stream";
+import { expectAgentTabActive } from "../support/helpers/launcher";
 import { test, expect, type Page } from "../support/fixtures";
 import { seedMockAgentWorkspace, openAgentRoute } from "../support/helpers/mock-agent";
 import { openChangesPanel, openChangesTreePanel } from "../support/helpers/workspace-tabs";
@@ -83,16 +84,30 @@ test("keeps a file added from Changes when an earlier send fails", async ({ page
     await workspace.client.checkoutRefresh(workspace.cwd);
     await openAgentRoute(page, workspace);
     await expectAgentIdle(page);
-    await submitMessage(page, "Send this first.");
-    await gate.waitForRequest();
+    const firstMessage = "Send this first.";
+    await submitMessage(page, firstMessage);
+    expect(await gate.waitForRequest()).toMatchObject({
+      agentId: workspace.agentId,
+      text: firstMessage,
+    });
 
     await addChangedFileToChat(page);
     await expectFollowUpAttachment(page);
 
     gate.accept();
+    const outboxEntry = page
+      .getByRole("button", { name: "Discard saved message", exact: true })
+      .locator("xpath=../..")
+      .filter({ has: page.getByText(firstMessage, { exact: true }) });
     await expect(
-      page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
+      outboxEntry.getByText("Requested mock prompt rejection", { exact: true }),
     ).toBeVisible();
+    await expect(
+      outboxEntry.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expectAgentTabActive(page, workspace.agentId);
     await expectFollowUpAttachment(page);
     await expectComposerDraft(page, "");
   } finally {
