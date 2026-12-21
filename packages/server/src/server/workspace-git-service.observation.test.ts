@@ -864,6 +864,14 @@ describe("WorkspaceGitService metadata watch scoping", () => {
     ]);
     await vi.advanceTimersByTimeAsync(1_000);
     await flushPromises();
+    expect(getCheckoutSnapshotFacts).not.toHaveBeenCalled();
+
+    // Both worktrees resolve their local base to main.
+    repoWatcher?.callback(null, [
+      { path: path.join(GIT_DIR, "refs", "heads", "main"), type: "create" },
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushPromises();
     expect(getCalledCwds(getCheckoutSnapshotFacts).sort()).toEqual([WORKTREE_A, WORKTREE_B].sort());
   });
 
