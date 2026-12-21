@@ -5238,8 +5238,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
       const turnStart = await this.buildTurnStartParams(effectivePrompt, options);
       const turnId = this.createTurnId();
-      const previousAutonomousTurnId =
-        this.activeForegroundTurnId === null ? this.currentTurnId : null;
+      const previousAutonomousTurnId = this.currentTurnId;
       this.activeForegroundTurnId = turnId;
       this.pendingSubmissions = options?.clientMessageId
         ? [{ clientMessageId: options.clientMessageId, text: null }]
