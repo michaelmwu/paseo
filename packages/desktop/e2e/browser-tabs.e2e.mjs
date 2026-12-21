@@ -1302,7 +1302,7 @@ async function runRegression({
   });
 
   await interactiveAnnotateButton.click();
-  await waitForSelectorInstallation(client, browserId);
+  assert(await waitForGuestSelector(client, browserId), "Element selector did not start");
   await clickGuestElement(page, client, browserId, "#selector-target");
   await annotationInput.waitFor({ state: "visible", timeout: 5_000 });
   await page
@@ -1323,7 +1323,7 @@ async function runRegression({
   await annotationInput.waitFor({ state: "hidden", timeout: 5_000 });
 
   await interactiveAnnotateButton.click();
-  await waitForSelectorInstallation(client, browserId);
+  assert(await waitForGuestSelector(client, browserId), "Element selector did not start");
   await clickGuestElement(page, client, browserId, "#disabled-selector-target");
   await annotationInput.waitFor({ state: "visible", timeout: 5_000 });
   await page
