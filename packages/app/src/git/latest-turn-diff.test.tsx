@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { LatestTurnDiff } from "./latest-turn-diff";
 
@@ -73,15 +74,18 @@ test("keeps an explicit Latest turn target through archive and deletion", () => 
       [other.id, other],
     ]),
   );
+  const scopes = createActionScopeStore();
   render(
-    <LatestTurnDiff
-      serverId={serverId}
-      workspaceId={workspaceId}
-      defaultAgentId={selected.id}
-      enabled
-      ignoreWhitespace={false}
-      displayPreferences={preferences}
-    />,
+    <ActionRegistryProvider actions={createActionRegistry({ scopes })} scopes={scopes}>
+      <LatestTurnDiff
+        serverId={serverId}
+        workspaceId={workspaceId}
+        defaultAgentId={selected.id}
+        enabled
+        ignoreWhitespace={false}
+        displayPreferences={preferences}
+      />
+    </ActionRegistryProvider>,
   );
   expect(observeDiff).toHaveBeenCalledExactlyOnceWith({
     cwd: selected.cwd,

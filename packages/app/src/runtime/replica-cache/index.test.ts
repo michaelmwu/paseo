@@ -1761,20 +1761,28 @@ it("restores agent metadata for plugins when the directory cache reopens", async
   expect(restored.checkpoint).toEqual(baseline.checkpoint);
 });
 
-it("restores latest-turn changes and the agent cursor when the directory cache reopens", async () => {
+it("restores canonical latest-turn changes and the agent cursor on reopen", async () => {
   const storage = new MemoryStorage();
   const writer = createCache(storage);
   const latestTurnChanges = {
     turnId: "turn-1",
     before: "a".repeat(40),
     after: "b".repeat(40),
-    checkoutRoot: "/repo/paseo",
   };
   const baseline = directory();
   baseline.agents.set("agent-1", { ...agent(), latestTurnChanges });
   baseline.agents.set("agent-2", { ...agent("agent-2"), latestTurnChanges: undefined });
   commitDirectory(writer, SERVER_ID, baseline);
   await writer.flush();
+
+  const key = `${SERVER_ID}:agent:agent-1`;
+  const row = storage.rows.get(key)!;
+  const payload = JSON.parse(row.payload) as {
+    snapshot: { latestTurnChanges: Record<string, unknown> };
+  };
+  // Older rows may carry an absolute path outside the canonical turn summary.
+  payload.snapshot.latestTurnChanges.checkoutRoot = "/synthetic/checkout";
+  storage.rows.set(key, { ...row, payload: JSON.stringify(payload) });
 
   const restored = await createCache(storage).readDirectory(SERVER_ID);
   expect(restored.agents.get("agent-1")?.latestTurnChanges).toEqual(latestTurnChanges);
