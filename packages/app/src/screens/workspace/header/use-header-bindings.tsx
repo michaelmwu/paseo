@@ -9,6 +9,9 @@ import {
   getWorkspaceScripts,
 } from "@/screens/workspace/workspace-selectors";
 import { useWorkspace } from "@/stores/session-store-hooks";
+import { useSessionStore } from "@/stores/session-store";
+import { useWorkspaceHeaderManagement } from "../workspace-header-management";
+import { canManageWorkspaceLaunches } from "../workspace-launches-capability";
 import { useWorkspaceRef, useWorkspaceScreenModel } from "@/workspace/context";
 import type { WorkspaceHeaderFields } from "./header-fields";
 
@@ -26,12 +29,15 @@ export function useHeaderMenuActions({
   const { commands, dialogs } = useWorkspaceScreenModel();
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const workspaceDirectory = getWorkspaceDirectory(useWorkspace(serverId, workspaceId));
+  const descriptor = useWorkspace(serverId, workspaceId);
+  const workspaceDirectory = getWorkspaceDirectory(descriptor);
+  const management = useWorkspaceHeaderManagement({ workspace: useWorkspaceRef(), descriptor });
   const canImport = Boolean(client && isConnected && workspaceDirectory);
   return useMemo(
     () => ({
       currentBranchName,
       showWorkspaceSetup,
+      management,
       importAgentDisabled: !canImport,
       copyPathDisabled: !workspaceDirectory,
       onOpenImportSheet: dialogs.openImportSheet,
@@ -42,6 +48,7 @@ export function useHeaderMenuActions({
     [
       currentBranchName,
       showWorkspaceSetup,
+      management,
       canImport,
       workspaceDirectory,
       dialogs,
@@ -78,15 +85,34 @@ export function useHeaderScripts(liveTerminalIds: readonly string[]) {
     client,
     serverId,
   });
-  const workspaceScripts = getWorkspaceScripts(useWorkspace(serverId, workspaceId));
+  const descriptor = useWorkspace(serverId, workspaceId);
+  const available = useSessionStore((state) =>
+    canManageWorkspaceLaunches(state.sessions[serverId]?.serverInfo),
+  );
+  const workspaceScripts = getWorkspaceScripts(descriptor);
   return useMemo(
     () => ({
       actions,
+      serverId,
+      workspaceId,
+      launches: available ? (descriptor?.launches ?? []) : [],
+      onScriptTerminalStarted: scripts.recordStartedTerminal,
+      onLaunchTerminalStarted: scripts.recordStartedTerminal,
       scripts: workspaceScripts,
       liveTerminalIds,
       onViewTerminal: scripts.viewTerminal,
       onOpenUrlInBrowserTab: commands.create.browserUrl,
     }),
-    [actions, workspaceScripts, liveTerminalIds, scripts, commands],
+    [
+      actions,
+      workspaceScripts,
+      liveTerminalIds,
+      scripts,
+      commands,
+      available,
+      descriptor,
+      serverId,
+      workspaceId,
+    ],
   );
 }

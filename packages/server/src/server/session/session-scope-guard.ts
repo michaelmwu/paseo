@@ -12,16 +12,33 @@ import { isPathInsideRoot } from "../../utils/path.js";
 
 export type ScheduleScopeTarget =
   | { readonly type: "agent"; readonly agentId: string }
-  | { readonly type: "new-agent"; readonly cwd: string };
+  | {
+      readonly type: "new-agent";
+      readonly cwd: string;
+      readonly workspaceId?: string;
+      readonly agentId?: string;
+    };
 
 /** Converts a protocol/service schedule target into the scope target checked across all RPCs. */
 export function toScheduleScopeTarget(
   target:
     | { readonly type: "agent" | "self"; readonly agentId: string }
-    | { readonly type: "new-agent"; readonly config: { readonly cwd: string } },
+    | {
+        readonly type: "new-agent";
+        readonly config: {
+          readonly cwd: string;
+          readonly workspaceId?: string;
+          readonly agentId?: string;
+        };
+      },
 ): ScheduleScopeTarget {
   return target.type === "new-agent"
-    ? { type: "new-agent", cwd: target.config.cwd }
+    ? {
+        type: "new-agent",
+        cwd: target.config.cwd,
+        ...(target.config.workspaceId ? { workspaceId: target.config.workspaceId } : {}),
+        ...(target.config.agentId ? { agentId: target.config.agentId } : {}),
+      }
     : { type: "agent", agentId: target.agentId };
 }
 
@@ -186,9 +203,17 @@ export function createSessionScopeResolver(deps: SessionScopeResolverDeps): Sess
     return terminal !== undefined && allowsLocationSync(terminal);
   };
   const allowsScheduleTarget = async (target: ScheduleScopeTarget): Promise<boolean> =>
-    target.type === "agent" ? allowsAgentId(target.agentId) : allowsRawPath(target.cwd);
+    target.type === "agent"
+      ? allowsAgentId(target.agentId)
+      : allowsRawPath(target.cwd) &&
+        (!target.workspaceId || allowsWorkspaceId(target.workspaceId)) &&
+        (!target.agentId || (await allowsAgentId(target.agentId)));
   const allowsScheduleTargetSync = (target: ScheduleScopeTarget): boolean =>
-    target.type === "agent" ? allowsAgentIdSync(target.agentId) : allowsRawPath(target.cwd);
+    target.type === "agent"
+      ? allowsAgentIdSync(target.agentId)
+      : allowsRawPath(target.cwd) &&
+        (!target.workspaceId || allowsWorkspaceId(target.workspaceId)) &&
+        (!target.agentId || allowsAgentIdSync(target.agentId));
   return {
     authorization: deps.authorization,
     refresh,
@@ -320,7 +345,13 @@ async function checkScheduleMessage(
   if (!existing || !(await ctx.allowsScheduleTarget(existing))) {
     return deny(`Schedule ${msg.scheduleId} is outside session scope`);
   }
-  if (msg.type === "schedule/update" && msg.newAgentConfig?.cwd) {
+  if (msg.type === "schedule/update" && msg.newAgentConfig) {
+    const { workspaceId, agentId } = msg.newAgentConfig;
+    if (workspaceId && !ctx.allowsWorkspaceId(workspaceId))
+      return deny("Workspace is outside session scope");
+    if (agentId && !(await ctx.allowsAgentId(agentId)))
+      return deny("Agent is outside session scope");
+    if (!msg.newAgentConfig.cwd) return ALLOW;
     return ctx.allowsRawPath(msg.newAgentConfig.cwd)
       ? ALLOW
       : deny(`Path ${msg.newAgentConfig.cwd} is outside session scope`);
@@ -385,6 +416,17 @@ export const INBOUND_SCOPE_CHECKERS: {
   [T in SessionInboundMessage["type"]]: InboundChecker<T>;
 } = {
   "access.status.get.request": "unrestricted",
+  "host.instructions.manage.request": "deny_scoped",
+  "provider.login.start.request": "deny_scoped",
+  "provider.login.complete.request": "deny_scoped",
+  "provider.login.cancel.request": "deny_scoped",
+  "agent.message.get_delivery_status.request": loc,
+  "agent.plan.review.request": loc,
+  "workspace.launch.list.request": loc,
+  "workspace.launch.start.request": loc,
+  "workspace.launch.stop.request": loc,
+  // The handler filters candidates before backfill and ranking.
+  "agent.messages.search.request": "unrestricted",
   "access.policy.set.request": "unrestricted",
   "access.accounts.list.request": "unrestricted",
   "access.account.update.request": "unrestricted",
@@ -805,6 +847,25 @@ const OUTBOUND_FILTERS: {
   [T in SessionOutboundMessage["type"]]: OutboundScopePolicy<T>;
 } = {
   "access.account.avatar.get.response": "unrestricted",
+  "host.instructions.manage.response": () => null,
+  "provider.login.start.response": () => null,
+  "provider.login.complete.response": () => null,
+  "provider.login.cancel.response": () => null,
+  "agent.message.get_delivery_status.response": filterByAgentId,
+  "agent.plan.review.response": filterByAgentId,
+  "workspace.launch.list.response": (msg, ctx) =>
+    ctx.allowsWorkspaceId(msg.payload.workspaceId) ? msg : null,
+  "workspace.launch.start.response": (msg, ctx) =>
+    ctx.allowsWorkspaceId(msg.payload.workspaceId) ? msg : null,
+  "workspace.launch.stop.response": (msg, ctx) =>
+    ctx.allowsWorkspaceId(msg.payload.workspaceId) ? msg : null,
+  "agent.messages.search.response": (msg, ctx) => ({
+    ...msg,
+    payload: {
+      ...msg.payload,
+      results: msg.payload.results.filter((hit) => ctx.allowsAgentIdSync(hit.agentId)),
+    },
+  }),
   "access.account.avatar.set.response": "unrestricted",
   "access.account.revoke.response": "unrestricted",
   "access.account.update.response": "unrestricted",

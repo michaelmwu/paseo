@@ -38,6 +38,10 @@ You can also ask any agent with Paseo tools enabled to manage schedules and hear
 
 The agent chooses the cadence, settings, and prompt from your request and reports back. You can also ask it to pause, run once, update, or delete an existing schedule.
 
+## Resume a Claude chat after a quota reset
+
+When Claude rejects a turn and reports an exact reset time, choose **Resume at reset** in the chat. Paseo schedules one continuation in the same conversation, one minute after the reported reset. You can close the app, and the schedule survives a daemon restart. Use **Cancel** in the chat to withdraw it. If you send a newer message or archive the chat, the continuation is skipped.
+
 ## Create and manage from the CLI
 
 Use [`paseo schedule`](/docs/reference/cli#paseo-schedule) on headless machines and in scripts.
