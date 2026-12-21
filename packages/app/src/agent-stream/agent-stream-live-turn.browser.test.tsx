@@ -1202,7 +1202,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
     expect(harness.getHead()).toEqual(originalHead);
     expect(send).toHaveBeenCalledTimes(1);
     renderFrame(baseProps(agentId, harness.getTail(), harness.getHead(), true));
-    expect(measureRows()).toEqual(frame1);
+    expect(measureRows()).toEqual(frame0);
     expect(container.textContent).not.toContain(text);
     expect(container.textContent).toContain("npm run db:check");
   });
