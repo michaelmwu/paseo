@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { expect, test as baseTest } from "../support/fixtures";
 import { expectAgentIdle } from "../support/helpers/agent-stream";
 import {
@@ -15,6 +16,7 @@ import {
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 
 interface FrameRect {
   top: number;
@@ -859,13 +861,27 @@ test("keeps the first prompt of a new agent in place through authoritative hydra
 test("keeps follow-up activity continuous when turn starts before response", async ({
   page,
   streamingAgent,
-}) => {
+}, testInfo) => {
   const { frames } = await recordDelayedRunningTransition(
     page,
     streamingAgent,
     "turn-before-response",
   );
   expectAtomicIdleToRunningTransition(frames);
+  const prompt = "Second prompt keeps streaming.";
+  await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(1);
+  const historyClient = await connectDaemonClient<
+    Pick<DaemonClient, "connect" | "close" | "fetchAgentTimeline">
+  >({ clientIdPrefix: "follow-up-canonical-history" });
+  try {
+    const history = await historyClient.fetchAgentTimeline(streamingAgent.agentId, { limit: 100 });
+    expect(
+      history.entries.filter(({ item }) => item.type === "user_message" && item.text === prompt),
+    ).toHaveLength(1);
+  } finally {
+    await historyClient.close();
+  }
+  await page.screenshot({ path: testInfo.outputPath("connected-follow-up-acknowledged.png") });
 });
 
 test("keeps a submitted message height stable when its canonical echo arrives", async ({
