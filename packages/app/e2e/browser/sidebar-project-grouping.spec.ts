@@ -849,12 +849,15 @@ test.describe("Sidebar project grouping", () => {
     await openScenario(page, crossHostProject);
     await openProjectsSettings(page, getServerId());
     const projectsList = page.getByTestId("projects-list");
-    const groupedProjectRow = projectsList.getByRole("button", {
+    const editGroupedProject = page.getByRole("button", {
       name: `Edit ${GROUPED_PROJECT_NAME}`,
       exact: true,
     });
+    const groupedProjectRow = projectsList
+      .locator('[data-testid^="project-row-"]')
+      .filter({ has: editGroupedProject });
     await expect(groupedProjectRow.getByText(GROUPED_PROJECT_NAME, { exact: true })).toBeVisible();
-    await expect(groupedProjectRow.getByRole("button")).toHaveCount(0);
+    await expect(groupedProjectRow.getByRole("button")).toHaveCount(1);
     await openProjectSettings(page, GROUPED_PROJECT_NAME);
     await expect(page).toHaveURL(
       buildProjectSettingsRoute(getServerId(), crossHostProject.primaryProjectId),
@@ -891,7 +894,9 @@ test.describe("Sidebar project grouping", () => {
     ).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(buildProjectsSettingsRoute(secondaryHost.serverId));
-    await expect(groupedProjectRow).toBeVisible();
+    await expect(
+      projectsList.getByRole("button", { name: `Edit ${GROUPED_PROJECT_NAME}`, exact: true }),
+    ).toBeVisible();
     await expect(
       projectsList.getByRole("button", { name: "Edit Primary-only project name", exact: true }),
     ).toHaveCount(0);
