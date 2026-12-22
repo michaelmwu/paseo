@@ -269,6 +269,75 @@ Paseo executes `portScript` directly without a shell in the workspace directory,
 
 The executable must print one valid TCP port to stdout. Within the same block, `portScript` takes precedence over `range`. Paseo trusts the returned port even if it is already in use, such as by an existing service you want to attach to.
 
+### Workspace launches
+
+Use `launches` for an existing command that starts a whole development configuration, such as a
+Docker Compose wrapper plus host processes. Scripts, services, and launches are named commands
+in the same **Run** menu. Choose the behavior that matches the command:
+
+| Kind    | Use it for                                                                        |
+| ------- | --------------------------------------------------------------------------------- |
+| Script  | An on-demand command, such as tests or migrations.                                |
+| Service | One long-running service with one assigned HTTP port.                             |
+| Launch  | Your existing dev entrypoint, with terminal output and multiple discovered ports. |
+
+A launch reuses your project’s orchestration:
+
+```json
+{
+  "worktree": {
+    "servicePorts": { "range": "20000-50000", "blockSize": 100 }
+  },
+  "launches": {
+    "dev": { "command": "./bin/dev" },
+    "full": { "command": "./bin/dev --full" }
+  }
+}
+```
+
+The command runs with the selected workspace as its working directory. Do not model this command
+as a `scripts` service: services receive one `$PASEO_PORT`, while launches receive the shared
+`$PASEO_PORT_BASE` through `$PASEO_PORT_END` block. A project launch takes precedence over a
+same-named worktree script; Paseo hides the legacy script and stops it before starting the launch.
+
+Only one launch runs per workspace. **Switch** stops the current launch and starts the selected
+one. **Output** opens its terminal tab, including stdout and stderr. The row shows running,
+stopped, or the last exit code; running does not imply every child service is ready.
+
+Paseo probes the leased block for live TCP listeners. Discovery shows HTTP and raw TCP listeners without publishing either one. This works for
+host listeners and Docker-published ports.
+
+Your command owns Docker, dependencies, and restart policy. Launch commands use Bash on Unix
+and PowerShell on Windows, independent of your interactive shell. The launch stops when that
+command exits. Keep it in the foreground so Paseo can stop it; a bare `docker compose up -d` exits
+immediately and is not a useful launch command.
+
+```bash
+paseo launch ls
+paseo launch start dev
+paseo launch stop dev
+```
+
+To try switching in a scratch project with Node.js, set `launches` in `paseo.json` to:
+
+```json
+{
+  "launches": {
+    "dev": {
+      "command": "node -e \"require('node:http').createServer((req, res) => res.end('dev')).listen(Number(process.env.PASEO_PORT_BASE), '127.0.0.1')\""
+    },
+    "full": {
+      "command": "node -e \"require('node:http').createServer((req, res) => res.end('full')).listen(Number(process.env.PASEO_PORT_BASE), '127.0.0.1')\""
+    }
+  }
+}
+```
+
+Start `dev` from **Run** and open its discovered HTTP link. Switch to `full` and open its link.
+The response changes from `dev` to `full` while the port block stays the same.
+On desktop, opening an HTTP endpoint on a supported remote host previews it in the workspace's
+Paseo browser tab through that host's network.
+
 ### Public tunnels
 
 Every running service listens on its assigned `http://localhost:<port>`. To expose a running service over HTTPS, open the workspace **Scripts** menu, select **Tunnel**, and pick a registered tunnel provider such as Cloudflare Tunnel or Tailscale Funnel. Paseo tears down the tunnel when you stop or restart the service, when the process exits, or when you archive the workspace.

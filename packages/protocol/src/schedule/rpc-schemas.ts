@@ -5,6 +5,7 @@ import {
   ScheduleSummarySchema,
   StoredScheduleSchema,
   ScheduleTargetSchema,
+  ScheduleSessionPolicySchema,
 } from "./types.js";
 
 const ScheduleCreateNewAgentConfigSchema = ScheduleTargetSchema.options[1].shape.config;
@@ -34,6 +35,7 @@ export const ScheduleCreateRequestSchema = z.object({
   maxRuns: z.number().int().positive().optional(),
   expiresAt: z.string().optional(),
   runOnCreate: z.boolean().optional(),
+  quotaResetMessageId: z.guid().optional(),
 });
 
 export const ScheduleListRequestSchema = z.object({
@@ -82,6 +84,9 @@ const ScheduleUpdateNewAgentConfigSchema = z.object({
   model: z.string().trim().min(1).nullable().optional(),
   modeId: z.string().trim().min(1).nullable().optional(),
   thinkingOptionId: z.string().trim().min(1).nullable().optional(),
+  workspaceId: z.string().trim().min(1).nullable().optional(),
+  agentId: z.guid().nullable().optional(),
+  sessionPolicy: ScheduleSessionPolicySchema.optional(),
   archiveOnFinish: z.boolean().optional(),
   isolation: z.enum(["local", "worktree"]).optional(),
   cwd: z.string().trim().min(1).optional(),

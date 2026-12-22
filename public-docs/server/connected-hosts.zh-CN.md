@@ -98,3 +98,9 @@ paseo host update hst_... --connection ssh://dev@buildbox --replace-identity
 在跨机器[编排](/docs/orchestration)中，运行在 daemon A 上的 Agent 可以通过 `list_hosts` 发现互联主机，然后将目标 `serverId` 传给 `create_workspace`、`create_agent`、`send_agent_prompt` 等集群工具（省略 `serverId` 时指向调用方所在的 daemon）。完整支持 `serverId` 的工具列表见 [MCP 工具参考](/docs/reference/mcp)。
 
 在远程主机上创建 Agent 会话时，请显式指定目标工作区、Provider 和模型，不要依赖本地文件系统默认值。对远程 Agent 的订阅会持久化在 daemon A 的 SQLite 数据库中，并在重连和 daemon 重启后自动恢复。
+
+## 自动发现的直连地址 {#learned-direct-connections}
+
+通过中继完成配对后，Paseo 会将 daemon 可用的私有 IPv4 地址保存到同一主机，并尝试直连和中继两种方式。直连仍使用配对时确认的主机身份，并通过加密连接进行身份验证。daemon 切换网络时，应用会更新这些地址。移除中继连接时，通过该连接发现的地址也会一并移除。
+
+可用的直连地址取决于 daemon 监听的网络接口。daemon 仅监听环回地址时，不会报告可用于直连的地址。应用将发现的地址显示为直连地址，因为仅凭地址无法确认它是否来自 Tailscale。若浏览器阻止 HTTPS 页面连接到未加密的 WebSocket 地址，仍可使用中继。

@@ -17,6 +17,9 @@ export const ScheduleCadenceSchema = z.discriminatedUnion("type", [
 ]);
 export type ScheduleCadence = z.infer<typeof ScheduleCadenceSchema>;
 
+export const ScheduleSessionPolicySchema = z.enum(["fresh", "shared-workspace", "shared-agent"]);
+export type ScheduleSessionPolicy = z.infer<typeof ScheduleSessionPolicySchema>;
+
 export const ScheduleTargetSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("agent"),
@@ -30,6 +33,9 @@ export const ScheduleTargetSchema = z.discriminatedUnion("type", [
       modeId: z.string().trim().min(1).optional(),
       model: z.string().trim().min(1).optional(),
       thinkingOptionId: z.string().trim().min(1).optional(),
+      workspaceId: z.string().trim().min(1).optional(),
+      agentId: z.guid().optional(),
+      sessionPolicy: ScheduleSessionPolicySchema.optional(),
       archiveOnFinish: z.boolean().optional(),
       isolation: z.enum(["local", "worktree"]).optional(),
       title: z.string().trim().min(1).nullable().optional(),
@@ -63,6 +69,16 @@ export const StoredScheduleSchema = z.object({
   cadence: ScheduleCadenceSchema,
   target: ScheduleTargetSchema,
   status: ScheduleStatusSchema,
+  retainedSession: z
+    .object({
+      cwd: z.string(),
+      isolation: z.enum(["local", "worktree"]),
+      configKey: z.string(),
+      runtimeKey: z.string().optional(),
+      workspaceId: z.string().nullable(),
+      agentId: z.guid().nullable(),
+    })
+    .optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   nextRunAt: z.string().nullable(),
@@ -71,11 +87,13 @@ export const StoredScheduleSchema = z.object({
   expiresAt: z.string().nullable(),
   maxRuns: z.number().int().positive().nullable(),
   runs: z.array(ScheduleRunSchema),
+  quotaReset: z.object({ messageId: z.guid(), runAt: z.string() }).optional(),
 });
 export type StoredSchedule = z.infer<typeof StoredScheduleSchema>;
 
 export const ScheduleSummarySchema = StoredScheduleSchema.omit({
   runs: true,
+  retainedSession: true,
 });
 export type ScheduleSummary = z.infer<typeof ScheduleSummarySchema>;
 
@@ -94,6 +112,9 @@ export interface UpdateScheduleNewAgentConfig {
   model?: string | null;
   modeId?: string | null;
   thinkingOptionId?: string | null;
+  workspaceId?: string | null;
+  agentId?: string | null;
+  sessionPolicy?: ScheduleSessionPolicy;
   archiveOnFinish?: boolean;
   isolation?: "local" | "worktree";
   cwd?: string;

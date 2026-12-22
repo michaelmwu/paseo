@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { resolveProjectGitIdentity } from "@/projects/local-project-links";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import {
   createSqliteReplicaRowStore,
@@ -1481,7 +1482,7 @@ describe("DirectorySync session readiness", () => {
     },
   );
 
-  it("keeps the accepted baseline when an old connection finishes its workspace request", async () => {
+  it("keeps the old baseline unavailable for link resolution until the new connection syncs", async () => {
     const serverId = "superseded-workspace-baseline";
     const { client, directory } = createDirectory(serverId);
     const store = useSessionStore.getState();
@@ -1492,16 +1493,28 @@ describe("DirectorySync session readiness", () => {
       version: "test",
       features: { workspaceMultiplicity: true, directorySync: true },
     });
-    directory.acceptWorkspaces([normalizeWorkspaceDescriptor(createWorkspaceEntry("retained"))]);
+    const session = () => useSessionStore.getState().sessions[serverId];
+    const initialRelease = client.holdWorkspaceFetch();
+    const initialRefresh = directory.refreshWorkspaces({ subscribe: true });
+    initialRelease({
+      requestId: "initial-snapshot",
+      entries: [createWorkspaceEntry("retained")],
+      emptyProjects: [],
+      pageInfo: { hasMore: false, nextCursor: null, prevCursor: null },
+    });
+    await initialRefresh;
+    expect(session().hasLiveWorkspaceDirectory).toBe(true);
     const release = client.holdWorkspaceFetch();
-    const refresh = directory.refreshWorkspaces();
+    const refresh = directory.refreshWorkspaces({ subscribe: true });
     const rejected = expect(refresh).rejects.toBeInstanceOf(DirectoryRefreshSupersededError);
-    await expect.poll(() => client.fetchWorkspacesCalls).toBe(1);
+    await expect.poll(() => client.fetchWorkspacesCalls).toBe(2);
     directory.connectionChanged({
       client: client as unknown as DaemonClient,
       status: "online",
       source: { clientGeneration: 1, connectionEpoch: 2 },
     });
+    expect(session().hasHydratedWorkspaces).toBe(true);
+    expect(session().hasLiveWorkspaceDirectory).toBe(false);
     release({
       requestId: "old-empty-snapshot",
       entries: [],
@@ -1510,10 +1523,21 @@ describe("DirectorySync session readiness", () => {
       sync: { generation: "g", headSeq: 7, mode: "snapshot", removals: [] },
     });
     await rejected;
-    expect([...useSessionStore.getState().sessions[serverId].workspaces.keys()]).toEqual([
-      "retained",
-    ]);
+    expect([...session().workspaces.keys()]).toEqual(["retained"]);
+    expect(session().hasLiveWorkspaceDirectory).toBe(false);
+    const reconnectRelease = client.holdWorkspaceFetch();
+    const reconnectRefresh = directory.refreshWorkspaces({ subscribe: true });
+    reconnectRelease({
+      requestId: "reconnected-snapshot",
+      entries: [createWorkspaceEntry("created-while-offline")],
+      emptyProjects: [],
+      pageInfo: { hasMore: false, nextCursor: null, prevCursor: null },
+    });
+    await reconnectRefresh;
+    expect([...session().workspaces.keys()]).toEqual(["created-while-offline"]);
+    expect(session().hasLiveWorkspaceDirectory).toBe(true);
     directory.dispose();
+    expect(session().hasLiveWorkspaceDirectory).toBe(false);
   });
 
   it("rejects a session wait on disconnect so the reconnect can refresh", async () => {
@@ -2111,10 +2135,11 @@ describe("DirectorySync workspace labels", () => {
   });
 });
 
-it.each(["before", "during", "before-metadata", "damaged"] as const)(
+it.each(["before", "during", "before-metadata", "before-project-links", "damaged"] as const)(
   "retains unchanged workspaces across route/full demand and restart (cache: %s)",
   async (timing) => {
-    const cacheFirst = timing === "before";
+    const resumesFromCache = timing === "before";
+    const preLinkCache = timing === "before-project-links";
     const damaged = timing === "damaged";
     const serverId = `cache-route-overlap-${timing}`;
     serverIds.add(serverId);
@@ -2142,8 +2167,25 @@ it.each(["before", "during", "before-metadata", "damaged"] as const)(
       archivingAt: null,
       diffStat: null,
       scripts: [],
+      gitRuntime: { remoteUrl: "https://github.com/acme/paseo.git" },
+      project: {
+        projectKey: "remote:github.com/acme/paseo",
+        projectName: "Project P",
+        checkout: {
+          cwd: `/repo/${id}`,
+          isGit: true,
+          currentBranch: "main",
+          remoteUrl: "https://github.com/acme/paseo.git",
+          worktreeRoot: "/repo",
+          isPaseoOwnedWorktree: false,
+          mainRepoRoot: null,
+        },
+      },
     }));
-    const workspaces = workspaceEntries.map(normalizeWorkspaceDescriptor);
+    const workspaces = workspaceEntries.map((entry) =>
+      normalizeWorkspaceDescriptor(preLinkCache ? { ...entry, project: undefined } : entry),
+    );
+    const checkoutFacts = workspaceEntries[0]!.project;
     const cursor = { generation: "g", afterSeq: 7 };
     cache.replaceDirectoryBaseline(serverId, {
       agents: new Map(),
@@ -2154,7 +2196,8 @@ it.each(["before", "during", "before-metadata", "damaged"] as const)(
       checkpoint: { projects: cursor, workspaces: cursor, agents: cursor },
     });
     await cache.flush();
-    if (damaged) {
+    if (preLinkCache || damaged) {
+      const cursors = { projects: cursor, workspaces: cursor, agents: cursor };
       await storage.apply({
         deletes: [],
         upserts: [
@@ -2162,7 +2205,7 @@ it.each(["before", "during", "before-metadata", "damaged"] as const)(
             serverId,
             kind: "checkpoint",
             id: "singleton",
-            payload: JSON.stringify({ projects: cursor, workspaces: cursor, agents: cursor }),
+            payload: JSON.stringify(preLinkCache ? { version: 3, cursors } : cursors),
           },
         ],
       });
@@ -2230,12 +2273,12 @@ it.each(["before", "during", "before-metadata", "damaged"] as const)(
     };
     initializeSession(timing !== "before-metadata");
     directory.connectionChanged(connection);
-    const visibleIds = () =>
-      [...useSessionStore.getState().sessions[serverId].workspaces.keys()].sort();
+    const visibleWorkspaces = () => useSessionStore.getState().sessions[serverId].workspaces;
+    const visibleIds = () => [...visibleWorkspaces().keys()].sort();
     let restarted: DirectorySync | undefined;
     const restartedCache = reopen();
     try {
-      if (cacheFirst) await directory.restoreCachedDirectory();
+      if (resumesFromCache || preLinkCache) await directory.restoreCachedDirectory();
       directory.setAgentRouteDemand(["agent"]);
       if (timing === "before-metadata") {
         await directory.restoreCachedDirectory();
@@ -2246,6 +2289,9 @@ it.each(["before", "during", "before-metadata", "damaged"] as const)(
       directory.setDemand({}, true);
       await directory.restoreCachedDirectory();
       expect(visibleIds()).toEqual(damaged ? [] : ["A", "B"]);
+      if (preLinkCache) {
+        expect(visibleWorkspaces().get("A")?.project).toBeUndefined();
+      }
 
       releaseProjects(projectResult);
       releaseAgents({
@@ -2255,13 +2301,14 @@ it.each(["before", "during", "before-metadata", "damaged"] as const)(
         sync: {
           generation: "g",
           headSeq: 7,
-          mode: cacheFirst ? "changes" : "snapshot",
+          mode: resumesFromCache ? "changes" : "snapshot",
           removals: [],
         },
       });
       await directory.refreshDemand();
-      expect(client.lastProjectOptions).toEqual({ sync: cacheFirst ? cursor : {} });
-      expect(client.workspaceSyncRequests).toEqual(cacheFirst ? [cursor] : [{}, {}]);
+      expect(visibleWorkspaces().get("A")?.project).toEqual(checkoutFacts);
+      expect(client.lastProjectOptions).toEqual({ sync: resumesFromCache ? cursor : {} });
+      expect(client.workspaceSyncRequests).toEqual(resumesFromCache ? [cursor] : [{}, {}]);
       expect.soft(visibleIds(), "after overlapping refresh").toEqual(["A", "B"]);
       await cache.flush();
       expect([...(await cache.readDirectory(serverId)).workspaces.keys()].sort()).toEqual([
@@ -2276,13 +2323,22 @@ it.each(["before", "during", "before-metadata", "damaged"] as const)(
       restartedCache.setHosts([serverId]);
       const persisted = await restartedCache.readDirectory(serverId);
       expect(persisted.checkpoint?.workspaces).toEqual(cursor);
+      expect(persisted.workspaces.get("A")?.project).toEqual(checkoutFacts);
+      expect(
+        resolveProjectGitIdentity({ project, workspaces: persisted.workspaces.values() }),
+      ).toMatchObject({
+        repository: "github.com/acme/paseo",
+        subdirectory: "",
+      });
       expect
         .soft([...persisted.workspaces.keys()].sort(), "persisted baseline")
         .toEqual(["A", "B"]);
       initializeSession();
       restarted = new DirectorySync(serverId, callbacks, restartedCache);
       restarted.connectionChanged(connection);
+      if (preLinkCache) await restarted.restoreCachedDirectory();
       await restarted.refreshAll();
+      if (preLinkCache) expect(client.workspaceSyncRequests.at(-1)).toEqual(cursor);
       expect.soft(visibleIds(), "after restart and refresh").toEqual(["A", "B"]);
       const beforeUpdate = visibleIds();
       client.emit({

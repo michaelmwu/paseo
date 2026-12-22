@@ -36,6 +36,10 @@ You can also ask any agent with Paseo tools enabled to manage schedules and hear
 - "Check the release build every 5 minutes until it passes, and fix the cause if it fails."
 - "Keep working on this refactor. Wake yourself every 20 minutes and continue where you left off."
 
+## Resume a Claude chat after a quota reset
+
+When Claude rejects a turn and reports an exact reset time, choose **Resume at reset** in the chat. Paseo schedules one continuation in the same conversation, one minute after the reported reset. You can close the app, and the schedule survives a daemon restart. Use **Cancel** in the chat to withdraw it. If you send a newer message or archive the chat, the continuation is skipped.
+
 The agent chooses the cadence, settings, and prompt from your request and reports back. You can also ask it to pause, run once, update, or delete an existing schedule.
 
 ## Create and manage from the CLI
