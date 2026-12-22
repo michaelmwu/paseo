@@ -254,6 +254,47 @@ test.describe("Composer attachments", () => {
     });
   });
 
+  test("file paste waits for the current upload to settle", async ({ page, withWorkspace }) => {
+    const upload = await controlFileUploadCompletion(page);
+    const workspace = await withWorkspace({ prefix: "paste-after-upload-" });
+    await workspace.navigateTo();
+    await clickNewChat(page);
+    await expectComposerVisible(page);
+
+    const file = {
+      name: "notes.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# Clipboard notes"),
+    };
+    const pending = page.getByTestId("composer-pending-file-attachment");
+    const persisted = page.getByTestId("composer-file-attachment-pill");
+
+    upload.hold();
+    await dropFileOnComposer(page, TEST_JSON);
+    await upload.waitForUpload();
+    await expect(pending).toContainText(TEST_JSON.name);
+    expect(await pasteFilesIntoComposer(page, [file])).toBe(false);
+    await expect(pending).toHaveCount(1);
+    await expect(persisted).toHaveCount(0);
+    await expectComposerDraft(page, "");
+
+    upload.complete();
+    await expect(pending).toHaveCount(0);
+    await expect(persisted).toContainText(TEST_JSON.name);
+
+    upload.hold();
+    expect(await pasteFilesIntoComposer(page, [file])).toBe(true);
+    await upload.waitForUpload();
+    await expect(pending).toContainText(file.name);
+    await expect(persisted).toHaveCount(1);
+    upload.complete();
+
+    await expect(pending).toHaveCount(0);
+    await expect(page.getByText(file.name, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: file.name, exact: true })).toBeVisible();
+    await expectComposerDraft(page, "");
+  });
+
   test("dropped JSON file renders as a file attachment in New Workspace", async ({ page }) => {
     test.setTimeout(120_000);
     const workspace = await seedWorkspace({ repoPrefix: "attach-drop-new-workspace-" });

@@ -1,3 +1,6 @@
+import { buildMenuRepositoryUrl } from "@/git/forge-url";
+import { openForgeUrl } from "@/git/open-forge-url";
+import { useWorkspace } from "@/stores/session-store-hooks";
 import { memo, useCallback, useMemo, useState, type Ref } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
@@ -7,6 +10,7 @@ import CircleAlert from "lucide-react-native/icons/circle-alert";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleX from "lucide-react-native/icons/circle-x";
 import ExternalLink from "lucide-react-native/icons/external-link";
+import Link2 from "lucide-react-native/icons/link-2";
 import Settings from "lucide-react-native/icons/settings";
 import Trash2 from "lucide-react-native/icons/trash";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
@@ -24,6 +28,11 @@ import {
   sidebarGroupStyles,
 } from "@/components/sidebar/sidebar-group-header";
 import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
+import { useSidebarRevealRow } from "@/components/sidebar/sidebar-list-scroll";
+import {
+  useOpenSidebarProjectLinks,
+  useSidebarProjectLinks,
+} from "@/components/sidebar/sidebar-project-links";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
@@ -59,6 +68,7 @@ import { resolveNoProjectCreateServerId } from "./projection";
 import type { CreateTarget, Fold, Header, Mark, ProjectHeaderMenu } from "./types";
 
 const ThemedExternalLink = withUnistyles(ExternalLink);
+const ThemedLink2 = withUnistyles(Link2);
 const ThemedTrash2 = withUnistyles(Trash2);
 const ThemedSettings = withUnistyles(Settings);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
@@ -93,6 +103,7 @@ const waitingGroupIconProps = densityIconProps("sm", (theme) => ({
 
 const trash2LeadingIcon = <ThemedTrash2 size={14} uniProps={foregroundMutedColorMapping} />;
 const settingsLeadingIcon = <ThemedSettings size={14} uniProps={foregroundMutedColorMapping} />;
+const projectLinksLeadingIcon = <ThemedLink2 size={14} uniProps={foregroundMutedColorMapping} />;
 const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
@@ -277,12 +288,15 @@ function GroupHeaderWithMenu({
   isDragging: boolean;
   dragHandleProps?: DraggableListDragHandleProps;
 }) {
+  const revealRow = useSidebarRevealRow(
+    `project:${menu.viewKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const localDaemonServerId = useLocalDaemonServerId();
   const projectPath = resolveProjectLocalPath(menu, localDaemonServerId);
-  const settingsTarget = menu.hosts[0] ?? null;
   const { isRemoving, removeProject } = useRemoveProject({
     displayName: menu.projectName,
     hosts: menu.hosts,
@@ -345,7 +359,7 @@ function GroupHeaderWithMenu({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        {...revealRow}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -377,8 +391,9 @@ function GroupHeaderWithMenu({
         testID={`sidebar-project-context-menu-${menu.viewKey}`}
       >
         <ProjectMenuItems
+          project={menu}
           projectViewKey={menu.viewKey}
-          settingsTarget={settingsTarget}
+          projectHosts={menu.hosts}
           projectPath={projectPath}
           onRemoveProject={removeProject}
           removeProjectStatus={isRemoving ? "pending" : "idle"}
@@ -623,14 +638,16 @@ function StatusBucketIcon({ bucket }: { bucket: StatusBucket }) {
 }
 
 function ProjectMenuItems({
+  project,
   projectViewKey,
-  settingsTarget,
+  projectHosts,
   projectPath,
   onRemoveProject,
   removeProjectStatus,
 }: {
+  project: ProjectHeaderMenu;
   projectViewKey: string;
-  settingsTarget: { serverId: string; projectId: string } | null;
+  projectHosts: ProjectHeaderMenu["hosts"];
   projectPath: string;
   onRemoveProject: () => void;
   removeProjectStatus: "idle" | "pending" | "success";
@@ -638,6 +655,30 @@ function ProjectMenuItems({
   const { t } = useTranslation();
   const toast = useToast();
   const localDaemonServerId = useLocalDaemonServerId();
+  const placement = project.repositoryPlacement;
+  const workspace = useWorkspace(placement?.serverId ?? null, placement?.workspaceId ?? null);
+  const projectKey = project.projectKey;
+  const repositoryUrl =
+    project.projectKind === "git"
+      ? (buildMenuRepositoryUrl({
+          forge: workspace?.forge,
+          forgeWeb: workspace?.forgeWeb,
+          remoteUrl: workspace?.gitRuntime?.remoteUrl,
+        }) ??
+        (projectKey && /^remote:[a-z0-9.-]+\//iu.test(projectKey)
+          ? buildMenuRepositoryUrl({ remoteUrl: `https://${projectKey.slice("remote:".length)}` })
+          : null))
+      : null;
+  const handleOpenRepository = useCallback(() => {
+    void openForgeUrl(repositoryUrl);
+  }, [repositoryUrl]);
+  const settingsTarget = projectHosts[0];
+  const openProjectLinks = useOpenSidebarProjectLinks();
+  const { suggestions, links } = useSidebarProjectLinks(projectHosts);
+  const hasMatch = suggestions.length > 0;
+  const handleOpenProjectLinks = useCallback(() => {
+    openProjectLinks?.(projectHosts);
+  }, [openProjectLinks, projectHosts]);
   const handleOpenProjectSettings = useCallback(() => {
     if (!settingsTarget) return;
     router.navigate(buildProjectSettingsRoute(settingsTarget.serverId, settingsTarget.projectId));
@@ -663,6 +704,28 @@ function ProjectMenuItems({
           onSelect={handleOpenProjectSettings}
         >
           {t("sidebar.project.actions.openSettings")}
+        </ContextMenuItem>
+      ) : null}
+      {hasMatch || links.length > 0 ? (
+        <ContextMenuItem
+          testID={`sidebar-project-menu-project-links-${projectViewKey}`}
+          leading={projectLinksLeadingIcon}
+          onSelect={handleOpenProjectLinks}
+        >
+          {t(
+            hasMatch
+              ? "settings.projectLinks.entry.linkAction"
+              : "settings.projectLinks.entry.manageAction",
+          )}
+        </ContextMenuItem>
+      ) : null}
+      {repositoryUrl ? (
+        <ContextMenuItem
+          testID={`sidebar-project-menu-open-repository-${projectViewKey}`}
+          leading={openInNewWindowLeadingIcon}
+          onSelect={handleOpenRepository}
+        >
+          {t("common.openRepository")}
         </ContextMenuItem>
       ) : null}
       {canOpenInNewWindow ? (

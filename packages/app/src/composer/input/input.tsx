@@ -26,7 +26,6 @@ import {
   useRef,
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useImperativeHandle,
   useMemo,
@@ -555,20 +554,30 @@ function usePasteEffect(args: PasteEffectArgs): void {
     onPasteFiles,
   } = args;
 
-  const pasteFiles = useEffectEvent((clipboardData: DataTransfer | null) => {
-    if (!isConnected || isSubmitLoading || !onPasteFiles || getIsElectron()) return false;
-
-    const files = Array.from(clipboardData?.files ?? []).filter((file) => !isRasterImageFile(file));
-    if (files.length === 0) return false;
-
-    onPasteFiles(files);
-    return true;
-  });
+  const filePasteState = useRef({ isSubmitLoading, onPasteFiles });
+  useLayoutEffect(() => {
+    filePasteState.current = { isSubmitLoading, onPasteFiles };
+  }, [isSubmitLoading, onPasteFiles]);
 
   useEffect(() => {
     if (!isWeb) return;
 
     if (!textarea) return;
+
+    const pasteFiles = (clipboardData: DataTransfer | null) => {
+      const { isSubmitLoading: currentSubmitLoading, onPasteFiles: currentOnPasteFiles } =
+        filePasteState.current;
+      if (!isConnected || currentSubmitLoading || !currentOnPasteFiles || getIsElectron())
+        return false;
+
+      const files = Array.from(clipboardData?.files ?? []).filter(
+        (file) => !isRasterImageFile(file),
+      );
+      if (files.length === 0) return false;
+
+      currentOnPasteFiles(files);
+      return true;
+    };
 
     let disposed = false;
     const handlePaste = (event: ClipboardEvent) => {
@@ -1093,7 +1102,7 @@ interface SendMessageContext {
   exitFullscreen: () => void;
 }
 
-function sendMessageImpl(ctx: SendMessageContext): void {
+function sendMessageImpl(ctx: SendMessageContext, sendNow?: true): void {
   const trimmed = ctx.value.trim();
   if (
     !trimmed &&
@@ -1109,6 +1118,7 @@ function sendMessageImpl(ctx: SendMessageContext): void {
     attachments: ctx.attachments,
     cwd: ctx.cwd,
     forceSend: ctx.isAgentRunning || undefined,
+    ...(sendNow ? { sendNow } : {}),
   });
   // When the host preserves and locks the composer (e.g. new-workspace creation),
   // the text stays put — collapsing the height would clip it. Keep it grown.
@@ -1863,35 +1873,41 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       resetComposerHeight?.();
     }, [resetComposerHeight]);
 
-    const handleSendMessage = useCallback(() => {
-      const liveValue = textInputRef.current?.getText() ?? valueRef.current;
-      if (!preserveHeightOnSubmit) {
-        updateLiveTextPresence("");
-      }
-      sendMessageImpl({
-        value: liveValue,
-        attachments,
-        hasExternalContent,
+    const handleSendMessage = useCallback(
+      (sendNow?: true) => {
+        const liveValue = textInputRef.current?.getText() ?? valueRef.current;
+        if (!preserveHeightOnSubmit) {
+          updateLiveTextPresence("");
+        }
+        sendMessageImpl(
+          {
+            value: liveValue,
+            attachments,
+            hasExternalContent,
+            allowEmptySubmit,
+            cwd,
+            isAgentRunning,
+            onSubmit,
+            onMinimizeHeight: minimizeInputHeight,
+            preserveHeightOnSubmit,
+            exitFullscreen,
+          },
+          sendNow,
+        );
+      },
+      [
         allowEmptySubmit,
+        attachments,
         cwd,
-        isAgentRunning,
         onSubmit,
-        onMinimizeHeight: minimizeInputHeight,
+        isAgentRunning,
+        hasExternalContent,
+        minimizeInputHeight,
         preserveHeightOnSubmit,
+        updateLiveTextPresence,
         exitFullscreen,
-      });
-    }, [
-      allowEmptySubmit,
-      attachments,
-      cwd,
-      onSubmit,
-      isAgentRunning,
-      hasExternalContent,
-      minimizeInputHeight,
-      preserveHeightOnSubmit,
-      updateLiveTextPresence,
-      exitFullscreen,
-    ]);
+      ],
+    );
 
     const handleQueueMessage = useCallback(
       () =>

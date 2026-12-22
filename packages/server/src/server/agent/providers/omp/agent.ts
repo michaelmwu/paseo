@@ -1,5 +1,6 @@
 import { failedToolDetail } from "../tool-call-mapper-utils.js";
 import { TimelineDeliveryHistory } from "../../timeline-delivery.js";
+import { AgentTurnStartCanceledError } from "../../agent-sdk-types.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { mapCustomMessageToToolCall } from "../custom-message.js";
 import {
@@ -436,6 +437,10 @@ function parseModelReference(modelId: string | null): OmpModelReference | null {
   return { id: modelId };
 }
 
+export function isProviderQualifiedOmpModel(modelId: string | null | undefined): boolean {
+  return parseModelReference(modelId ?? null)?.provider !== undefined;
+}
+
 function parsePersistenceMetadata(metadata: AgentMetadata | undefined): OmpPersistenceMetadata {
   if (!metadata) {
     return { bridgedTools: new Map() };
@@ -787,6 +792,8 @@ export class OmpAgentSession implements AgentSession {
   private state: OmpSessionState;
   private currentModeId: string | null;
   private runtimeDead = false;
+  private modelStateVersion = 0;
+  private verifiedModelStateVersion = 0;
   private canStopBackgroundJobs: boolean;
   private replacingRuntime: Promise<void> | null = null;
   private unsubscribeRuntime: (() => void) | null = null;
@@ -1034,6 +1041,18 @@ export class OmpAgentSession implements AgentSession {
     const payload = await convertPromptInput(prompt, { model: this.state.model });
     if (this.closed) throw new Error("OMP session is closed");
     if (this.activeTurnId !== turnId) return { turnId };
+    if (options?.validateBeforeProviderPrompt) {
+      try {
+        if (this.runtimeDead) await this.replaceRuntime(this.currentModeId ?? "full");
+        const refreshed = await this.refreshState();
+        this.assertPromptOwnership(turnId);
+        if (!refreshed || this.runtimeDead) throw new Error("OMP model state is unavailable");
+        options.validateBeforeProviderPrompt();
+      } catch (error) {
+        if (this.activeTurnId === turnId) this.resetActiveTurn({ terminalizeWork: true });
+        throw error;
+      }
+    }
     this.rememberClientMessage(options?.clientMessageId ?? null, payload.text);
     this.activeNoTurnPromptText = payload.text;
     this.usagePoller.startTurn();
@@ -1045,7 +1064,7 @@ export class OmpAgentSession implements AgentSession {
     void (async () => {
       try {
         if (this.runtimeDead) await this.replaceRuntime(this.currentModeId ?? "full");
-        if (this.closed) throw new Error("OMP session is closed");
+        this.assertPromptOwnership(turnId);
         const ack = await this.runtimeSession.prompt({
           message: payload.text,
           images: payload.images,
@@ -1093,6 +1112,10 @@ export class OmpAgentSession implements AgentSession {
     })();
 
     return { turnId };
+  }
+
+  private assertPromptOwnership(turnId: string): void {
+    if (this.closed || this.activeTurnId !== turnId) throw new AgentTurnStartCanceledError();
   }
 
   async steerActiveTurn(
@@ -1213,6 +1236,18 @@ export class OmpAgentSession implements AgentSession {
     return this.runtimeInfoFromState();
   }
 
+  matchesConfiguredModel(modelId: string): boolean {
+    const reference = parseModelReference(modelId);
+    const active = this.state.model;
+    return Boolean(
+      this.modelStateVersion === this.verifiedModelStateVersion &&
+      reference &&
+      active &&
+      reference.id === active.id &&
+      (reference.provider === undefined || reference.provider === active.provider),
+    );
+  }
+
   private runtimeInfoFromState(): AgentRuntimeInfo {
     return {
       provider: this.provider,
@@ -1266,6 +1301,7 @@ export class OmpAgentSession implements AgentSession {
         this.pendingPromptResults.clear();
         this.backgroundJobKillRequestIds.clear();
         this.runtimeSession = next;
+        this.verifiedModelStateVersion = this.modelStateVersion;
         this.hostTools = restarted.hostTools;
         this.canStopBackgroundJobs = restarted.canStopBackgroundJobs;
         this.installState(state);
@@ -2104,13 +2140,16 @@ export class OmpAgentSession implements AgentSession {
       return true;
     }
     if (event.type === "model_changed") {
+      this.modelStateVersion += 1;
       void this.refreshState()
-        .then(() =>
-          this.emit({
-            type: "model_changed",
-            provider: this.provider,
-            runtimeInfo: this.runtimeInfoFromState(),
-          }),
+        .then((refreshed) =>
+          refreshed
+            ? this.emit({
+                type: "model_changed",
+                provider: this.provider,
+                runtimeInfo: this.runtimeInfoFromState(),
+              })
+            : undefined,
         )
         .catch((error: unknown) =>
           this.logger.debug({ err: error }, "OMP state unavailable after model change"),
@@ -2810,8 +2849,14 @@ export class OmpAgentSession implements AgentSession {
     });
   }
 
-  private async refreshState(): Promise<void> {
-    this.installState(await this.runtimeSession.getState());
+  private async refreshState(): Promise<boolean> {
+    const runtime = this.runtimeSession;
+    const version = this.modelStateVersion;
+    const state = await runtime.getState();
+    if (this.runtimeSession !== runtime || this.modelStateVersion !== version) return false;
+    this.installState(state);
+    this.verifiedModelStateVersion = version;
+    return true;
   }
 
   // The runtime owns Fast: whatever it reports is what the session now runs with, so every state
@@ -2839,6 +2884,8 @@ function isRemovedRecordedModelError(error: unknown): boolean {
 }
 
 export class OmpAgentClient implements AgentClient {
+  // Audited: a history resume replays the stored conversation and releases what it started.
+  readonly readsHistoryWithoutSideEffects = true;
   readonly provider: AgentProvider = OMP_PROVIDER;
   readonly capabilities: AgentCapabilityFlags = withOmpCapabilities();
   readonly installation: AgentClientInstallation;
