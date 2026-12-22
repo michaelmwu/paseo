@@ -447,12 +447,16 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     get openOptionsPatch() {
       return inner.openOptionsPatch;
     },
+    getResolvedModelId: inner.getResolvedModelId?.bind(inner),
+    matchesConfiguredModel: inner.matchesConfiguredModel?.bind(inner),
+    matchesObservedMode: inner.matchesObservedMode?.bind(inner),
     usageSession: inner.usageSession?.bind(inner),
     run: (prompt, options) => inner.run(prompt, options),
     startTurn: (prompt, options) => inner.startTurn(prompt, options),
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);
     },
+    canSteerDeferredTurn: inner.canSteerDeferredTurn?.bind(inner),
     subscribe: (callback, options) =>
       inner.subscribe(
         (event, delivery) => callback(mapStreamEvent(provider, event), delivery),
@@ -468,7 +472,9 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     getCurrentMode: () => inner.getCurrentMode(),
     setMode: (modeId) => inner.setMode(modeId),
     getPendingPermissions: () => inner.getPendingPermissions(),
-    respondToPermission: (requestId, response) => inner.respondToPermission(requestId, response),
+    getDeferredPlanApprovalId: inner.getDeferredPlanApprovalId?.bind(inner),
+    respondToPermission: (requestId, response, options) =>
+      inner.respondToPermission(requestId, response, options),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),
     interrupt: () => inner.interrupt(),
     forceInterrupt: inner.forceInterrupt?.bind(inner),
@@ -537,6 +543,7 @@ function wrapClientProvider(
     },
     nativeSessionStoreKey: inner.nativeSessionStoreKey?.bind(inner),
     catalogRefresh: inner.catalogRefresh,
+    readsHistoryWithoutSideEffects: inner.readsHistoryWithoutSideEffects,
     supportsLaunchWrap,
     createSession: async (config, launchContext, options) =>
       wrapSessionProvider(
@@ -655,6 +662,7 @@ function wrapClientProvider(
       : undefined,
     isAvailable: (signal, options) => inner.isAvailable(signal, options),
     installation: inner.installation,
+    login: inner.login,
   };
   rawCatalogFetchers.set(wrapped, (options, context) =>
     inner.fetchCatalog({ ...options, providerOptions: configuredDefaults() }, context),

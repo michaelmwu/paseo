@@ -9,6 +9,7 @@ import {
   expectCommandCenterTab,
   expectCommandCenterTabs,
   openCommandCenterWithShortcut,
+  type CommandCenterTabName,
 } from "./command-center";
 import type { SeedDaemonClient } from "./seed-client";
 import { seedSubagent } from "./subagents";
@@ -94,12 +95,15 @@ export async function openArchivedAgentFromMenu(page: Page, title: string): Prom
   await menuItem(page, new RegExp(`^${title}`)).click();
 }
 
-export async function showAllArchivedAgents(page: Page): Promise<Locator> {
+export async function showAllArchivedAgents(
+  page: Page,
+  expectedTabs: readonly CommandCenterTabName[] = ["All", "Workspaces", "Archived", "Actions"],
+): Promise<Locator> {
   await menuItem(page, "Show all").click();
   const panel = page.getByTestId("command-center-panel");
   await expect(panel).toBeVisible({ timeout: 30_000 });
   await expectCommandCenterTab(panel, "Archived");
-  await expectCommandCenterTabs(panel, ["All", "Workspaces", "Archived", "Actions"]);
+  await expectCommandCenterTabs(panel, expectedTabs);
   return panel;
 }
 

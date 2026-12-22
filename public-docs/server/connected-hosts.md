@@ -100,3 +100,9 @@ On daemon A, managing host labels and enabling or disabling a registration requi
 For multi-machine [orchestration](/docs/orchestration), agents running on daemon A can discover connected hosts with `list_hosts`, then pass the destination `serverId` to fleet tools such as `create_workspace`, `create_agent`, and `send_agent_prompt` (omitting `serverId` targets the calling daemon). Check the [MCP tools reference](/docs/reference/mcp) for the full list of `serverId`-enabled tools.
 
 When creating a remote agent session, specify a destination workspace and explicit provider and model rather than relying on local filesystem defaults. Subscriptions to remote agents persist in daemon A's SQLite database and recover across reconnects and daemon restarts.
+
+## Learned direct connections
+
+After you pair through the relay, Paseo learns private IPv4 addresses on which the daemon is listening. The app saves them under the same host and tries them alongside the relay. A learned connection uses the daemon key from relay pairing to establish an encrypted session before sending a password. When the daemon changes networks, its learned addresses update. Removing the relay connection also removes the addresses learned from it.
+
+The daemon reports LAN and VPN addresses only when its TCP listener accepts connections on those interfaces. A loopback listener reports none. A listener bound to a Tailscale IP reports that IP; a listener bound to all IPv4 interfaces can report both LAN and VPN addresses. An address is shown as a direct connection because the `100.64.0.0/10` range does not identify Tailscale by itself. Browser security rules can prevent an HTTPS page from connecting to a plain WebSocket address; the relay remains available in that case.

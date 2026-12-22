@@ -1,3 +1,4 @@
+import type { ScheduleSessionPolicy } from "@getpaseo/protocol/schedule/types";
 import {
   DiffStreamRouter,
   DiffSubscriptionError,
@@ -7,6 +8,7 @@ import {
 import {
   FrameTransport,
   FrameTransportProtocolError,
+  FrameTransportCapacityError,
   selectFrameCodec,
   type FrameCodec,
 } from "@getpaseo/protocol/frame-transport";
@@ -16,7 +18,7 @@ import {
   decodeHostRouteFrame,
   type HostRouteFrame,
 } from "@getpaseo/protocol/binary-frames/host-route";
-import { messageTooLargeError } from "./daemon-client-transport-utils.js";
+import { messageTooLargeError, MessageTooLargeError } from "./daemon-client-transport-utils.js";
 import type { HostAdd, HostUpdate, HostDirectory } from "@getpaseo/protocol/hosts";
 import type {
   DaemonPermission,
@@ -37,7 +39,7 @@ import {
   DEFAULT_CLIENT_CAPABILITIES,
   type TimelineSubscription,
 } from "./connection/index.js";
-import { CreationClient } from "./creation/index.js";
+import { CreationClient, CreationNotSentError } from "./creation/index.js";
 import type { CreationSnapshot, QueuedAgentMessagePayload } from "@getpaseo/protocol/messages";
 import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
 import {
@@ -143,6 +145,9 @@ import type {
   ProviderDiagnosticResponseMessage,
   ProviderUsageListResponseMessage,
   ProviderInstallationInspectResponseMessage,
+  ProviderLoginCancelResponseMessage,
+  ProviderLoginCompleteResponseMessage,
+  ProviderLoginStartResponseMessage,
   ProviderInstallationCheckUpdatesResponseMessage,
   UsageReportEntry,
   DaemonGetStatusResponse,
@@ -512,10 +517,10 @@ function chooseConnectionAuth(config: DaemonClientConfig): {
   else if (legacyLocalCredential)
     helloAuth = { kind: "localCredential", token: legacyLocalCredential };
   const headers: Record<string, string> = {};
-  const compatibleBearer = compatibleBearerPassword(password);
+  const compatibleBearer = config.e2ee?.enabled ? null : compatibleBearerPassword(password);
   // COMPAT(headerAuth): added in v0.9.1, remove after 2027-03-24.
   if (compatibleBearer) headers.Authorization = `Bearer ${compatibleBearer}`;
-  else if (config.authHeader) headers.Authorization = config.authHeader;
+  else if (!config.e2ee?.enabled && config.authHeader) headers.Authorization = config.authHeader;
   return {
     helloAuth,
     headers,
@@ -915,6 +920,9 @@ type ProviderUsageListPayload = ProviderUsageListResponseMessage["payload"];
 type ProviderInstallationInspectPayload = ProviderInstallationInspectResponseMessage["payload"];
 type ProviderInstallationCheckUpdatesPayload =
   ProviderInstallationCheckUpdatesResponseMessage["payload"];
+export type ProviderLoginStartPayload = ProviderLoginStartResponseMessage["payload"];
+export type ProviderLoginCompletePayload = ProviderLoginCompleteResponseMessage["payload"];
+export type ProviderLoginCancelPayload = ProviderLoginCancelResponseMessage["payload"];
 type ProviderInstallationUpdatePayload = Extract<
   SessionOutboundMessage,
   { type: "provider.installation.update.response" }
@@ -1038,6 +1046,20 @@ export type AgentTimelineSearchPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.timeline.search.response" }
 >["payload"];
+
+export interface AgentMessagesSearchOptions {
+  query: string;
+  limit?: number;
+  includeBackground?: boolean;
+  requestId?: string;
+}
+
+export type AgentMessagesSearchPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.messages.search.response" }
+>["payload"];
+
+export type AgentMessageSearchResult = AgentMessagesSearchPayload["results"][number];
 
 export type AgentTimelinePromptIndexPayload = Extract<
   SessionOutboundMessage,
@@ -1231,6 +1253,9 @@ export interface CreateScheduleOptions {
           model?: string;
           thinkingOptionId?: string;
           archiveOnFinish?: boolean;
+          workspaceId?: string;
+          agentId?: string;
+          sessionPolicy?: ScheduleSessionPolicy;
           isolation?: "local" | "worktree";
           title?: string | null;
           providerOptions?: AgentSessionConfig["providerOptions"];
@@ -1242,6 +1267,7 @@ export interface CreateScheduleOptions {
   expiresAt?: string;
   runOnCreate?: boolean;
   requestId?: string;
+  quotaResetMessageId?: string;
 }
 export interface InspectScheduleOptions {
   id: string;
@@ -1253,6 +1279,9 @@ export interface UpdateScheduleNewAgentConfig {
   modeId?: string | null;
   thinkingOptionId?: string | null;
   archiveOnFinish?: boolean;
+  workspaceId?: string | null;
+  agentId?: string | null;
+  sessionPolicy?: ScheduleSessionPolicy;
   isolation?: "local" | "worktree";
   cwd?: string;
 }
@@ -1387,6 +1416,22 @@ type PluginCatalogResponseEntry =
 export type PluginCatalogEntry = Omit<PluginCatalogResponseEntry, "clientBundle"> & {
   clientBundle: string;
 };
+
+class DaemonClientClosedError extends Error {}
+export class AgentMessageSendError extends Error {
+  readonly deliveryOutcome: "not_submitted" | "rejected" | "unknown";
+  constructor(input: {
+    message: string;
+    deliveryOutcome: "not_submitted" | "rejected" | "unknown";
+    cause?: unknown;
+  }) {
+    super(input.message, { cause: input.cause });
+    this.deliveryOutcome = input.deliveryOutcome;
+    this.name = "AgentMessageSendError";
+  }
+}
+
+export { CreationNotSentError } from "./creation/index.js";
 
 export class DaemonRpcError extends Error {
   readonly requestId: string;
@@ -1676,7 +1721,16 @@ function toReasonCode(reason: string | null | undefined): string | null {
   return "unknown";
 }
 
+function isCreationRequest(messageType: string): boolean {
+  return (
+    messageType === "agent.create.request" ||
+    messageType === "create_agent_request" ||
+    messageType === "workspace.create.request"
+  );
+}
+
 interface PendingSend {
+  message?: SessionInboundMessage;
   send: () => void | Promise<void>;
   resolve: () => void;
   reject: (error: Error) => void;
@@ -1826,6 +1880,7 @@ export class DaemonClientCore {
   > = new Map();
   private eventListeners: Set<DaemonEventHandler> = new Set();
   private waiters: Set<Waiter<unknown>> = new Set();
+  private readonly creationReceiptLifetime = new AbortController();
   private checkoutStatusInFlight: Map<string, Promise<CheckoutStatusPayload>> = new Map();
   private connectionListeners: Set<(status: ConnectionState) => void> = new Set();
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -2061,7 +2116,8 @@ export class DaemonClientCore {
         get frameBytes() {
           return transport.maxFrameBytes ?? 32 * 1024 * 1024;
         },
-        send: (frame) => transport.send(frame),
+        ownsWriteStart: transport.ownsWriteStart,
+        send: (frame, _waitForDrain, onWriteStart) => transport.send(frame, onWriteStart),
         onFailure: () => transport.close(4003, "Transport send failed"),
         onProtocolError: () => transport.close(4003, "Invalid frame transport"),
         deliver: (frame) => this.handleTransportMessage(frame),
@@ -2214,7 +2270,10 @@ export class DaemonClientCore {
     this.clearConnectionAttempt();
     this.disposeTransport(1000, "Client closed");
     this.providerSnapshotUpdates.clear();
-    this.clearWaiters(new Error("Daemon client closed"));
+    const closedError = new DaemonClientClosedError("Daemon client closed");
+    this.creationReceiptLifetime.abort();
+    this.clearWaiters(closedError);
+    this.rejectPendingSendQueue(closedError);
     this.lastServerInfoMessage = null;
     if (this.runtimeMetricsInterval) {
       clearInterval(this.runtimeMetricsInterval);
@@ -2231,8 +2290,8 @@ export class DaemonClientCore {
     await this.diffStreams.close();
     this.syncStores.clear();
     await this.owned.close();
+    await this.creations.settleRequests();
     this.creations.close();
-    this.rejectPendingSendQueue(new Error("Daemon client closed"));
     this.rejectPingProbe(new Error("Daemon client closed"));
     this.rejectPongWaiters(new Error("Daemon client closed"));
     this.terminalStreams.clearSlots();
@@ -2287,6 +2346,18 @@ export class DaemonClientCore {
         code: "unsupported_capability",
       });
   }
+  async manageHostInstructions(
+    command: import("@getpaseo/protocol/messages").HostInstructionsCommand,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.hostInstructions) {
+      throw new Error("Update the daemon to use host instructions");
+    }
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "host.instructions.manage.request", command },
+      responseType: "host.instructions.manage.response",
+    });
+  }
+
   async listHosts(): Promise<HostDirectory> {
     this.requireConnectedHosts();
     return (
@@ -2411,17 +2482,24 @@ export class DaemonClientCore {
   acknowledgeHostLink(routeId: string, sequence: number): Promise<void> {
     return this.sendSessionMessageStrict({ type: "hosts.link.ack.request", routeId, sequence });
   }
-  sendHostFrame(routeId: string, data: string | Uint8Array): Promise<void> {
+  sendHostFrame(
+    routeId: string,
+    data: string | Uint8Array,
+    onWriteStart?: () => void,
+  ): Promise<void> {
     if (typeof data === "string") {
-      return this.sendSessionMessageStrict({
-        type: "hosts.route.frame.request",
-        routeId,
-        data,
-        binary: false,
-      });
+      return this.sendSessionMessageStrict(
+        {
+          type: "hosts.route.frame.request",
+          routeId,
+          data,
+          binary: false,
+        },
+        onWriteStart,
+      );
     } else {
       if (!this.isConnected || !this.transport) throw this.unavailableError();
-      return this.sendTransportFrame(encodeHostRouteFrame(routeId, data));
+      return this.sendTransportFrame(encodeHostRouteFrame(routeId, data), onWriteStart);
     }
   }
   private readonly hostFrameListeners = new Set<(frame: HostRouteFrame) => void>();
@@ -2604,16 +2682,36 @@ export class DaemonClientCore {
         messageType,
         ...describeRequestIdentity(message),
       });
+    let writeStarted = false;
+    const rejectSend = (error: unknown): never => {
+      if (
+        isCreationRequest(messageType) &&
+        (!writeStarted ||
+          error instanceof MessageTooLargeError ||
+          error instanceof FrameTransportCapacityError)
+      )
+        throw new CreationNotSentError(error);
+      throw error;
+    };
     try {
-      return this.sendTransportFrame(JSON.stringify(message), submitted);
+      return this.sendTransportFrame(JSON.stringify(message), () => {
+        writeStarted = true;
+        submitted?.();
+      }).catch(rejectSend);
+    } catch (error) {
+      return rejectSend(error);
     } finally {
       this.endTraceSection(isOpen);
     }
   }
 
-  private sendSessionPayload(payload: SessionInboundMessage): Promise<void> {
+  private sendSessionPayload(
+    payload: SessionInboundMessage,
+    onDispatch?: () => void,
+  ): Promise<void> {
     const wire = this.legacyProviderOptions()?.prepare(payload) ?? payload;
     return this.sendJsonMessage("session", payload.type, { type: "session", message: wire }, () => {
+      onDispatch?.();
       if (!("requestId" in payload) || typeof payload.requestId !== "string") return;
       for (const waiter of this.waiters) {
         if (waiter.requestId === payload.requestId) waiter.submitted = true;
@@ -2636,9 +2734,8 @@ export class DaemonClientCore {
       sizeUnit: typeof frame === "string" ? "utf16-code-units" : "bytes",
     });
     try {
-      submitted?.();
       const payload = typeof frame === "string" ? frame : asUint8Array(frame)!;
-      return this.frameTransport!.send(payload);
+      return this.frameTransport!.send(payload, { onWriteStart: submitted });
     } finally {
       this.endTraceSection(isOpen);
     }
@@ -2694,11 +2791,14 @@ export class DaemonClientCore {
    * is queued and will be sent once connected (or rejected after timeout).
    * This prevents waiters from hanging forever when called during connection.
    */
-  private sendSessionMessageOrThrow(message: SessionInboundMessage): Promise<void> {
+  private sendSessionMessageOrThrow(
+    message: SessionInboundMessage,
+    onDispatch?: () => void,
+  ): Promise<void> {
     return this.sendWhenConnected(() => {
-      const payload = this.codec.parseInbound(message);
-      return this.sendSessionPayload(payload);
-    });
+      const payload = this.parseSessionRequest(message.type, message);
+      return this.sendSessionPayload(payload, onDispatch);
+    }, message);
   }
 
   /** Resolves once connected, waiting out a connection that is still being established. */
@@ -2706,7 +2806,10 @@ export class DaemonClientCore {
     return this.sendWhenConnected(() => undefined);
   }
 
-  private sendWhenConnected(send: () => void | Promise<void>): Promise<void> {
+  private sendWhenConnected(
+    send: () => void | Promise<void>,
+    message?: SessionInboundMessage,
+  ): Promise<void> {
     const status = this.connectionState.status;
 
     // If connected, send immediately
@@ -2723,15 +2826,16 @@ export class DaemonClientCore {
           if (idx !== -1) {
             this.pendingSendQueue.splice(idx, 1);
           }
+          const error = new DaemonConnectionError(
+            "Timed out waiting for connection to send message",
+            "DAEMON_REQUEST_TIMEOUT",
+          );
           reject(
-            new DaemonConnectionError(
-              "Timed out waiting for connection to send message",
-              "DAEMON_REQUEST_TIMEOUT",
-            ),
+            message && isCreationRequest(message.type) ? new CreationNotSentError(error) : error,
           );
         }, DEFAULT_SEND_QUEUE_TIMEOUT_MS);
 
-        this.pendingSendQueue.push({ send, resolve, reject, timeoutHandle });
+        this.pendingSendQueue.push({ send, resolve, reject, timeoutHandle, message });
       });
     }
 
@@ -2823,6 +2927,9 @@ export class DaemonClientCore {
       { ...params.options, requestId: params.requestId, requestType: params.message.type },
     );
 
+    // Custom transmitters own handoff; only session sends can prove they stayed queued.
+    let dispatched = params.transmit !== undefined;
+    let dispatchRejection: Error | undefined;
     const onAbort = () => {
       if (params.signal) cancel(this.toRequestAbortError(params.signal));
     };
@@ -2833,12 +2940,45 @@ export class DaemonClientCore {
     try {
       const sent = params.transmit
         ? params.transmit()
-        : this.sendSessionMessageOrThrow(wire.message);
+        : this.sendSessionMessageOrThrow(wire.message, () => {
+            if (dispatchRejection) throw dispatchRejection;
+            dispatched = true;
+          });
       const result = await Promise.race([promise, sent.then(() => promise)]);
       if (result.kind === "error") throw result.error;
       return result.value;
     } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
+      let err = error instanceof Error ? error : new Error(String(error));
+      // The permission dispatcher rejected this transmission before creation dispatch.
+      // CreationClient still preserves uncertainty from any earlier transmission.
+      if (
+        isCreationRequest(wire.message.type) &&
+        err instanceof DaemonRpcError &&
+        err.code === "access_denied"
+      ) {
+        err = new CreationNotSentError(err);
+      }
+      // Close clears both waiters and the queue. Keep callback ownership proof locally
+      // so either rejection can release admission without reclassifying a dispatched frame.
+      if (
+        !dispatched &&
+        isCreationRequest(wire.message.type) &&
+        (err instanceof DaemonConnectionError ||
+          err instanceof DaemonClientClosedError ||
+          err instanceof CreationNotSentError)
+      ) {
+        if (!(err instanceof CreationNotSentError)) err = new CreationNotSentError(err);
+        // Expiry can leave a frame in the logical transport queue. Prevent a later write.
+        dispatchRejection = err;
+        const index = this.pendingSendQueue.findIndex(
+          (pending) => pending.message === wire.message,
+        );
+        if (index !== -1) {
+          const [pending] = this.pendingSendQueue.splice(index, 1);
+          clearTimeout(pending!.timeoutHandle);
+          pending!.reject(err);
+        }
+      }
       cancel(err);
       throw err;
     } finally {
@@ -2884,6 +3024,15 @@ export class DaemonClientCore {
     });
   }
 
+  private parseSessionRequest(requestType: string, value: unknown): SessionInboundMessage {
+    try {
+      return this.codec.parseInbound(value);
+    } catch (error) {
+      if (isCreationRequest(requestType)) throw new CreationNotSentError(error);
+      throw error;
+    }
+  }
+
   private sendCorrelatedSessionRequest<
     TResponseType extends CorrelatedResponseType,
     TResult = CorrelatedResponsePayload<TResponseType>,
@@ -2896,7 +3045,7 @@ export class DaemonClientCore {
     selectPayload?: (payload: CorrelatedResponsePayload<TResponseType>) => TResult | null;
   }): Promise<TResult> {
     const resolvedRequestId = this.createRequestId(params.requestId);
-    const message = this.codec.parseInbound({
+    const message = this.parseSessionRequest(params.message.type, {
       ...params.message,
       requestId: resolvedRequestId,
     });
@@ -2938,13 +3087,16 @@ export class DaemonClientCore {
     });
   }
 
-  private sendSessionMessageStrict(message: SessionInboundMessage): Promise<void> {
+  private sendSessionMessageStrict(
+    message: SessionInboundMessage,
+    onDispatch?: () => void,
+  ): Promise<void> {
     if (!this.transport || this.connectionState.status !== "connected") {
       throw this.unavailableError();
     }
     const payload = this.codec.parseInbound(message);
     try {
-      return this.sendSessionPayload(payload);
+      return this.sendSessionPayload(payload, onDispatch);
     } catch (error) {
       throw error instanceof Error ? error : new Error(String(error));
     }
@@ -3739,13 +3891,19 @@ export class DaemonClientCore {
   }
 
   async cloneGithubProject(
-    input: { repo: string; targetDirectory: string; cloneProtocol?: ProjectGithubCloneProtocol },
+    input: {
+      repo: string;
+      targetDirectory: string;
+      cloneProtocol?: ProjectGithubCloneProtocol;
+      folderName?: string;
+    },
     requestId?: string,
   ): Promise<ProjectGithubClonePayload> {
     const message = {
       type: "project.github.clone.request",
       repo: input.repo,
       targetDirectory: input.targetDirectory,
+      ...(input.folderName !== undefined ? { folderName: input.folderName } : {}),
       ...(input.cloneProtocol ? { cloneProtocol: input.cloneProtocol } : {}),
     } as const;
     return this.sendNamespacedCorrelatedSessionRequest<"project.github.clone.response">({
@@ -3852,6 +4010,47 @@ export class DaemonClientCore {
       requestId,
       message: { type: "workspace.script.tunnel.close.request", ...input },
       responseType: "workspace.script.tunnel.close.response",
+    });
+  }
+
+  async listWorkspaceLaunches(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.launch.list.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.launch.list.request", workspaceId },
+      responseType: "workspace.launch.list.response",
+    });
+  }
+
+  async startWorkspaceLaunch(
+    workspaceId: string,
+    launchName: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.launch.start.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.launch.start.request", workspaceId, launchName },
+      responseType: "workspace.launch.start.response",
+    });
+  }
+
+  async stopWorkspaceLaunch(
+    workspaceId: string,
+    launchName: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.launch.stop.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.launch.stop.request", workspaceId, launchName },
+      responseType: "workspace.launch.stop.response",
     });
   }
 
@@ -4023,6 +4222,51 @@ export class DaemonClientCore {
     legacyWorkspace: (input) => this.createLegacyWorkspace(input, input.requestId),
   });
 
+  /** Observe a saved operation without retrying its side effects. Legacy hosts cannot reconcile it. */
+  async waitForCreation(
+    kind: CreationSnapshot["kind"],
+    idempotencyKey: string,
+    onEvent: (snapshot: CreationSnapshot) => void,
+  ): Promise<CreationSnapshot | null> {
+    const signal = this.creationReceiptLifetime.signal;
+    if (signal.aborted) throw new DaemonClientClosedError("Daemon client closed");
+    if (this.lastServerInfoMessage?.features?.creationLifecycle !== true) return null;
+    const observation = this.observe("creation.subscribe.response", {
+      type: "creation.subscribe.request",
+      kind,
+      idempotencyKey,
+    });
+    let rejectClosed!: () => void;
+    const result = new Promise<CreationSnapshot | null>((resolve, reject) => {
+      rejectClosed = () => reject(new DaemonClientClosedError("Daemon client closed"));
+      signal.addEventListener("abort", rejectClosed, { once: true });
+      if (signal.aborted) {
+        rejectClosed();
+        return;
+      }
+      const accept = (snapshot: CreationSnapshot | null) => {
+        if (!snapshot) {
+          resolve(null);
+          return;
+        }
+        onEvent(snapshot);
+        if (snapshot.phase === "failed" || snapshot.phase === "completed") resolve(snapshot);
+      };
+      observation.subscribe({
+        snapshot: (payload) => accept(payload.snapshot),
+        update: (message) => {
+          if (message.type === "workspace.create.update" || message.type === "agent.create.update")
+            accept(message.payload);
+        },
+        error: reject,
+      });
+    });
+    return result.finally(() => {
+      signal.removeEventListener("abort", rejectClosed);
+      void observation.release().catch(() => undefined);
+    });
+  }
+
   // Entity metadata is gated once at the transport boundary.
   private requireEntityMetadata(): void {
     if (this.lastServerInfoMessage?.features?.entityMetadata !== true) {
@@ -4049,8 +4293,11 @@ export class DaemonClientCore {
     }
   }
 
-  private requireProjectlessWorkspaces(): void {
-    if (this.lastServerInfoMessage?.features?.projectlessWorkspaces !== true) {
+  private requireWorkspaceSource(source: CreateWorkspaceRequestOptions["source"]): void {
+    if (
+      source.kind === "managed_directory" &&
+      this.lastServerInfoMessage?.features?.projectlessWorkspaces !== true
+    ) {
       throw new Error("Update the host to use projectless workspaces.");
     }
   }
@@ -4071,21 +4318,27 @@ export class DaemonClientCore {
   }
 
   async createAgent(options: CreateAgentRequestOptions): Promise<AgentSnapshotPayload> {
-    if (options.git !== undefined || options.worktreeName !== undefined) {
-      throw new Error(
-        "Legacy git/worktreeName agent placement was removed. Use createWorkspace({ source, agent, idempotencyKey }) or create a workspace first and pass workspaceId.",
-      );
+    let prepared: CreateAgentRequestOptions;
+    try {
+      if (options.git !== undefined || options.worktreeName !== undefined) {
+        throw new Error(
+          "Legacy git/worktreeName agent placement was removed. Use createWorkspace({ source, agent, idempotencyKey }) or create a workspace first and pass workspaceId.",
+        );
+      }
+      if (options.background !== undefined) this.requireBackgroundCreation(options);
+      if (options.metadata !== undefined) this.requireEntityMetadata();
+      const config = resolveAgentConfig(options);
+      this.requireToolPolicyEvaluation(config.toolPolicy);
+      prepared = {
+        ...options,
+        config: this.carriesLegacyOptions(config)
+          ? await this.routeLegacyCreateConfig(config)
+          : config,
+      };
+    } catch (error) {
+      throw new CreationNotSentError(error);
     }
-    if (options.background !== undefined) this.requireBackgroundCreation(options);
-    if (options.metadata !== undefined) this.requireEntityMetadata();
-    const config = resolveAgentConfig(options);
-    this.requireToolPolicyEvaluation(config.toolPolicy);
-    const result = await this.creations.createAgent({
-      ...options,
-      config: this.carriesLegacyOptions(config)
-        ? await this.routeLegacyCreateConfig(config)
-        : config,
-    });
+    const result = await this.creations.createAgent(prepared);
     if (result.error || !result.agent) throw new Error(result.error ?? "Agent creation failed");
     return result.agent;
   }
@@ -4123,7 +4376,7 @@ export class DaemonClientCore {
     const requestId = this.createRequestId(options.requestId);
     const config = resolveAgentConfig(options);
 
-    const message = this.codec.parseInbound({
+    const message = this.parseSessionRequest("create_agent_request", {
       type: "create_agent_request",
       requestId,
       config,
@@ -4688,6 +4941,29 @@ export class DaemonClientCore {
     return payload;
   }
 
+  /** The newest stored messages across the host's agents that contain `query`. */
+  async searchAgentMessages({
+    query,
+    limit,
+    includeBackground,
+    requestId: requestedId,
+  }: AgentMessagesSearchOptions): Promise<AgentMessagesSearchPayload> {
+    const requestId = this.createRequestId(requestedId);
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "agent.messages.search.request",
+        requestId,
+        query,
+        ...(limit === undefined ? {} : { limit }),
+        ...(includeBackground === undefined ? {} : { includeBackground }),
+      },
+      responseType: "agent.messages.search.response",
+    });
+    if (payload.error) throw new Error(payload.error);
+    return payload;
+  }
+
   async listAgentTimelinePrompts(
     agentId: string,
     options: { requestId?: string; timeout?: number } = {},
@@ -5087,7 +5363,10 @@ export class DaemonClientCore {
       },
     });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "sendAgentMessage rejected");
+      throw new AgentMessageSendError({
+        message: payload.error ?? "sendAgentMessage rejected",
+        deliveryOutcome: payload.deliveryOutcome ?? "unknown",
+      });
     }
     return {
       ...(payload.deliveryStatus ? { deliveryStatus: payload.deliveryStatus } : {}),
@@ -5095,6 +5374,32 @@ export class DaemonClientCore {
       ...(payload.guidance ? { guidance: payload.guidance } : {}),
       ...(payload.messageId ? { messageId: payload.messageId } : {}),
     };
+  }
+
+  async getAgentMessageDeliveryStatus(
+    input: SendMessageOptions & { agentId: string; text: string; messageId: string },
+  ) {
+    if (this.getLastServerInfoMessage()?.features?.messageDeliveryStatus !== true)
+      throw new Error("Update the Paseo host to check message delivery status.");
+    const requestId = this.createRequestId();
+    const message = this.codec.parseInbound({
+      ...input,
+      type: "agent.message.get_delivery_status.request",
+      requestId,
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      options: { skipQueue: true },
+      select: (msg) =>
+        msg.type === "agent.message.get_delivery_status.response" &&
+        msg.payload.requestId === requestId
+          ? msg.payload
+          : null,
+    });
+    if (payload.error || payload.status === null)
+      throw new Error(payload.error ?? "Could not check message delivery");
+    return { status: payload.status, failure: payload.failure };
   }
 
   async switchAgentProvider(
@@ -5188,6 +5493,30 @@ export class DaemonClientCore {
     options?: SendMessageOptions,
   ): Promise<AgentMessageReceipt> {
     return this.sendAgentMessage(agentId, text, options);
+  }
+
+  async reviewAgentPlan(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "agent.plan.review.request" }>,
+      "type" | "requestId"
+    >,
+  ): Promise<void> {
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.plan.review.response">(
+      {
+        message: { type: "agent.plan.review.request", ...input },
+        timeout: 180_000,
+      },
+    ).catch((error: unknown) => {
+      if (error instanceof DaemonConnectionError && error.code === "DAEMON_REQUEST_TIMEOUT") {
+        throw new Error(
+          "Could not confirm the plan review. Check the conversation before trying again.",
+        );
+      }
+      throw error;
+    });
+    if (payload.error) {
+      throw new Error(payload.error);
+    }
   }
 
   async rewindAgent(
@@ -6392,25 +6721,32 @@ export class DaemonClientCore {
     input: CreateWorkspaceRequestOptions,
     requestId?: string,
   ): Promise<WorkspaceCreatePayload> {
-    const resolvedRequestId = this.createRequestId(requestId ?? input.requestId);
-    if (input.source.kind === "managed_directory") this.requireProjectlessWorkspaces();
-    if (input.background !== undefined || input.callerAgentId) this.requireBackgroundWorkspaces();
-    if (input.agent?.background !== undefined)
-      throw new Error("Configure background on the workspace, not its initial agent.");
-    if (input.metadata !== undefined || input.agent?.metadata !== undefined)
-      this.requireEntityMetadata();
-    let agentConfig = input.agent
-      ? resolveAgentConfig(input.agent, firstAgentCwdSource(input.source))
-      : undefined;
-    this.requireToolPolicyEvaluation(agentConfig?.toolPolicy);
-    if (agentConfig && this.carriesLegacyOptions(agentConfig)) {
-      agentConfig = await this.routeLegacyCreateConfig(agentConfig);
+    let resolvedRequestId: string;
+    let prepared: CreateWorkspaceRequestOptions;
+    try {
+      resolvedRequestId = this.createRequestId(requestId ?? input.requestId);
+      this.requireWorkspaceSource(input.source);
+      if (input.background !== undefined || input.callerAgentId) this.requireBackgroundWorkspaces();
+      if (input.agent?.background !== undefined)
+        throw new Error("Configure background on the workspace, not its initial agent.");
+      if (input.metadata !== undefined || input.agent?.metadata !== undefined)
+        this.requireEntityMetadata();
+      let agentConfig = input.agent
+        ? resolveAgentConfig(input.agent, firstAgentCwdSource(input.source))
+        : undefined;
+      this.requireToolPolicyEvaluation(agentConfig?.toolPolicy);
+      if (agentConfig && this.carriesLegacyOptions(agentConfig)) {
+        agentConfig = await this.routeLegacyCreateConfig(agentConfig);
+      }
+      prepared = {
+        ...input,
+        requestId: resolvedRequestId,
+        ...(input.agent && agentConfig ? { agent: { ...input.agent, config: agentConfig } } : {}),
+      };
+    } catch (error) {
+      throw new CreationNotSentError(error);
     }
-    const result = await this.creations.createWorkspace({
-      ...input,
-      requestId: resolvedRequestId,
-      ...(input.agent && agentConfig ? { agent: { ...input.agent, config: agentConfig } } : {}),
-    });
+    const result = await this.creations.createWorkspace(prepared);
     return {
       ...result,
       workspace: result.workspace ?? null,
@@ -7566,6 +7902,64 @@ export class DaemonClientCore {
     );
   }
 
+  /**
+   * Runs the provider's login command on the host, with the command and environment its agents
+   * launch with, and returns the sign-in URL. The login belongs to this connection: it stops when
+   * the connection closes. Needs owner authority on the host.
+   */
+  async startProviderLogin(
+    provider: AgentProvider,
+    options?: { requestId?: string },
+  ): Promise<ProviderLoginStartPayload> {
+    this.assertProviderLoginSupported();
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.login.start.response">({
+      requestId: options?.requestId,
+      message: { type: "provider.login.start.request", provider },
+      timeout: 60_000,
+    });
+  }
+
+  /**
+   * Sends the code from the sign-in page to a paste-code login, or waits for a device-code login
+   * to finish in the browser, and reports whether the host is now logged in. Pass a `timeout` up
+   * to the login's `expiresAt` for a device-code login.
+   */
+  async completeProviderLogin(
+    loginId: string,
+    options?: { code?: string; timeout?: number; requestId?: string },
+  ): Promise<ProviderLoginCompletePayload> {
+    this.assertProviderLoginSupported();
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.login.complete.response">({
+      requestId: options?.requestId,
+      message: {
+        type: "provider.login.complete.request",
+        loginId,
+        ...(options?.code !== undefined ? { code: options.code } : {}),
+      },
+      timeout: options?.timeout ?? 60_000,
+    });
+  }
+
+  async cancelProviderLogin(
+    loginId: string,
+    options?: { requestId?: string },
+  ): Promise<ProviderLoginCancelPayload> {
+    this.assertProviderLoginSupported();
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.login.cancel.response">({
+      requestId: options?.requestId,
+      message: { type: "provider.login.cancel.request", loginId },
+    });
+  }
+
+  private assertProviderLoginSupported(): void {
+    // COMPAT(providerLogin): added after v0.19.0-beta.1, remove after 2027-06-01 once the host floor supports it.
+    if (this.lastServerInfoMessage?.features?.providerLogin !== true) {
+      throw Object.assign(new Error("Update the Paseo host to log in providers from Paseo."), {
+        code: "PROVIDER_LOGIN_UNSUPPORTED",
+      });
+    }
+  }
+
   async listProviderUsage(options?: { requestId?: string }): Promise<ProviderUsageListPayload> {
     return this.sendNamespacedCorrelatedSessionRequest({
       requestId: options?.requestId,
@@ -8523,6 +8917,9 @@ export class DaemonClientCore {
         cadence: options.cadence,
         target: options.target,
         ...(options.name ? { name: options.name } : {}),
+        ...(options.quotaResetMessageId
+          ? { quotaResetMessageId: options.quotaResetMessageId }
+          : {}),
         ...(typeof options.maxRuns === "number" ? { maxRuns: options.maxRuns } : {}),
         ...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
         ...(typeof options.runOnCreate === "boolean" ? { runOnCreate: options.runOnCreate } : {}),

@@ -178,7 +178,7 @@ function resolveCliClientInfo(): HelloClientInfo {
   };
 }
 
-async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonClient> {
+async function resolveDaemonTarget(options: ConnectOptions) {
   const timeout = options.timeout ?? defaultConnectTimeout(options.target);
   const home = resolveClientPaseoHome(options.target);
   // COMPAT(ownerIpc): added in v0.21.4, remove after 2027-06-15.
@@ -188,7 +188,18 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
     options.target.kind === "instance"
       ? await waitForDaemonReady(home, { timeoutMs: timeout, instance: options.instance })
       : { listen: options.target.host, ownerEndpoint: undefined };
-  const host = target.ownerEndpoint ?? target.listen;
+  return { ...target, host: target.ownerEndpoint ?? target.listen };
+}
+
+export async function resolveDaemonConnection(options: ConnectOptions): Promise<string> {
+  return (await resolveDaemonTarget(options)).host;
+}
+
+async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonClient> {
+  const timeout = options.timeout ?? defaultConnectTimeout(options.target);
+  const home = resolveClientPaseoHome(options.target);
+  const target = await resolveDaemonTarget(options);
+  const { host } = target;
   const password = target.ownerEndpoint ? undefined : resolveDaemonPassword(host);
   let legacyLocalCredential: string | undefined;
   if (!target.ownerEndpoint && !password) {
