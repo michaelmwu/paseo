@@ -5028,7 +5028,12 @@ describe("send_agent_prompt MCP tool", () => {
           expect(parseAgentMessage(client.sessions[0]!.prompts[0])).toMatchObject({
             source: { kind: "agent-notification", agentId: child.id, event: "errored" },
           });
-          expect(client.sessions[0]!.prompts[0]).toContain("Error: Start rejected");
+          const notification = client.sessions[0]!.prompts[0];
+          const error = "Start rejected";
+          expect(notification).toContain(
+            `<agent-response>\n[System Error] ${error}\n</agent-response>`,
+          );
+          expect(notification.split(error)).toHaveLength(2);
           await sendMcpAndAwaitDispatch(mcpClient, server, {
             agentId: child.id,
             prompt: "Recovery",
