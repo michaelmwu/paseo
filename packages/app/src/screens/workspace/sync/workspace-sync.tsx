@@ -1,4 +1,12 @@
 import { isWeb } from "@/constants/platform";
+import { useRef } from "react";
+import { useRecordWorkspaceVisit } from "@/navigation/app-visit-history-navigation";
+import {
+  type WorkspaceLayout,
+  usePendingWorkspaceOpenTarget,
+  useWorkspaceLayoutStoreHydrated,
+} from "@/stores/workspace-layout-store";
+import { useWorkspace } from "@/stores/session-store-hooks";
 import { useDesktopBrowserNewTabRequests } from "@/desktop/browser/new-tab-requests";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
 import type { WorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
@@ -93,7 +101,23 @@ export function WorkspaceSync({
     isPaneFocused,
     target: activeTab?.target ?? null,
   });
+  const reconciledSelectionLayout = useRef<WorkspaceLayout | undefined>(undefined);
+  useRecordWorkspaceVisit({
+    serverId: workspace.serverId,
+    workspaceId: workspace.workspaceId,
+    pane: focusedPane,
+    workspaceKey: workspace.key,
+    layout: workspaceLayout,
+    reconciledSelectionLayout,
+    routeFocused: isFocused,
+    workspaceExists: Boolean(useWorkspace(workspace.serverId, workspace.workspaceId)),
+    layoutHydrated: useWorkspaceLayoutStoreHydrated(),
+    hasPendingOpen: Boolean(usePendingWorkspaceOpenTarget(workspace.key)),
+  });
   useReconcileWorkspaceTabs(workspace, {
+    reconciledSelectionLayout,
+    workspaceLayout,
+    focusedPane,
     isFocused,
     uiTabs,
     terminals,

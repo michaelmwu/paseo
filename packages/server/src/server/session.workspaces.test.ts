@@ -51,6 +51,7 @@ import { AgentManager, type AgentManagerEvent, type ManagedAgent } from "./agent
 import type { ProviderSubagentDescriptor } from "./agent/provider-subagents/store.js";
 import { WorkspaceProvisioningError } from "./session/workspace-provisioning/workspace-provisioning-service.js";
 import { AgentStorage, type StoredAgentRecord } from "./agent/agent-storage.js";
+import { retainTurnBaseline, retainTurnComparison } from "./agent/turn-changes.js";
 import type {
   AgentClient,
   AgentCreateSessionOptions,
@@ -7475,6 +7476,205 @@ test("archive_workspace_request archives a worktree-kind workspace and removes t
   }
 });
 
+test.each([
+  { scenario: "settled and pending captures in a removed checkout", settled: true, removed: true },
+  { scenario: "a first pending capture in a removed checkout", settled: false, removed: true },
+  { scenario: "a first pending capture in an existing checkout", settled: false, removed: false },
+])("deletion cleans $scenario with capture disabled", async ({ settled, removed }) => {
+  const scratch = mkdtempSync(path.join(tmpdir(), "session-bare-turn-snapshots-"));
+  const root = path.join(scratch, "repo.git");
+  const cwd = path.join(scratch, "checkout");
+  const git = (args: string[], gitCwd = scratch) =>
+    execFileSync("git", args, {
+      cwd: gitCwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  try {
+    git(["init", "-b", "main", "seed"]);
+    git(
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+      ],
+      path.join(scratch, "seed"),
+    );
+    git(["clone", "--bare", "seed", root]);
+    git(["--git-dir", root, "worktree", "add", "--detach", cwd, "main"]);
+
+    const commit = git(["rev-parse", "HEAD"], cwd).trim();
+    const changes = { turnId: "turn-1", before: commit, after: commit };
+    const now = "2026-03-01T12:00:00.000Z";
+    const archivedAt = removed ? now : null;
+    const workspace = createPersistedWorkspaceRecord({
+      workspaceId: "ws-bare-turn-snapshots",
+      projectId: "proj-bare-turn-snapshots",
+      cwd,
+      kind: "worktree",
+      worktreeRoot: cwd,
+      mainRepoRoot: root,
+      displayName: "checkout",
+      createdAt: now,
+      updatedAt: now,
+      archivedAt,
+    });
+    const agent = {
+      ...makeStoredAgent({
+        id: "agent-bare-turn-snapshots",
+        cwd,
+        updatedAt: now,
+        workspaceId: workspace.workspaceId,
+      }),
+      latestTurnChanges: settled ? changes : undefined,
+      archivedAt,
+    };
+    if (settled) {
+      await retainTurnBaseline(cwd, agent.id, commit);
+      await retainTurnComparison(cwd, agent.id, changes);
+    }
+    await retainTurnBaseline(cwd, agent.id, commit);
+    if (removed) git(["--git-dir", root, "worktree", "remove", cwd]);
+    const refs = () =>
+      git(["--git-dir", root, "for-each-ref", "--format=%(refname)", "refs/paseo/turn-changes/"]);
+    expect(
+      refs()
+        .trimEnd()
+        .split("\n")
+        .map((ref) => path.posix.basename(ref)),
+    ).toEqual(settled ? ["after", "before", "pending"] : ["pending"]);
+
+    const logger = createTestLogger();
+    const storage = new AgentStorage(path.join(scratch, "agents"), logger);
+    await storage.upsert(agent);
+    const manager = new AgentManager({
+      clients: {},
+      registry: storage,
+      latestTurnChangesEnabled: false,
+      logger,
+    });
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForWorkspaceTests({
+      agentManager: {
+        latestTurnChangesEnabled: manager.latestTurnChangesEnabled,
+        closeAgent: manager.closeAgent.bind(manager),
+        flush: manager.flush.bind(manager),
+        deleteAgentState: manager.deleteAgentState.bind(manager),
+        capturePreClosureActiveState: manager.capturePreClosureActiveState.bind(manager),
+        beginAgentArchive: manager.beginAgentArchive.bind(manager),
+        notifyAgentRemoved: manager.notifyAgentRemoved.bind(manager),
+      },
+      agentStorage: { get: storage.get.bind(storage), remove: storage.remove.bind(storage) },
+      onMessage: (message) => messages.push(message),
+    });
+    session.workspaceRegistry.get = async () => workspace;
+
+    await session.handleMessage({
+      type: "delete_agent_request",
+      agentId: agent.id,
+      requestId: "delete-agent",
+    });
+
+    expect(findByType(messages, "agent_deleted")?.payload).toEqual({
+      agentId: agent.id,
+      requestId: "delete-agent",
+    });
+    expect(await storage.get(agent.id)).toBeNull();
+    expect(refs()).toBe("");
+    expect(git(["--git-dir", root, "rev-parse", "main"]).trim()).toBe(commit);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("deletion keeps the agent retryable when Git cannot release snapshot refs", async () => {
+  const { tempDir, repoDir } = createRecreateWorktreeRepo();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repoDir, encoding: "utf8" });
+  try {
+    const commit = git("rev-parse", "main").trim();
+    const comparison = { turnId: "settled", before: commit, after: commit, checkoutRoot: repoDir };
+    const logger = createTestLogger();
+    const storagePath = path.join(tempDir, "agents");
+    const storage = new AgentStorage(storagePath, logger);
+    const agent = {
+      ...makeStoredAgent({
+        id: "locked-snapshot",
+        cwd: repoDir,
+        updatedAt: "2026-03-01T12:00:00.000Z",
+      }),
+      latestTurnChanges: comparison,
+    };
+    const refs = () => git("for-each-ref", "--format=%(objectname) %(refname)");
+    await retainTurnBaseline(repoDir, "other-agent", commit);
+    await retainTurnComparison(repoDir, "other-agent", comparison);
+    const preservedRefs = refs();
+    await retainTurnBaseline(repoDir, agent.id, commit);
+    await retainTurnComparison(repoDir, agent.id, comparison);
+    await retainTurnBaseline(repoDir, agent.id, commit);
+    const beforeDelete = refs();
+    const pending = git("for-each-ref", "--format=%(refname)", "refs/paseo/turn-changes/")
+      .trim()
+      .split("\n")
+      .find((ref) => ref.endsWith("/pending"))!;
+    const lock = path.resolve(repoDir, git("rev-parse", "--git-path", pending).trim() + ".lock");
+    writeFileSync(lock, "");
+    await storage.upsert(agent);
+
+    const manager = new AgentManager({ registry: storage, logger });
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForWorkspaceTests({
+      agentManager: {
+        closeAgent: manager.closeAgent.bind(manager),
+        flush: manager.flush.bind(manager),
+        deleteAgentState: manager.deleteAgentState.bind(manager),
+        capturePreClosureActiveState: manager.capturePreClosureActiveState.bind(manager),
+        beginAgentArchive: manager.beginAgentArchive.bind(manager),
+        notifyAgentRemoved: manager.notifyAgentRemoved.bind(manager),
+      },
+      agentStorage: {
+        get: storage.get.bind(storage),
+        remove: storage.remove.bind(storage),
+        beginDelete: storage.beginDelete.bind(storage),
+        abandonDelete: storage.abandonDelete.bind(storage),
+      },
+      onMessage: (message) => messages.push(message),
+    });
+    const deleteAgent = (requestId: string) =>
+      session.handleMessage({ type: "delete_agent_request", agentId: agent.id, requestId });
+
+    await deleteAgent("locked");
+    expect(findByType(messages, "agent_deleted")).toBeUndefined();
+    expect(findByType(messages, "rpc_error")?.payload).toMatchObject({
+      requestId: "locked",
+      code: "handler_error",
+    });
+    expect((await new AgentStorage(storagePath, logger).get(agent.id))?.latestTurnChanges).toEqual(
+      comparison,
+    );
+    expect(refs()).toBe(beforeDelete);
+    await storage.upsert({ ...agent, title: "Retryable agent" });
+    expect((await storage.get(agent.id))?.title).toBe("Retryable agent");
+
+    rmSync(lock);
+    await deleteAgent("retry");
+    expect(findByType(messages, "agent_deleted")?.payload).toEqual({
+      agentId: agent.id,
+      requestId: "retry",
+    });
+    expect(await storage.get(agent.id)).toBeNull();
+    expect(refs()).toBe(preservedRefs);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test.skip("opening a new worktree reconciles older local workspaces into the remote project", async () => {
   const emitted: SessionOutboundMessage[] = [];
   const session = createSessionForWorkspaceTests();
@@ -12699,6 +12899,40 @@ test("newer workspace update supersedes an older pending update during multi-wor
   }
 });
 
+test("journals a denied Chat start before allowing an authorized empty workspace", async () => {
+  const emitted: SessionOutboundMessage[] = [];
+  const session = createSessionForWorkspaceTests({ onMessage: (message) => emitted.push(message) });
+  session.setPermissions(["workspace.manage"]);
+  await session.handleMessage({
+    type: "workspace.create.request",
+    requestId: "denied-chat",
+    idempotencyKey: "denied-chat",
+    source: { kind: "directory", path: REPO_CWD },
+    agent: { config: { provider: "codex", cwd: REPO_CWD }, initialPrompt: "Start Chat" },
+  });
+  const denied = findByType(emitted, "workspace.create.response");
+  expect(denied?.payload).toMatchObject({
+    workspace: null,
+    errorCode: "permission_denied",
+    creation: {
+      kind: "workspace",
+      phase: "failed",
+      failedStage: "workspace",
+      outcomeUnknown: false,
+    },
+  });
+  emitted.length = 0;
+  await session.handleMessage({
+    type: "workspace.create.request",
+    requestId: "allowed-empty",
+    idempotencyKey: "allowed-empty",
+    source: { kind: "directory", path: REPO_CWD },
+  });
+  const allowed = findByType(emitted, "workspace.create.response");
+  expect(allowed?.payload.error).toBeNull();
+  expect(allowed?.payload.workspace?.workspaceDirectory).toBe(REPO_CWD);
+});
+
 test("fetch_workspaces_request pre-filters without building unrelated descriptors and still matches live git branch names", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "paseo-prefilter-"));
   const targetDir = path.join(root, "target");
@@ -13465,6 +13699,58 @@ function setupProjectlessSessionHarness() {
     legacySource,
   };
 }
+
+test.each(["workspace.write", "hub.execute"] as const)(
+  "workspace agent receipt replay requires current agent permission (%s)",
+  async (permission) => {
+    const { session, emittedBySource, capableSource, createdAgents, tempHome } =
+      setupProjectlessSessionHarness();
+    const request = {
+      type: "workspace.create.request",
+      idempotencyKey: "synthetic-workspace-receipt",
+      source: { kind: "managed_directory" },
+      agent: { config: { cwd: "", provider: "codex" }, initialPrompt: "Synthetic task" },
+      subscribe: true,
+    } as const;
+
+    try {
+      session.setPermissions(["workspace.manage", permission]);
+      await session.handleMessage({ ...request, requestId: "synthetic-create" }, capableSource);
+      const created = findByType(
+        emittedBySource.get(capableSource) ?? [],
+        "workspace.create.response",
+      );
+      expect(created?.payload).toMatchObject({ error: null, agent: { id: expect.any(String) } });
+
+      emittedBySource.set(capableSource, []);
+      session.setPermissions(["workspace.manage"]);
+      await session.handleMessage({ ...request, requestId: "synthetic-denied" }, capableSource);
+      const denied = emittedBySource.get(capableSource) ?? [];
+      expect(findByType(denied, "workspace.create.response")?.payload).toMatchObject({
+        errorCode: "permission_denied",
+        workspace: null,
+      });
+      expect(findByType(denied, "workspace.create.response")?.payload.agent).toBeUndefined();
+      expect(findByType(denied, "workspace.create.update")).toBeUndefined();
+
+      emittedBySource.set(capableSource, []);
+      session.setPermissions(["workspace.manage", permission]);
+      await session.handleMessage({ ...request, requestId: "synthetic-allowed" }, capableSource);
+      expect(
+        findByType(emittedBySource.get(capableSource) ?? [], "workspace.create.response")?.payload,
+      ).toMatchObject({
+        error: null,
+        agent: { id: created?.payload.agent?.id },
+        workspace: { id: created?.payload.workspace?.id },
+        creation: { phase: "completed" },
+      });
+      expect(createdAgents).toHaveLength(1);
+    } finally {
+      await session.cleanup();
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  },
+);
 
 test("managed_directory creation allocates $PASEO_HOME/workspaces/<id>, launches initial agent with empty cwd, and filters legacy clients", async () => {
   const {
