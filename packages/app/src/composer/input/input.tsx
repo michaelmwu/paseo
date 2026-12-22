@@ -568,7 +568,9 @@ function usePasteEffect(args: PasteEffectArgs): void {
       const { isSubmitLoading, onPasteFiles } = filePasteState.current;
       if (!isConnected || isSubmitLoading || !onPasteFiles || getIsElectron()) return false;
 
-      const files = Array.from(clipboardData?.files ?? []).filter((file) => !isRasterImageFile(file));
+      const files = Array.from(clipboardData?.files ?? []).filter(
+        (file) => !isRasterImageFile(file),
+      );
       if (files.length === 0) return false;
 
       onPasteFiles(files);
