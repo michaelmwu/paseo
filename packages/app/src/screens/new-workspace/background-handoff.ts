@@ -47,6 +47,8 @@ export function captureWorkspaceDraftCleanup(
 ): (preparedDraftId?: string, mode?: "handoff") => void | Promise<void> {
   const capturedSourceDraftId = input.sourceDraftId?.trim() || input.draftId?.trim() || "";
   const scopeKey = input.draftContextScopeKey ?? "";
+  // Include text entered in the submit event's task before capturing the draft revision.
+  useDraftStore.getState().flushDraftText(input.draftKey);
   const captured = useDraftStore.getState();
   const draft = captured.drafts[input.draftKey];
   const metadataVersion = captured.metadataVersionByDraftKey[input.draftKey];
