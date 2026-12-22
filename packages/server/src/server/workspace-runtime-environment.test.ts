@@ -141,8 +141,11 @@ describe("WorkspaceRuntimeEnvironmentService", () => {
   });
 
   it("keeps explicit service ports outside the workspace block", async () => {
-    const [firstPort, secondPort] = await getFreePortPair();
-    const service = new WorkspaceRuntimeEnvironmentService();
+    const [firstPort, secondPort] = [40_000, 40_001];
+    const service = new WorkspaceRuntimeEnvironmentService({
+      random: () => 0,
+      checkPortAvailable: async () => true,
+    });
 
     const environment = await service.ensure({
       workspaceId: "workspace-with-explicit-service",
