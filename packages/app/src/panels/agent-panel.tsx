@@ -28,6 +28,7 @@ import { StyleSheet as RNStyleSheet, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import invariant from "tiny-invariant";
 import { shallow, useShallow } from "zustand/shallow";
+import { useHostFeature } from "@/runtime/host-features";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useAgentStreamTail } from "@/agent-stream/use-agent-stream-tail";
 import { AgentStreamView, type AgentStreamViewHandle } from "@/agent-stream/view";
@@ -110,6 +111,7 @@ import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timel
 import { AgentTracks } from "@/panels/agent-tracks";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
+import { ProviderLoginCallout } from "@/provider-login/provider-login-callout";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
 import {
@@ -412,9 +414,16 @@ function surfaceShowsComposer(surface: ConversationSurface): boolean {
  * first prompt creates the agent and the tab retargets. The agent gates are idle for a draft.
  */
 export function AgentConversationPanel() {
+  const { t } = useTranslation();
   const { workspace, commands, tabId, host } = usePaneContext();
-  const { openFileInWorkspace } = commands;
+  const { openFileInWorkspace, openPreferredTarget } = commands;
   const target = usePaneTarget();
+  const latestTurnSupported = useHostFeature(workspace.serverId, "latestTurnChanges");
+  const turnAgentId = target.kind === "agent" ? target.agentId : undefined;
+  const openLatestTurn = useCallback(() => {
+    if (!turnAgentId) return;
+    openPreferredTarget({ kind: "working_diff", turnAgentId, focusRequestId: Date.now() }, "diffs");
+  }, [openPreferredTarget, turnAgentId]);
   const { isInteractive } = usePaneFocus();
   const isCompact = useIsCompactFormFactor();
   const openOutsideDirectory = useOpenOutsideWorkspaceFolder(workspace.serverId);
@@ -440,6 +449,18 @@ export function AgentConversationPanel() {
 
   return (
     <RetainedChatContent>
+      {latestTurnSupported && target.kind === "agent" && (
+        <View style={styles.turnChangesAction}>
+          <Button
+            size="sm"
+            variant="ghost"
+            testID="agent-open-latest-turn"
+            onPress={openLatestTurn}
+          >
+            {t("workspace.git.diff.latestTurnOpen")}
+          </Button>
+        </View>
+      )}
       <AgentPanelContent
         serverId={workspace.serverId}
         workspace={workspace}
@@ -1299,6 +1320,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     getRevision,
     clear,
     isHydrated,
+    hydrationError,
+    retryHydration,
     attachmentFocusRequestId,
     composerState,
   } = rawAgentInputDraft;
@@ -1314,6 +1337,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       getRevision,
       clear,
       isHydrated,
+      hydrationError,
+      retryHydration,
       attachmentFocusRequestId,
       composerState,
     }),
@@ -1328,6 +1353,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       getRevision,
       clear,
       isHydrated,
+      hydrationError,
+      retryHydration,
       attachmentFocusRequestId,
       composerState,
     ],
@@ -1335,6 +1362,12 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const parentCallout = parentAgentId ? (
     <ParentAgentCallout serverId={serverId} parentAgentId={parentAgentId} />
   ) : null;
+  const viewSubmittedMessage = useCallback(
+    async (clientMessageId: string) => {
+      return (await streamViewRef.current?.focusSubmittedMessage(clientMessageId)) ?? false;
+    },
+    [streamViewRef],
+  );
   const agentComposerSection = showsComposer ? (
     <RenderProfile id={`AgentComposerSection:${agentId}`}>
       <AgentComposerSection
@@ -1353,6 +1386,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={handleComposerHeightChange}
         onMessageSent={handleMessageSent}
+        onViewSubmittedMessage={viewSubmittedMessage}
       />
     </RenderProfile>
   ) : (
@@ -1368,10 +1402,9 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   ) : (
     agentComposerSection
   );
+  const revealInitialHistory = hasCachedHistory || showHistorySyncError;
   const isInitialHistoryLoading =
-    routeBottomAnchorRequest?.reason === "initial-entry" &&
-    !hasCachedHistory &&
-    !showHistorySyncError;
+    routeBottomAnchorRequest?.reason === "initial-entry" && !revealInitialHistory;
   const historyPresentation = useHistoryPresentation({
     serverId,
     agentId,
@@ -1403,7 +1436,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
           routeBottomAnchorRequest={routeBottomAnchorRequest}
           hasAppliedAuthoritativeHistory={hasAppliedAuthoritativeHistory}
           isInitialHistoryLoading={isInitialHistoryLoading}
-          revealInitialHistory={hasCachedHistory || showHistorySyncError}
+          revealInitialHistory={revealInitialHistory}
           suppressInitialHide={historyPresentation.suppressInitialHide}
           reservesTrack={showsTrack}
           onInitialHistoryVisibilityChange={historyPresentation.onInitialHistoryVisibilityChange}
@@ -1427,6 +1460,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       {showHistorySyncError ? (
         <TimelineSyncErrorCallout isRetrying={isRetryingHistorySync} onRetry={retryTimelineSync} />
       ) : null}
+      {draft ? null : <ProviderLoginCallout serverId={serverId} agentId={agentId} />}
     </View>
   );
 
@@ -1908,6 +1942,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
   onAttentionPromptSend,
   onComposerHeightChange,
   onMessageSent,
+  onViewSubmittedMessage,
 }: {
   agentId?: string;
   serverId: string;
@@ -1924,6 +1959,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
   onAttentionPromptSend: () => void;
   onComposerHeightChange: (height: number) => void;
   onMessageSent: () => void;
+  onViewSubmittedMessage: (clientMessageId: string) => Promise<boolean>;
 }) {
   if (!agentId) {
     return null;
@@ -1953,6 +1989,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
     onAttentionPromptSend,
     onComposerHeightChange,
     onMessageSent,
+    onViewSubmittedMessage,
   };
   if (surface.kind === "embed") {
     return surface.composer ? (
@@ -1974,6 +2011,7 @@ interface AgentComposerProps {
   onAttentionPromptSend: () => void;
   onComposerHeightChange: (height: number) => void;
   onMessageSent: () => void;
+  onViewSubmittedMessage: (clientMessageId: string) => Promise<boolean>;
 }
 
 /** What differs between the composer of a workspace tab and that of an embed. */
@@ -1999,6 +2037,7 @@ function AgentComposer({
   onAttentionPromptSend,
   onComposerHeightChange,
   onMessageSent,
+  onViewSubmittedMessage,
   workspaceId,
   onClientSlashCommand,
   attachmentScopeKeys,
@@ -2040,6 +2079,7 @@ function AgentComposer({
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={onComposerHeightChange}
         onMessageSent={onMessageSent}
+        onViewSubmittedMessage={onViewSubmittedMessage}
         onClientSlashCommand={onClientSlashCommand}
         inputMode={inputMode}
         placeholder={placeholder}
@@ -2297,6 +2337,7 @@ const animatedStaticStyles = RNStyleSheet.create({
 });
 
 const styles = StyleSheet.create((theme) => ({
+  turnChangesAction: { alignItems: "flex-start", paddingHorizontal: theme.spacing[2] },
   root: {
     flex: 1,
     backgroundColor: theme.colors.surface0,

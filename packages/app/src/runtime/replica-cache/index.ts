@@ -9,10 +9,13 @@ import {
   AgentRuntimeInfoSchema,
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
+  AgentTurnChangesSchema,
   ForgeWebSchema,
   ProviderOptionsSchema,
   UserMessageAuthorSchema,
+  ProjectPlacementPayloadSchema,
   WorkspaceGitHubRuntimePayloadSchema,
+  WorkspaceLaunchPayloadSchema,
 } from "@getpaseo/protocol/messages";
 import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
 import type { PluginTimelineData } from "@getpaseo/plugin";
@@ -150,6 +153,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     ...TimelineItemBaseShape,
     kind: z.literal("assistant_message"),
     messageId: z.string().optional(),
+    quotaResetAt: z.string().optional(),
     text: z.string(),
     // Reject old caches containing display fragments; refetch the complete source text.
   }),
@@ -279,6 +283,8 @@ const StoredAgentSnapshotSchema = z.strictObject({
   updatedAt: IsoDateSchema,
   lastUserMessageAt: IsoDateSchema.nullable(),
   status: AgentStatusSchema,
+  // Require the key so older rows invalidate the agent cursor and fetch the comparison.
+  latestTurnChanges: AgentTurnChangesSchema.nullable(),
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
   waitingOn: z.number().int().nonnegative().optional(),
   activeTurn: z
@@ -391,10 +397,14 @@ const StoredWorkspaceSchema = z.strictObject({
   archivingAt: z.string().nullable(),
   diffStat: z.strictObject({ additions: z.number(), deletions: z.number() }).nullable(),
   scripts: z.array(WorkspaceScriptSchema),
+  launches: z.array(WorkspaceLaunchPayloadSchema).optional(),
   gitRuntime: WorkspaceGitRuntimeSchema,
   githubRuntime: WorkspaceGitHubRuntimePayloadSchema,
   forge: z.string().optional(),
   forgeWeb: ForgeWebSchema.optional(),
+  // Legacy rows can still paint while the expired checkpoint forces a refresh of checkout facts.
+  // The daemon may also omit project placement from a current workspace descriptor.
+  project: ProjectPlacementPayloadSchema.optional(),
 });
 
 const StoredProjectSchema = z.strictObject({
@@ -457,13 +467,10 @@ const DirectoryCheckpointSchema = z.strictObject({
 
 // A checkpoint is trusted only when this version wrote it. Earlier writers could store one for a
 // directory the cache no longer held: unversioned ones after an overlapping refresh, version 1
-// after an eviction, version 2 after another tab evicted the host. Version 3 was written before
-// the app received workspaces with no project: the daemon left them out of those responses but
-// still advanced the cursor past them, so catching up from it would never send them. Version 4 was
-// written before asleep agents persisted modes, controls, options, and runtimeInfo (and before the
-// daemon persisted asleep modes and capabilities). Rejecting them revalidates directory contents
-// once without evicting cached rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 5;
+// after an eviction, and version 2 after another tab evicted the host. Versions 3–6 could
+// omit projectless workspaces, asleep agent metadata, launches or checkout facts while advancing the same cursor.
+// Revalidate directories once while keeping the cached rows and timelines.
+const DIRECTORY_CHECKPOINT_VERSION = 7;
 
 const StoredDirectoryCheckpointSchema = z.strictObject({
   version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
@@ -571,6 +578,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         ...base,
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
+        ...(item.quotaResetAt ? { quotaResetAt: item.quotaResetAt } : {}),
         text: item.text,
       };
     case "thought":
@@ -704,6 +712,7 @@ function deserializeBuiltinTimelineItem(
         ...base,
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
+        quotaResetAt: item.quotaResetAt,
         text: item.text,
       };
     case "thought":
@@ -821,6 +830,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt?.toISOString() ?? null,
     status: agent.status,
+    latestTurnChanges: agent.latestTurnChanges ?? null,
     ...serializeActiveTurn(agent.turn),
     capabilities: serializeAgentCapabilities(agent.capabilities),
     currentModeId: agent.currentModeId,
@@ -920,10 +930,12 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
       exitCode: script.exitCode,
       terminalId: script.terminalId,
     })),
+    launches: workspace.launches,
     gitRuntime: workspace.gitRuntime,
     githubRuntime: workspace.githubRuntime,
     forge: workspace.forge,
     forgeWeb: workspace.forgeWeb,
+    project: workspace.project,
   };
 }
 

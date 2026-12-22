@@ -3,6 +3,10 @@ import { pluginGallery } from "./plugin-gallery";
 
 export const en = {
   schedules: {
+    searchPlaceholder: "Search schedules",
+    searchEmpty: "No schedules match your search",
+    clearSearch: "Clear search",
+    clearSearchLabel: "Clear schedule search",
     title: "Schedules",
     active: "Active",
     ended: "Ended",
@@ -97,6 +101,7 @@ export const en = {
     total: "{{total}} matches",
   },
   common: {
+    openRepository: "Open repository",
     bottomSheetBackdrop: "Bottom sheet backdrop",
     back: "Back",
     loading: "Loading...",
@@ -105,6 +110,7 @@ export const en = {
       back: "Back",
       cancel: "Cancel",
       close: "Close",
+      openFiles: "Open Files",
       copy: "Copy",
       copyLine: "Copy line",
       dismiss: "Dismiss",
@@ -161,8 +167,20 @@ export const en = {
       modelPlaceholder: "Search models...",
       profilePlaceholder: "Search profiles...",
       themePlaceholder: "Search themes...",
+      projectPlaceholder: "Search projects...",
+      hostScope: "Host",
+      allHosts: "All hosts",
       workspacePlaceholder: "Search workspaces...",
       actionPlaceholder: "Search actions...",
+      messagePlaceholder: "Search messages...",
+      searchingMessages: "Searching messages...",
+      messagesHint: "Search what you and your agents wrote in every session",
+      newestMessageMatches: "Newest {{limit}} matches",
+      messageSearchUnsupported: "Update Paseo on {{hosts}} to search messages there",
+      messageSearchHostFailed: "Couldn't search messages on {{hosts}}",
+      messageSearchIndexing: "Indexing {{sessions}} older sessions… results update as they finish.",
+      messageSearchUnavailable:
+        "{{sessions}} sessions weren't searched: their provider can't replay them in the background.",
       searchingFiles: "Searching files...",
       searchingArchived: "Searching archived…",
       clearSearch: "Clear search",
@@ -183,7 +201,9 @@ export const en = {
       tabs: {
         all: "All",
         workspaces: "Workspaces",
+        projects: "Projects",
         archived: "Archived",
+        messages: "Messages",
         actions: "Actions",
       },
       newAgent: "New agent",
@@ -217,11 +237,32 @@ export const en = {
     },
   },
   composer: {
+    outbox: {
+      pending: "Saved on this device. Waiting for the host or agent to be ready.",
+      sending: "Sending…",
+      needsReview: "Delivery is unconfirmed. Check status before taking another action.",
+      retry: "Retry delivery",
+      discard: "Discard saved message",
+      attachmentMessage: "Message with attachments",
+
+      failed: "Not delivered. Retry this saved message.",
+      inFlight: "The host is still processing this message. Checking automatically…",
+      checking: "Checking delivery…",
+      check: "Check delivery status",
+    },
+    viewMessage: "Find message",
     placeholders: {
       desktop: "Message the agent, tag @files, or use /commands and /skills",
       mobile: "Message, @files, /commands",
       fallback: "Message...",
       terminal: "Prompt",
+    },
+    quotaReset: {
+      action: "Resume at reset",
+      available: "Claude reports a quota reset at {{time}}.",
+      scheduled: "This chat is scheduled to resume at {{time}}.",
+      paused: "Quota reset continuation is paused.",
+      error: "Could not update the quota reset continuation. Try again.",
     },
     input: {
       accessibilityLabel: "Message agent...",
@@ -302,10 +343,17 @@ export const en = {
       untitledImage: "Image",
     },
     errors: {
+      draftLoadFailed: "Could not load the saved draft.",
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
+      messageLookupFailed:
+        "Could not refresh the conversation. Delivery is still unconfirmed. Reconnect and try finding the message again.",
+      messageNotFound:
+        "Could not find this message in the available history. Delivery is still unconfirmed.",
       failedToSend: "Failed to send message",
       sendConnectionLost: "Connection lost. Paseo could not confirm that your message was sent.",
       failedToCreateAgent: "Failed to create agent",
+      creationOutcomeUnknown:
+        "The previous start may still be running. Check your workspaces and agents before starting another.",
       noHostSelected: "No host selected",
       initialPromptRequired: "Initial prompt is required",
       alreadyLoading: "Already loading",
@@ -370,6 +418,7 @@ export const en = {
     empty: "Start chatting with this agent...",
     scrollToBottom: "Scroll to bottom",
     historyLoadFailed: "Couldn't load agent history",
+    messageJumpFailed: "Couldn't open that message",
     messageCapped: "This message was capped ({{bytes}} bytes).",
     permission: {
       rejectedPlan: "Rejected plan",
@@ -383,7 +432,40 @@ export const en = {
       implement: "Implement",
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
+      addFeedback: "Add feedback",
+      requestChanges: "Request changes",
+      implementWithNotes: "Implement with notes",
+      feedbackPlaceholder: "Give feedback on the plan",
+      stalePlan: "This plan is no longer awaiting review.",
+      planReviewFailed: "Couldn't send plan feedback.",
     },
+  },
+  providerLogin: {
+    title: "Log in to {{name}}",
+    starting: "Starting the login on this host...",
+    loggingIn: "Logging in...",
+    link: "Sign-in link",
+    open: "Open",
+    copyFailed: "Unable to copy the link",
+    pasteHint: "Open the link, sign in, then paste the code the page shows",
+    deviceHint: "Open the link, sign in, and enter this code there",
+    code: "Code",
+    codePlaceholder: "Paste the code from the sign-in page",
+    logIn: "Log in",
+    pasteAndLogIn: "Paste & Log in",
+    clipboardEmpty: "The clipboard is empty",
+    clipboardFailed: "Unable to read the clipboard",
+    deviceCode: "One-time code",
+    waiting: "Waiting for you to finish signing in...",
+    succeededTitle: "{{name}} is logged in",
+    succeeded: "Agents on this host use the new login from their next turn.",
+    failedTitle: "Login failed",
+    hostUnavailable: "The host is not connected",
+    tryAgain: "Try again",
+    done: "Done",
+    callout: "{{name}} needs a new login on this host",
+    settingsLabel: "Account login",
+    settingsHint: "Sign in again on this host when the login expires",
   },
   agentPanel: {
     states: {
@@ -975,7 +1057,7 @@ export const en = {
         view: "View terminal",
       },
       accessibility: {
-        trigger: "Workspace scripts",
+        trigger: "Run workspace commands",
         openService: "View {{scriptName}} service",
         viewTerminal: "View {{scriptName}} terminal",
         runScript: "Run {{scriptName}} script",
@@ -1007,6 +1089,34 @@ export const en = {
         stopFailed: "Failed to stop {{scriptName}}",
         running: "Running",
         runningCount: "{{count}} running",
+      },
+    },
+    launches: {
+      title: "Launches",
+      actions: {
+        switch: "Switch",
+        start: "Start",
+        stop: "Stop",
+        view: "Output",
+        openService: "View service",
+      },
+      accessibility: {
+        switchLaunch: "Stop {{activeLaunchName}} and start {{launchName}}",
+        trigger: "Workspace launches",
+        launch: "{{launchName}} launch",
+        startLaunch: "Start {{launchName}}",
+        stopLaunch: "Stop {{launchName}}",
+        viewTerminal: "View {{launchName}} terminal",
+        openService: "View {{hostname}} service",
+      },
+      states: {
+        running: "Running",
+        stopped: "Stopped",
+        stopping: "Stopping…",
+        noListeners: "No listening ports detected yet",
+        startFailed: "Failed to start {{launchName}}",
+        stopFailed: "Failed to stop {{launchName}}",
+        portRange: "ports {{base}}–{{end}}",
       },
     },
     tree: {
@@ -1212,6 +1322,12 @@ export const en = {
         checkingRepository: "Checking repository...",
         notRepository: "Not a git repository",
         diffMode: "Diff mode",
+        latestTurn: "Latest turn",
+        latestTurnOpen: "View latest turn changes",
+        latestTurnDescription: "Worktree changes during the agent’s latest turn",
+        latestTurnChooseAgent: "Choose an agent",
+        latestTurnRunning: "Changes will appear when this turn finishes.",
+        latestTurnUnavailable: "No capture available for the latest turn.",
         all: "All changes",
         uncommitted: "Uncommitted",
         committed: "Committed",
@@ -1651,6 +1767,8 @@ export const en = {
         archivedCount: "{{count}} workspaces archived",
         undoArchive: "Undo",
         undoArchiveFailed: "Couldn't undo the archive",
+        markAsReadFailed: "Failed to mark workspace as read",
+        markAsUnreadFailed: "Failed to mark workspace as unread",
         archivedDirectoryLeftBehind: "Workspace archived. Its folder is still on disk: {{path}}",
       },
     },
@@ -2972,6 +3090,46 @@ export const en = {
       hostLoadFailed: "Couldn't load projects from host {{hostName}}: {{message}}",
       editProject: "Edit {{projectName}}",
     },
+    projectLinks: {
+      entry: {
+        sectionTitle: "Projects across hosts",
+        linkProjects: "Link projects",
+        matches: "{{count}} verified matches to review",
+        matches_one: "{{count}} verified match to review",
+        matches_other: "{{count}} verified matches to review",
+        savedLinks: "Links saved on this device",
+        linkAction: "Link projects…",
+        manageAction: "Project links…",
+        hint: "Group copies of the same Git repository in your sidebar.",
+      },
+      sheet: {
+        title: "Link projects across hosts",
+        deviceOnly:
+          "Linking groups projects in the sidebar on this device. Workspaces, settings, and files stay on their hosts.",
+        matchesTitle: "Verified matches",
+        matchesDescription:
+          "These entries have the same Git remote and project subdirectory, but are still separate.",
+        linkedTitle: "Linked projects",
+        noMatchesTitle: "No project links to review",
+        noMatchesDescription:
+          "Open a workspace in the same repository on two hosts. Matching projects that are still separate appear here.",
+        linkProjects: "Link {{count}} projects",
+        remote: "Git remote",
+        subdirectory: "Project subdirectory",
+        path: "Path",
+        needsReviewTitle: "Needs review",
+        needsReviewDescription:
+          "The latest Git facts no longer confirm this link, so Paseo keeps these projects separate.",
+        projectUnavailable: "This project is not currently available.",
+        saving: "Saving project link…",
+        saveFailed: "Couldn't save the project link. Try again.",
+        unlink: "Unlink",
+      },
+      toasts: {
+        linked: "Projects linked on this device",
+        unlinked: "Project link removed",
+      },
+    },
     groupInfo: "About {{title}}",
     sections: {
       general: "General",
@@ -3637,6 +3795,8 @@ export const en = {
         switchRecentWorkspace: "Switch recent workspace",
         switchRecentWorkspaceReverse: "Switch recent workspace (reverse)",
         jumpToTab: "Jump to tab",
+        goBack: "Go back",
+        goForward: "Go forward",
         previousWorkspace: "Previous workspace",
         nextWorkspace: "Next workspace",
         previousTab: "Previous tab",
@@ -3785,6 +3945,49 @@ export const en = {
         removeErrorTitle: "Error",
         removeErrorMessage: "Unable to remove connection",
         timeout: "Timeout",
+      },
+      instructions: {
+        title: "Allow instructions from another host",
+        help: "Set a default approval policy for a sending host. Override it for individual workspaces.",
+        trust:
+          "Anyone who can direct agents on the sending host can use this grant. Existing full-access connections keep their current access.",
+        offline: "Connect to this host to manage incoming instructions.",
+        update: "Update this host to manage incoming instructions.",
+        source: "Sending host",
+        policy: "Default approval policy",
+        workspace: "Workspace overrides",
+        workspacePolicy: "Workspace approval policy",
+        inherit: "Use host default",
+        blocked: "Block instructions",
+        chooseWorkspace: "Choose a workspace",
+        noWorkspaces: "No active workspaces",
+        save: "Save instruction policy",
+        allWorkspaces: "All workspaces",
+        legacyConversation: "Conversation grant",
+        summaryTitle: "Share activity summaries",
+        summaryHelp:
+          "Give another host read-only access to agent status, turn outcomes, and attention in one workspace. This is separate from instruction permissions.",
+        summaryReader: "Reader host",
+        summaryChooseReader: "Choose a host",
+        summaryWorkspace: "Workspace",
+        summaryReaderUnavailable: "{{host}} must be online and support activity summaries.",
+        summaryShare: "Share activity summary",
+        summaryRefresh: "Refresh activity summary grant",
+        ask: "Ask each time",
+        unattended: "Allow unattended",
+        allow: "Allow instructions",
+        approve: "Approve",
+        deny: "Deny",
+        revoke: "Revoke",
+        noSources: "Connect another host in Settings first.",
+        pending: "Awaiting your approval",
+        sourceOffline: "{{host}} is offline. Reconnect it in Settings → Hosts to save this grant.",
+        sourceChecking: "Checking whether {{host}} supports host instructions…",
+        sourceUnsupported:
+          "The daemon on {{host}} does not support host instructions. Install a build that includes this feature on {{host}}, then reconnect it.",
+        loadFailed: "Could not load instruction policies. Check your connection to this host.",
+        workspacesFailed: "Could not load workspaces. Check your connection to this host.",
+        changeFailed: "Could not update incoming instructions. Try again.",
       },
       pairDevices: {
         rowTitle: "Pair a device",
@@ -4183,6 +4386,13 @@ export const en = {
       },
     },
     project: {
+      details: {
+        title: "Project details",
+        sourceDirectory: "Source directory",
+        copySourceDirectory: "Copy source directory",
+        repository: "Repository",
+        openRepositoryFailed: "Couldn't open the repository.",
+      },
       noEditableTarget: "This project isn't editable on this host.",
       backToProjects: "Back to projects",
       edit: {
@@ -4222,7 +4432,7 @@ export const en = {
       },
       scripts: {
         title: "Scripts",
-        info: "Long-running services and one-off commands you can launch from any agent in this project",
+        info: "Named commands in the Run menu. Scripts run on demand; services stay running and expose one HTTP port. Existing worktrees use their own checked-out script definitions.",
         empty: "No scripts yet.",
         untitled: "Untitled script",
         port: "port {{port}}",
@@ -4242,6 +4452,32 @@ export const en = {
         serviceHint: "Paseo supervises the process and assigns a port via $PASEO_PORT",
         actions: {
           add: "Add script",
+          edit: "Edit",
+          remove: "Remove",
+        },
+      },
+      launches: {
+        title: "Launches",
+        info: "Commands that start a whole development stack, such as bin/dev. They appear beside scripts and services in Run. One launch runs per workspace; switching stops the current launch. These definitions apply to every workspace in this project.",
+        empty: "Already use bin/dev or npm run dev? Add it as a launch.",
+        untitled: "Untitled launch",
+        menuAccessibility: "Open launch menu",
+        removeTitle: "Remove launch?",
+        removeMessage: "Remove {{name}}?",
+        removeFallbackName: "this launch",
+        name: "Name",
+        command: "Command",
+        nameAccessibility: "Launch name",
+        commandAccessibility: "Launch command",
+        nameRequired: "Name is required",
+        nameDuplicate: "Each launch needs a unique name",
+        commandRequired: "Command is required",
+        newLaunch: "New launch",
+        editLaunch: "Edit {{name}}",
+        commandHint:
+          "Use your existing dev command and keep it running in the foreground. It receives PASEO_PORT_BASE, PASEO_PORT_END, and COMPOSE_PROJECT_NAME. Output opens in a terminal tab; listening ports appear under the launch.",
+        actions: {
+          add: "Add launch",
           edit: "Edit",
           remove: "Remove",
         },
@@ -4322,6 +4558,12 @@ type ProjectSuggestionsPluralKey = `addSelected_${PluralCategory}`;
 // i18next plural categories differ by locale, so locale catalogs may add the
 // explicit v4 suffixes they need while retaining the canonical fallback keys.
 export type TranslationResources = TranslationResourcesBase & {
+  settings: TranslationResourcesBase["settings"] & {
+    projectLinks: TranslationResourcesBase["settings"]["projectLinks"] & {
+      entry: TranslationResourcesBase["settings"]["projectLinks"]["entry"] &
+        Partial<Record<`matches_${PluralCategory}`, string>>;
+    };
+  };
   composer: TranslationResourcesBase["composer"] & {
     queue: TranslationResourcesBase["composer"]["queue"] &
       Partial<Record<ComposerQueuePluralKey, string>>;

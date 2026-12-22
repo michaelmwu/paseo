@@ -39,7 +39,7 @@ export class ScheduleSession {
     SessionOutboundMessage,
     { type: "schedule/list/response" }
   >["payload"]["schedules"][number] {
-    const { runs: _runs, ...summary } = schedule;
+    const { runs: _runs, retainedSession: _retainedSession, ...summary } = schedule;
     return summary;
   }
 
@@ -82,15 +82,24 @@ export class ScheduleSession {
         request.target.type === "self"
           ? { type: "agent" as const, agentId: request.target.agentId }
           : request.target;
-      const schedule = await this.scheduleService.create({
-        prompt: request.prompt,
-        name: request.name,
-        cadence: request.cadence,
-        target,
-        maxRuns: request.maxRuns,
-        expiresAt: request.expiresAt,
-        runOnCreate: request.runOnCreate,
-      });
+      if (request.quotaResetMessageId && target.type !== "agent") {
+        throw new Error("Quota reset schedules require an existing chat");
+      }
+      const schedule =
+        request.quotaResetMessageId && target.type === "agent"
+          ? await this.scheduleService.createQuotaResume(
+              target.agentId,
+              request.quotaResetMessageId,
+            )
+          : await this.scheduleService.create({
+              prompt: request.prompt,
+              name: request.name,
+              cadence: request.cadence,
+              target,
+              maxRuns: request.maxRuns,
+              expiresAt: request.expiresAt,
+              runOnCreate: request.runOnCreate,
+            });
       this.host.emit({
         type: "schedule/create/response",
         payload: {
