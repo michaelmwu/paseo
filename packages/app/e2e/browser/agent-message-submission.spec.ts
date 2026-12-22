@@ -1590,7 +1590,7 @@ test.describe("Agent message submission", () => {
     await replaySteeredSleepTurnInBrowser(page, testInfo, "codex");
   });
 
-  test("restores the draft when queueing loses the connection", async ({ page }, testInfo) => {
+  test("keeps queued text in the outbox when delivery is unconfirmed", async ({ page }, testInfo) => {
     test.setTimeout(120_000);
     const gate = await gateNextAgentMessage(page);
     const agent = await startRunningMockAgent(page, {
@@ -1602,9 +1602,25 @@ test.describe("Agent message submission", () => {
     try {
       await fillComposerDraft(page, prompt);
       await sendDraftToQueue(page);
-      await gate.waitForRequest();
+      expect((await gate.waitForRequest()).activeTurnBehavior).toBe("queue");
+      // The gate drops the connection without giving the client a delivery outcome.
       await gate.disconnect();
-      await expectFailedSubmissionRestored(page, prompt);
+
+      await expect(
+        page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(page.getByText(prompt, { exact: true })).toBeVisible();
+      await expectComposerDraft(page, "");
+      await expectComposerEditable(page);
+      await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Check delivery status", exact: true }),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(0);
+      expect(gate.requestCount()).toBe(1);
+      await page.screenshot({ path: testInfo.outputPath("queue-disconnect-unconfirmed.png") });
     } finally {
       await agent.cleanup();
     }
