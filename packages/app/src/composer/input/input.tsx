@@ -565,15 +565,17 @@ function usePasteEffect(args: PasteEffectArgs): void {
     if (!textarea) return;
 
     const pasteFiles = (clipboardData: DataTransfer | null) => {
-      const { isSubmitLoading, onPasteFiles } = filePasteState.current;
-      if (!isConnected || isSubmitLoading || !onPasteFiles || getIsElectron()) return false;
+      const { isSubmitLoading: currentSubmitLoading, onPasteFiles: currentOnPasteFiles } =
+        filePasteState.current;
+      if (!isConnected || currentSubmitLoading || !currentOnPasteFiles || getIsElectron())
+        return false;
 
       const files = Array.from(clipboardData?.files ?? []).filter(
         (file) => !isRasterImageFile(file),
       );
       if (files.length === 0) return false;
 
-      onPasteFiles(files);
+      currentOnPasteFiles(files);
       return true;
     };
 
