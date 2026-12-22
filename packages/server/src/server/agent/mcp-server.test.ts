@@ -5370,9 +5370,13 @@ describe("send_agent_prompt MCP tool", () => {
           });
           // Durable subscriber is notified of the start failure without losing the subscription.
           await vi.waitFor(() => {
-            expect(parentClient.sessions[0]!.prompts.join("\n")).toContain(
-              "Error: Requested turn could not start",
+            const notification = parentClient.sessions[0]!.prompts.join("\n");
+            const error = "Requested turn could not start";
+            expect(notification).toContain(" errored.");
+            expect(notification).toContain(
+              `<agent-response>\n[System Error] ${error}\n</agent-response>`,
             );
+            expect(notification.split(error)).toHaveLength(2);
           });
           // The next message carries the held one, and the durable subscription reports its completion.
           await invokeToolWithParsedInput(tool, {
