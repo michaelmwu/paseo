@@ -26,7 +26,6 @@ import {
   useRef,
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useImperativeHandle,
   useMemo,
@@ -555,20 +554,26 @@ function usePasteEffect(args: PasteEffectArgs): void {
     onPasteFiles,
   } = args;
 
-  const pasteFiles = useEffectEvent((clipboardData: DataTransfer | null) => {
-    if (!isConnected || isSubmitLoading || !onPasteFiles || getIsElectron()) return false;
-
-    const files = Array.from(clipboardData?.files ?? []).filter((file) => !isRasterImageFile(file));
-    if (files.length === 0) return false;
-
-    onPasteFiles(files);
-    return true;
-  });
+  const filePasteState = useRef({ isSubmitLoading, onPasteFiles });
+  useLayoutEffect(() => {
+    filePasteState.current = { isSubmitLoading, onPasteFiles };
+  }, [isSubmitLoading, onPasteFiles]);
 
   useEffect(() => {
     if (!isWeb) return;
 
     if (!textarea) return;
+
+    const pasteFiles = (clipboardData: DataTransfer | null) => {
+      const { isSubmitLoading, onPasteFiles } = filePasteState.current;
+      if (!isConnected || isSubmitLoading || !onPasteFiles || getIsElectron()) return false;
+
+      const files = Array.from(clipboardData?.files ?? []).filter((file) => !isRasterImageFile(file));
+      if (files.length === 0) return false;
+
+      onPasteFiles(files);
+      return true;
+    };
 
     let disposed = false;
     const handlePaste = (event: ClipboardEvent) => {
