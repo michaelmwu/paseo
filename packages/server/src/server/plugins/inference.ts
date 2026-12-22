@@ -1,3 +1,4 @@
+import { createProviderEnv } from "../agent/provider-launch-config.js";
 import { execFile } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -75,7 +76,7 @@ const runCli: Run = (candidate, instructions, input, timeout) =>
       command.args,
       {
         cwd: tmpdir(),
-        env: { ...process.env, PATH: path },
+        env: createProviderEnv({ overlays: [{ PATH: path }] }),
         timeout,
         killSignal: "SIGKILL",
         maxBuffer: 65536,
@@ -102,6 +103,47 @@ function validateRequest(instructions: string, input: string) {
     throw new Error("Invalid inference request");
 }
 
+async function withinDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new RunnerTimeout()), Math.max(0, deadline - Date.now()));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function discover(
+  paseo: PaseoApi,
+  configured: readonly { provider: string; model?: string }[],
+) {
+  const cwd = tmpdir();
+  const snapshot = await paseo.providers.snapshot({ cwd });
+  const eligible = configured.filter(
+    ({ model, provider }) => model && (provider === "claude" || provider === "pi"),
+  );
+  const first = eligible
+    .map(({ provider }) => snapshot.entries.find((e) => e.provider === provider && e.enabled))
+    .find((e) => e?.status === "loading" || e?.status === "ready");
+  if (!eligible.length || (snapshot.entries.length && first?.status !== "loading")) return snapshot;
+  // Discovery waits on every provider. Preserve usable candidates even if an unrelated one hangs.
+  try {
+    return await paseo.providers.waitForReady({ cwd, timeoutMs: 3000 });
+  } catch {
+    return paseo.providers.snapshot({ cwd }).catch(() => snapshot);
+  }
+}
+
+async function validateOutput(schema: ZodType | undefined, text: string, deadline: number) {
+  if (!text) throw new Error("Empty output");
+  if (!schema) return text;
+  return withinDeadline(schema.parseAsync(JSON.parse(text)), deadline);
+}
+
 let pending = 0;
 
 export function pluginInference(paseo: PaseoApi, run: Run = runCli): PluginInference {
@@ -122,10 +164,10 @@ export function pluginInference(paseo: PaseoApi, run: Run = runCli): PluginInfer
     pending++;
     try {
       const deadline = Date.now() + 20000;
-      const { config } = await paseo.config.get();
+      const { config } = await withinDeadline(paseo.config.get(), deadline);
       const configured = config.metadataGeneration.providers;
       if (!configured.length) return { ok: false, reason: "unconfigured", attempts };
-      const { entries } = await paseo.providers.waitForReady({ cwd: tmpdir(), timeoutMs: 3000 });
+      const { entries } = await withinDeadline(discover(paseo, configured), deadline);
       const seen = new Set<string>();
       for (const { provider, model } of configured) {
         // Never substitute a provider default or the active agent's model.
@@ -161,11 +203,13 @@ export function pluginInference(paseo: PaseoApi, run: Run = runCli): PluginInfer
           continue;
         }
         try {
-          if (!text) throw new Error("Empty output");
-          const value = schema ? await schema.parseAsync(JSON.parse(text)) : text;
+          const value = await validateOutput(schema, text, deadline);
           return { ok: true, ...candidate, value, attempts };
-        } catch {
-          attempts.push({ ...candidate, reason: "invalid_output" });
+        } catch (error) {
+          attempts.push({
+            ...candidate,
+            reason: error instanceof RunnerTimeout ? "timeout" : "invalid_output",
+          });
         }
       }
       return { ok: false, reason: attempts.length ? "exhausted" : "unconfigured", attempts };
