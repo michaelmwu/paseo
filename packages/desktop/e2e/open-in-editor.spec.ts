@@ -188,7 +188,12 @@ test.describe("Workspace open in editor", () => {
 
     await openWorkspaceActions(page, workspace.workspaceId);
     await page.getByRole("menuitem", { name: "Open in file manager" }).click();
-    await expect.poll(() => readFile(recordPath, "utf8")).toContain(workspace.cwd);
+    await expectEditorOpened({
+      recordPath,
+      editorId: "file-manager",
+      path: workspace.repoPath,
+      afterCount: 0,
+    });
   });
   test("opens the workspace in the file manager from the workspace header", async ({
     page,
