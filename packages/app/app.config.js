@@ -1,3 +1,4 @@
+// 508 fork: isolate Android identity, Expo configuration and license assets.
 const fs = require("node:fs");
 const path = require("node:path");
 const pkg = require("./package.json");
@@ -95,6 +96,11 @@ function resolveVariant(appVariant, isAndroidNightly) {
   }
 
   const variants = {
+    508: {
+      name: "Paseo 508",
+      packageId: "dev.co508.paseo",
+      googleServicesFile: readTrimmedEnv("GOOGLE_SERVICES_FILE_508"),
+    },
     production: {
       name: "Paseo",
       packageId: "sh.paseo",
@@ -124,6 +130,32 @@ function resolveVariant(appVariant, isAndroidNightly) {
   return variants[appVariant] ?? variants.production;
 }
 
+function resolveIdentity(appVariant, isMobileNightly, isFdroidBuild) {
+  if (appVariant !== "508") {
+    return {
+      slug: "voice-mobile",
+      scheme: "paseo",
+      owner: "getpaseo",
+      eas: { projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a" },
+      plugins: [],
+    };
+  }
+  if (isMobileNightly || isFdroidBuild) {
+    throw new Error("The 508 Android build cannot use Nightly or F-Droid settings");
+  }
+  const projectId = readTrimmedEnv("EAS_PROJECT_ID_508");
+  if (process.env.EAS_BUILD_PROFILE === "play-508" && !projectId) {
+    throw new Error("Set EAS_PROJECT_ID_508 for the 508 Expo project before building for Play");
+  }
+  return {
+    slug: "paseo-508",
+    scheme: "paseo508",
+    owner: readTrimmedEnv("EXPO_OWNER_508"),
+    eas: projectId ? { projectId } : undefined,
+    plugins: ["./plugins/with-508-license"],
+  };
+}
+
 module.exports = ({ config } = {}) => {
   const appVariant = process.env.APP_VARIANT ?? "production";
   const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
@@ -132,6 +164,8 @@ module.exports = ({ config } = {}) => {
   const isIosNightly = process.env.PASEO_IOS_NIGHTLY === "1";
   const isAndroidNightly = process.env.PASEO_ANDROID_NIGHTLY === "1";
   const isMobileNightly = isIosNightly || isAndroidNightly;
+
+  const identity = resolveIdentity(appVariant, isMobileNightly, isFdroidBuild);
 
   const nightlyVersionInput = isMobileNightly
     ? (readTrimmedEnv("PASEO_NIGHTLY_VERSION") ?? config?.version ?? pkg.version)
@@ -147,11 +181,11 @@ module.exports = ({ config } = {}) => {
 
   return {
     name: variant.name,
-    slug: "voice-mobile",
+    slug: identity.slug,
     version: appConfigVersion.version,
     orientation: "default",
     icon: "./assets/images/icon.png",
-    scheme: "paseo",
+    scheme: identity.scheme,
     userInterfaceStyle: "automatic",
     newArchEnabled: true,
     ios: {
@@ -244,6 +278,7 @@ module.exports = ({ config } = {}) => {
         },
       ],
       ...buildProfile.fdroidPlugins,
+      ...identity.plugins,
       ...(isProfileBuild || isWatchdogBuild ? [withAndroidProfileable] : []),
     ],
     experiments: {
@@ -262,10 +297,8 @@ module.exports = ({ config } = {}) => {
       diagnosticRevision: process.env.PASEO_DIAGNOSTIC_REVISION,
       diagnosticBuildTime: process.env.PASEO_DIAGNOSTIC_BUILD_TIME,
       router: {},
-      eas: {
-        projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
-      },
+      eas: identity.eas,
     },
-    owner: "getpaseo",
+    owner: identity.owner,
   };
 };
