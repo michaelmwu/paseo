@@ -273,7 +273,14 @@ test.describe("tab recovery", () => {
         const menu = await openPlusMenu(page);
         await menu.getByRole("menuitem", { name: /^Archived agents/ }).click();
         await expectArchivedAgentsMenu(page, [extra[0]!.title ?? "Archived Submenu One"]);
-        const commandCenter = await showAllArchivedAgents(page);
+        const commandCenter = await showAllArchivedAgents(page, [
+          "All",
+          "Workspaces",
+          "Projects",
+          "Archived",
+          "Messages",
+          "Actions",
+        ]);
         await expectCommandCenterTab(commandCenter, "Archived");
         await page.keyboard.press("Escape");
       });
