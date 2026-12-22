@@ -9,7 +9,7 @@ function renameLegacyFeatureValues(value: unknown): unknown {
   return "providerOptions" in rest ? rest : { ...rest, providerOptions: featureValues };
 }
 
-const WorkspaceDraftTabSetupStorageSchema = z.preprocess(
+export const WorkspaceDraftTabSetupStorageSchema = z.preprocess(
   renameLegacyFeatureValues,
   z.strictObject({
     provider: z.string(),
@@ -49,6 +49,7 @@ const WorkspaceTabTargetStorageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("working_diff"),
     focusPath: z.string().optional(),
     focusRequestId: z.number().optional(),
+    turnAgentId: z.string().optional(),
     // COMPAT(workingDiffTarget): accepted from pre-canonical tab ids; normalization removes them.
     mode: z.enum(["uncommitted", "base"]).optional(),
     baseRef: z.string().nullable().optional(),

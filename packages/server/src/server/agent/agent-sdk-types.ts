@@ -236,7 +236,25 @@ export type AgentPromptContentBlock =
 
 export type AgentPromptInput = string | AgentPromptContentBlock[];
 
+/** Internal admission constraints for a turn started from a plan review. */
+export interface PlanReviewTurn {
+  mode: "plan" | "implement";
+  permissionRequestId: string;
+  signal: AbortSignal;
+}
+
+/** Original daemon-submitted identities, before quoting or agent-message batching. */
+export interface SubmittedMessageFingerprint {
+  clientMessageId: string;
+  promptFingerprint: string;
+}
+
 export interface AgentRunOptions {
+  /** Recheck guarded starts on providers that can replace their native runtime before submission. */
+  validateBeforeProviderPrompt?: () => void;
+  submittedMessages?: readonly SubmittedMessageFingerprint[];
+
+  planReview?: PlanReviewTurn;
   outputSchema?: unknown;
   resumeFrom?: AgentPersistenceHandle;
   maxThinkingTokens?: number;
@@ -255,7 +273,10 @@ export type SteerResult =
   | { status: "unavailable" };
 
 export interface SteerActiveTurnOptions extends AgentSteerOptions {
+  /** Supersede only this proposal while delivering a review steer. */
+  planPermissionRequestId?: string;
   expectedTurnId: string;
+  deferredOnly?: boolean;
 }
 
 export interface AgentUsage {
@@ -440,7 +461,7 @@ export interface PluginTimelineItem {
 
 export type AgentTimelineItem =
   | { type: "user_message"; text: string; messageId?: string; clientMessageId?: string }
-  | { type: "assistant_message"; text: string; messageId?: string }
+  | { type: "assistant_message"; text: string; messageId?: string; quotaResetAt?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
@@ -496,6 +517,7 @@ export type AgentStreamEvent =
       error: string;
       code?: string;
       diagnostic?: string;
+      quotaResetAt?: string;
       turnId?: string;
     }
   | {
@@ -604,8 +626,8 @@ export type AgentPermissionResponse =
 
 /** A requested turn was canceled before the provider accepted it. */
 export class AgentTurnStartCanceledError extends Error {
-  constructor() {
-    super("Turn was canceled before starting");
+  constructor(message = "Turn was canceled before starting") {
+    super(message);
     this.name = "AgentTurnStartCanceledError";
   }
 }
@@ -832,6 +854,11 @@ export interface AgentPermissionResult {
   followUpPrompt?: AgentPromptInput;
 }
 
+export interface AgentPermissionResolutionOptions {
+  /** Release a blocking native plan prompt while retaining the proposal for a separate turn. */
+  deferPlanApproval?: true;
+}
+
 export interface AgentUsageSession {
   launch?: import("@getpaseo/plugin/server/provider").ProviderLaunch;
   provider: string;
@@ -855,6 +882,7 @@ export interface ProviderUsageEnvironment {
 }
 
 export interface AgentSession {
+  getResolvedModelId?(): string | null;
   /** Persist the session's current handle immediately after an interactive resume. */
   readonly persistenceUpdatedOnResume?: boolean;
   usageSession?(): AgentUsageSession | null;
@@ -876,6 +904,8 @@ export interface AgentSession {
   /** Returns an ID unique across the agent lifetime, including resumed sessions and daemon restarts. */
   startTurn(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<{ turnId: string }>;
   steerActiveTurn?(prompt: AgentPromptInput, options: SteerActiveTurnOptions): Promise<SteerResult>;
+  /** Whether a guarded steer can enter this turn while the model is passively waiting. */
+  canSteerDeferredTurn?(turnId: string): boolean;
   subscribe(
     callback: (event: AgentStreamEvent, delivery?: TimelineDelivery) => void,
     /** Only the timeline owner can decide and acknowledge delivery. */
@@ -883,6 +913,10 @@ export interface AgentSession {
   ): () => void;
   streamHistory(): AsyncGenerator<AgentStreamEvent>;
   getRuntimeInfo(): Promise<AgentRuntimeInfo>;
+  /** Compare an explicit selection against live provider state. Undefined means the live model is unavailable. */
+  matchesConfiguredModel?(modelId: string): boolean | undefined;
+  /** Compare the observed mode synchronously at guarded dispatch. */
+  matchesObservedMode?(modeId: string | null): boolean;
   getAvailableModes(): Promise<AgentMode[]>;
   getCurrentMode(): Promise<string | null>;
   setMode(modeId: string): Promise<void | AgentProviderNotice>;
@@ -890,6 +924,7 @@ export interface AgentSession {
   respondToPermission(
     requestId: string,
     response: AgentPermissionResponse,
+    options?: AgentPermissionResolutionOptions,
   ): Promise<AgentPermissionResult | void>;
   /** Null until a new provider process could resume this session; see docs/providers.md. */
   describePersistence(): AgentPersistenceHandle | null;
@@ -899,6 +934,8 @@ export interface AgentSession {
    * still uncertain.
    */
   interrupt(): Promise<void>;
+  /** A failed stop still owns a runtime even after its local turn ended. */
+  hasPendingInterruptRecovery?(): boolean;
   /** Forcibly terminate an unresponsive runtime when a graceful interrupt does not settle. */
   forceInterrupt?(): Promise<void>;
   /** Stop one currently owned background item and wait for provider confirmation. */
@@ -1041,6 +1078,12 @@ export interface AgentClient {
   >;
   readonly provider: AgentProvider;
   readonly capabilities: AgentCapabilityFlags;
+  /**
+   * A `history` resume reads the stored conversation, changes nothing in the provider, and holds
+   * no runtime once closed. Paseo imports a chat's history in the background only through a
+   * client that says so; any other chat's history is imported when the user opens it.
+   */
+  readonly readsHistoryWithoutSideEffects?: boolean;
   /** How ProviderSnapshotManager schedules and caches catalog discovery for this client. */
   readonly catalogRefresh?: ProviderCatalogRefreshMode;
   /** Sessions honor `AgentLaunchContext.wrap`. The provider registry sets it from the provider contract. */

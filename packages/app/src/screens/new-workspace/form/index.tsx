@@ -81,6 +81,7 @@ export interface NewWorkspaceFormProps {
     projectByOptionId: Map<string, HostProjectListItem>;
     iconDataByProjectViewKey: Map<string, string | null>;
     choice: NewWorkspaceProjectChoice;
+    triggerLabel?: string;
     selectedOptionId: string;
     selectedServerId: string;
     /** COMPAT(workspaceMultiplicity): without it only worktree-capable projects are selectable. */
@@ -89,7 +90,7 @@ export interface NewWorkspaceFormProps {
     onAddProject: () => void;
   };
   host: PickerControl & {
-    allHosts: HostProfile[];
+    allHosts: (Pick<HostProfile, "serverId" | "label"> & { hint?: string })[];
     selectedServerId: string;
     onSelect: (id: string) => void;
     onAddHost: () => void;
@@ -413,7 +414,7 @@ function useProjectTrigger(project: NewWorkspaceFormProps["project"]): {
     "no-project": t("newWorkspace.fields.noProject"),
     unset: "Choose project",
   }[choice.kind];
-  return { icon, value };
+  return { icon, value: project.triggerLabel ?? value };
 }
 
 /**
