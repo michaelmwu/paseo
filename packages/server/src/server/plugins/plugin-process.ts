@@ -1,3 +1,4 @@
+import { pluginInference } from "./inference.js";
 import { PluginAgentTools } from "./agent-tools.js";
 import { createAuthenticationWorker } from "../authentication/worker.js";
 import { PluginHookHandlers } from "./lifecycle/index.js";
@@ -1263,11 +1264,25 @@ export function createPluginWorker(options: {
       .then(async (input) => {
         if (!paseo) throw new Error("Plugin Paseo API is unavailable");
         if (!message.callScopeId) {
-          return await registered.handler(input, { paseo, account, origin });
+          return await registered.handler(input, {
+            paseo,
+            account,
+            origin,
+            ...(account.permissions.includes("daemon.manage")
+              ? { inference: pluginInference(paseo) }
+              : {}),
+          });
         }
         const scoped = await openScopedPaseo(message.callScopeId);
         try {
-          return await registered.handler(input, { paseo: scoped.paseo, account, origin });
+          return await registered.handler(input, {
+            paseo: scoped.paseo,
+            account,
+            origin,
+            ...(account.permissions.includes("daemon.manage")
+              ? { inference: pluginInference(scoped.paseo) }
+              : {}),
+          });
         } finally {
           await scoped.dispose();
         }
