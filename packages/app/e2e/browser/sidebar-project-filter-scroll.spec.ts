@@ -221,9 +221,16 @@ test("a workspace jump opens its project and scrolls the row into the sidebar", 
     await expect(panel.getByText("Navigation target", { exact: true })).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(header).toHaveAttribute("aria-expanded", "true");
+    const row = sidebarRow(page, subject.workspaceId);
+    const stickyHeader = scroll.getByTestId("sidebar-workspaces-section-header");
+    await expect(row).toBeVisible();
     await expect(async () => {
-      const row = await requireBox(sidebarRow(page, subject.workspaceId));
-      expect(Math.abs(row.y - (await requireBox(scroll)).y)).toBeLessThanOrEqual(1);
+      const rowBox = await requireBox(row);
+      const headerBox = await requireBox(stickyHeader);
+      const scrollBox = await requireBox(scroll);
+      const visibleTop = Math.max(scrollBox.y, headerBox.y + headerBox.height);
+      expect(Math.abs(rowBox.y - visibleTop)).toBeLessThanOrEqual(1);
+      expect(rowBox.y + rowBox.height).toBeLessThanOrEqual(scrollBox.y + scrollBox.height + 1);
     }).toPass({ timeout: 10000 });
 
     await header.click();
