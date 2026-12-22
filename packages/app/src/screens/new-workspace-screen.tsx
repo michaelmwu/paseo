@@ -709,6 +709,7 @@ function buildComposerConfig(input: {
   workspaceDirectory: string | null;
   sourceDirectory: string | null;
   initialSetup?: WorkspaceDraftTabSetup | null;
+  delayedSeedProvider?: AgentProvider;
 }): Parameters<typeof useAgentInputDraft>[0]["composer"] {
   const { serverId, workspaceDirectory, sourceDirectory, initialSetup } = input;
   const workingDir = workspaceDirectory || sourceDirectory || undefined;
@@ -716,6 +717,7 @@ function buildComposerConfig(input: {
     initialServerId: serverId || null,
     initialValues: buildComposerInitialValues({ initialSetup }),
     initialProviderOptions: initialSetup?.providerOptions,
+    delayedSeedProvider: input.delayedSeedProvider,
     context: "new-workspace" as const,
     isVisible: true,
     lockedWorkingDir: workingDir,
@@ -1300,6 +1302,7 @@ function NewWorkspaceScreenReady({
       sourceDirectory: selectedSourceDirectory,
       initialSetup:
         resolveComposerSetup(savedSetup, forkDraftSetup) ?? restoredPlacement?.composerSetup,
+      delayedSeedProvider: forkDraftSetup?.setup.provider,
     }),
   });
   const composerState = chatDraft.composerState;

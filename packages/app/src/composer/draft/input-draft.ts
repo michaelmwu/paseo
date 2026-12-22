@@ -1,6 +1,6 @@
 import { useWorkspaceAttachmentsStore } from "@/attachments/workspace-attachments-store";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import type { AgentProvider, JsonValue } from "@getpaseo/protocol/agent-types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { TextReplacement } from "@/composer/types";
 import type { DraftAgentControlsProps } from "@/composer/agent-controls";
@@ -39,6 +39,7 @@ interface AgentInputDraftComposerOptions {
   initialServerId: string | null;
   initialValues?: CreateAgentInitialValues;
   initialProviderOptions?: Record<string, unknown>;
+  delayedSeedProvider?: AgentProvider;
   /** Which composer a plugin's `useComposer()` reports. */
   context?: "draft" | "new-workspace";
   isVisible?: boolean;
@@ -351,6 +352,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     modelId: effectiveModelId,
     thinkingOptionId: effectiveThinkingOptionId,
     initialOptions: composerOptions?.initialProviderOptions,
+    delayedSeedProvider: composerOptions?.delayedSeedProvider,
   });
 
   const applyDraftAgentProfile = useCallback(
