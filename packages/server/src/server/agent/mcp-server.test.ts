@@ -5028,7 +5028,12 @@ describe("send_agent_prompt MCP tool", () => {
           expect(parseAgentMessage(client.sessions[0]!.prompts[0])).toMatchObject({
             source: { kind: "agent-notification", agentId: child.id, event: "errored" },
           });
-          expect(client.sessions[0]!.prompts[0]).toContain("Error: Start rejected");
+          const notification = client.sessions[0]!.prompts[0];
+          const error = "Start rejected";
+          expect(notification).toContain(
+            `<agent-response>\n[System Error] ${error}\n</agent-response>`,
+          );
+          expect(notification.split(error)).toHaveLength(2);
           await sendMcpAndAwaitDispatch(mcpClient, server, {
             agentId: child.id,
             prompt: "Recovery",
@@ -5370,9 +5375,13 @@ describe("send_agent_prompt MCP tool", () => {
           });
           // Durable subscriber is notified of the start failure without losing the subscription.
           await vi.waitFor(() => {
-            expect(parentClient.sessions[0]!.prompts.join("\n")).toContain(
-              "Error: Requested turn could not start",
+            const notification = parentClient.sessions[0]!.prompts.join("\n");
+            const error = "Requested turn could not start";
+            expect(notification).toContain(" errored.");
+            expect(notification).toContain(
+              `<agent-response>\n[System Error] ${error}\n</agent-response>`,
             );
+            expect(notification.split(error)).toHaveLength(2);
           });
           // The next message carries the held one, and the durable subscription reports its completion.
           await invokeToolWithParsedInput(tool, {
@@ -7581,6 +7590,43 @@ describe("update_schedule MCP tool", () => {
       inspect: vi.fn(async () => stored),
     } as unknown as ScheduleService;
   }
+
+  it("passes selected schedule targets through create and clears them on update", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    const createOrReplace = vi.fn(async (input: CreateScheduleInput) =>
+      createStoredSchedule(input),
+    );
+    const update = vi.fn(async (_input: UpdateScheduleInput) => makeStoredSchedule());
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      scheduleService: Object.assign(scheduleServiceWithUpdate(update), { createOrReplace }),
+      logger,
+    });
+    const selection = {
+      sessionPolicy: "shared-agent",
+      workspaceId: "wks_review",
+      agentId: "11111111-1111-4111-8111-111111111111",
+    };
+    await invokeToolWithParsedInput(registeredTool(server, "create_schedule"), {
+      prompt: "review",
+      cron: "0 9 * * *",
+      provider: "claude",
+      cwd: "/repo",
+      ...selection,
+    });
+    expect(createOrReplace.mock.calls[0]?.[0].target).toMatchObject({
+      type: "new-agent",
+      config: selection,
+    });
+    const patch = { sessionPolicy: "shared-workspace", workspaceId: null, agentId: null };
+    await invokeToolWithParsedInput(registeredTool(server, "update_schedule"), {
+      id: "schedule-1",
+      ...patch,
+    });
+    expect(update).toHaveBeenCalledWith({ id: "schedule-1", newAgentConfig: patch });
+  });
 
   it("calls scheduleService.update with correct input", async () => {
     const { agentManager, agentStorage } = createTestDeps();

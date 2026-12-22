@@ -37,6 +37,15 @@ function fillerTitles(count: number, nonce: string): string[] {
   return Array.from({ length: count }, (_, index) => `Filler ${index} ${nonce}`);
 }
 
+const ARCHIVED_COMMAND_CENTER_TABS = [
+  "All",
+  "Workspaces",
+  "Projects",
+  "Archived",
+  "Messages",
+  "Actions",
+] as const;
+
 test.describe("Workspace archived agents", () => {
   let client: Awaited<ReturnType<typeof connectSeedClient>>;
   let repo: { path: string; cleanup: () => Promise<void> };
@@ -99,7 +108,7 @@ test.describe("Workspace archived agents", () => {
 
     await test.step("Show all opens the Archived tab, lists archived agents first, and searches by title", async () => {
       await openArchivedAgentsMenu(page);
-      const panel = await showAllArchivedAgents(page);
+      const panel = await showAllArchivedAgents(page, ARCHIVED_COMMAND_CENTER_TABS);
       await expect(panel.getByText("Archived agents", { exact: true })).toBeVisible();
       await expectArchivedAgentsList(panel, [marmot.title, quokka.title, pelican.title]);
       await searchArchivedAgents(panel, "Quokka");
@@ -146,7 +155,7 @@ test.describe("Workspace archived agents", () => {
     });
 
     await test.step("Show all lists only them, with and without a search", async () => {
-      const panel = await showAllArchivedAgents(page);
+      const panel = await showAllArchivedAgents(page, ARCHIVED_COMMAND_CENTER_TABS);
       await expectArchivedAgentsList(panel, roots);
       await searchArchivedAgents(panel, "Write");
       await expectArchivedAgentsList(panel, [standalone[0].title]);
@@ -175,7 +184,7 @@ test.describe("Workspace archived agents", () => {
 
     await test.step("Show all opens the full list", async () => {
       await openArchivedAgentsMenu(page);
-      const panel = await showAllArchivedAgents(page);
+      const panel = await showAllArchivedAgents(page, ARCHIVED_COMMAND_CENTER_TABS);
       await expectArchivedAgentsList(panel, [otter.title, heron.title]);
     });
   });

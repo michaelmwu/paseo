@@ -147,6 +147,24 @@ function SectionMoreLink({
   );
 }
 
+export const WorkspacesBar = memo(function WorkspacesBar({
+  section,
+  callbacks,
+}: {
+  section: SidebarSection;
+  callbacks: SidebarSectionCallbacks;
+}) {
+  const resolved = useResolvedSectionRows(section.rows);
+  return section.header ? (
+    <SidebarHeader
+      header={section.header}
+      peek={resolved.leading !== null}
+      onToggleFold={callbacks.onToggleFold}
+      onBeforeCreateNavigate={callbacks.onBeforeCreateNavigate}
+    />
+  ) : null;
+});
+
 function TopLevelSectionView({
   section,
   callbacks,
@@ -453,6 +471,7 @@ function DraggableRowsBlock({
 
   return (
     <SidebarDragSequence
+      kind="workspace"
       items={items}
       keyExtractor={rowKeyExtractor}
       renderItem={renderRow}
@@ -500,6 +519,7 @@ function DraggableSectionsBlock({
 
   return (
     <SidebarDragSequence
+      kind="project"
       items={items}
       keyExtractor={sectionKeyExtractor}
       renderItem={renderSection}
