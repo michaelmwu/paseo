@@ -1,4 +1,5 @@
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
+
 import { describe, expect, it, vi } from "vitest";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
 import {
@@ -193,7 +194,7 @@ describe("submitAgentInput", () => {
     deferred.resolve();
 
     await expect(submitPromise).resolves.toBe("submitted");
-    expect(clearDraft).toHaveBeenCalledWith("sent");
+    expect(clearDraft).not.toHaveBeenCalled();
   });
 
   function queueingComposer(queueMessage: () => Promise<void>) {

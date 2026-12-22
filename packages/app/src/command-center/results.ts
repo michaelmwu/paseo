@@ -1,5 +1,6 @@
 import {
   type MatchClass,
+  type MatchRange,
   scoreMatch,
   textFieldsMatchClass,
   tokenizeQuery,
@@ -127,6 +128,25 @@ export interface CommandCenterArchivedAgentResult {
   run(): void;
 }
 
+/** A stored message a host found for the query. Opening it lands the chat on the message. */
+export interface CommandCenterMessageResult {
+  kind: "message";
+  id: string;
+  serverId: string;
+  agentId: string;
+  provider: string;
+  role: "user" | "assistant";
+  /** The text around the match, as the host cut it. */
+  title: string;
+  /** Where the query matched inside `title`, as the host found it. */
+  matches: readonly MatchRange[];
+  /** The session the message belongs to: agent title, project, host. */
+  subtitle: string;
+  activityAt: Date | null;
+  archived: boolean;
+  run(): void;
+}
+
 export interface CommandCenterContributionResult {
   kind: "contribution";
   id: string;
@@ -150,6 +170,7 @@ export type CommandCenterResult =
   | CommandCenterWorkspaceResult
   | CommandCenterFileResult
   | CommandCenterArchivedAgentResult
+  | CommandCenterMessageResult
   | CommandCenterContributionResult
   | CommandCenterShowAllResult;
 
@@ -303,6 +324,7 @@ function resultLineCount(result: CommandCenterResult): 1 | 2 | 3 {
   if (result.kind === "workspace") return result.matchedAgent ? 3 : 2;
   if (result.kind === "archived-agent") return 2;
   if (result.kind === "file" || result.kind === "show-all") return 1;
+  if (result.kind === "message") return 2;
   const presentation = result.contribution.presentation;
   return presentation.kind === "action" && presentation.subtitle ? 2 : 1;
 }

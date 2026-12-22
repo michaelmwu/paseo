@@ -202,6 +202,7 @@ export interface MessageInputProps {
   voiceModeContent?: React.ReactNode;
   /** Primary action to render when the agent is active and the composer has no sendable content. */
   activeActionContent?: React.ReactNode;
+  interruptRecoveryPending?: boolean;
   voiceServerId?: string;
   voiceAgentId?: string;
   /** When true and there's sendable content, calls onQueue instead of onSubmit */
@@ -1093,7 +1094,7 @@ interface SendMessageContext {
   exitFullscreen: () => void;
 }
 
-function sendMessageImpl(ctx: SendMessageContext): void {
+function sendMessageImpl(ctx: SendMessageContext, sendNow?: true): void {
   const trimmed = ctx.value.trim();
   if (
     !trimmed &&
@@ -1109,6 +1110,7 @@ function sendMessageImpl(ctx: SendMessageContext): void {
     attachments: ctx.attachments,
     cwd: ctx.cwd,
     forceSend: ctx.isAgentRunning || undefined,
+    ...(sendNow ? { sendNow } : {}),
   });
   // When the host preserves and locks the composer (e.g. new-workspace creation),
   // the text stays put — collapsing the height would clip it. Keep it grown.
@@ -1248,6 +1250,7 @@ interface ResolvedMessageInputProps {
   beforeVoiceContent: React.ReactNode;
   voiceModeContent: React.ReactNode;
   activeActionContent: React.ReactNode;
+  interruptRecoveryPending: boolean;
   voiceServerId: string | undefined;
   voiceAgentId: string | undefined;
   isAgentRunning: boolean;
@@ -1297,6 +1300,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     beforeVoiceContent: props.beforeVoiceContent,
     voiceModeContent: props.voiceModeContent,
     activeActionContent: props.activeActionContent,
+    interruptRecoveryPending: props.interruptRecoveryPending ?? false,
     voiceServerId: props.voiceServerId,
     voiceAgentId: props.voiceAgentId,
     isAgentRunning: props.isAgentRunning ?? false,
@@ -1380,6 +1384,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       beforeVoiceContent,
       voiceModeContent,
       activeActionContent,
+      interruptRecoveryPending,
       voiceServerId,
       voiceAgentId,
       isAgentRunning,
@@ -1672,7 +1677,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     );
 
     const canConfirmDictation = useCallback(() => client?.isConnected ?? false, [client]);
-    const isConnected = client?.isConnected ?? false;
+    const isConnected = Boolean(client?.isConnected);
     const isDictationStartEnabled = computeIsDictationStartEnabled(
       isReadyForDictation,
       isConnected,
@@ -1863,35 +1868,41 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       resetComposerHeight?.();
     }, [resetComposerHeight]);
 
-    const handleSendMessage = useCallback(() => {
-      const liveValue = textInputRef.current?.getText() ?? valueRef.current;
-      if (!preserveHeightOnSubmit) {
-        updateLiveTextPresence("");
-      }
-      sendMessageImpl({
-        value: liveValue,
-        attachments,
-        hasExternalContent,
+    const handleSendMessage = useCallback(
+      (sendNow?: true) => {
+        const liveValue = textInputRef.current?.getText() ?? valueRef.current;
+        if (!preserveHeightOnSubmit) {
+          updateLiveTextPresence("");
+        }
+        sendMessageImpl(
+          {
+            value: liveValue,
+            attachments,
+            hasExternalContent,
+            allowEmptySubmit,
+            cwd,
+            isAgentRunning,
+            onSubmit,
+            onMinimizeHeight: minimizeInputHeight,
+            preserveHeightOnSubmit,
+            exitFullscreen,
+          },
+          sendNow,
+        );
+      },
+      [
         allowEmptySubmit,
+        attachments,
         cwd,
-        isAgentRunning,
         onSubmit,
-        onMinimizeHeight: minimizeInputHeight,
+        isAgentRunning,
+        hasExternalContent,
+        minimizeInputHeight,
         preserveHeightOnSubmit,
+        updateLiveTextPresence,
         exitFullscreen,
-      });
-    }, [
-      allowEmptySubmit,
-      attachments,
-      cwd,
-      onSubmit,
-      isAgentRunning,
-      hasExternalContent,
-      minimizeInputHeight,
-      preserveHeightOnSubmit,
-      updateLiveTextPresence,
-      exitFullscreen,
-    ]);
+      ],
+    );
 
     const handleQueueMessage = useCallback(
       () =>
@@ -2013,17 +2024,19 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       ],
     );
 
-    const primaryActionKind = resolvePrimaryActionKind({
-      hasSendableContent: hasSendableComposerContent({
-        hasText: hasLiveText,
-        attachments,
-        hasExternalContent,
-      }),
-      allowEmptySubmit,
-      isAgentRunning,
-      isSubmitLoading,
-      offersVoiceMode: voiceModeContent != null,
-    });
+    const primaryActionKind = interruptRecoveryPending
+      ? "active"
+      : resolvePrimaryActionKind({
+          hasSendableContent: hasSendableComposerContent({
+            hasText: hasLiveText,
+            attachments,
+            hasExternalContent,
+          }),
+          allowEmptySubmit,
+          isAgentRunning,
+          isSubmitLoading,
+          offersVoiceMode: voiceModeContent != null,
+        });
     const { canPressLoadingButton, isSendButtonDisabled, defaultActionQueues } =
       computeSendButtonState({
         disabled,

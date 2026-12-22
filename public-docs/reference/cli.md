@@ -265,9 +265,17 @@ paseo workspace create
 paseo workspace create --isolation local --path ~/dev/my-app --title main
 paseo workspace create --isolation worktree --path ~/dev/my-app --mode branch-off --new-branch feat/auth --base origin/main
 paseo workspace ls --background
+paseo workspace ls --label "Needs review" --json
 paseo workspace rename ws_123 "Auth rework"
 paseo workspace archive ws_123
 ```
+
+Workspace listings include labels, the Git branch, and the pull request known to the host.
+Repeat `--label` to match any of the supplied workspace labels. Matching ignores case and
+normalizes whitespace. Label filtering requires a host with workspace label support.
+Use `--json` or the global `--format yaml` option for scripts. A missing branch or pull request
+appears as `null`. PR information comes from the host's current snapshot, which may be empty
+or stale. Check the forge for current status before acting on a PR.
 
 :::
 
