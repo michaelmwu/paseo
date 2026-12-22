@@ -6,15 +6,64 @@ Controlled by `APP_VARIANT` and `PASEO_ANDROID_NIGHTLY` in `packages/app/app.con
 
 | Variant       | App name      | Package ID         | Firebase config secret         |
 | ------------- | ------------- | ------------------ | ------------------------------ |
+| `508`         | Paseo 508     | `dev.co508.paseo`  | `GOOGLE_SERVICES_FILE_508`     |
 | `production`  | Paseo         | `sh.paseo`         | `GOOGLE_SERVICES_FILE_PROD`    |
 | `development` | Paseo Debug   | `sh.paseo.debug`   | `GOOGLE_SERVICES_FILE_DEBUG`   |
 | `nightly`     | Paseo Nightly | `sh.paseo.nightly` | `GOOGLE_SERVICES_FILE_NIGHTLY` |
 
 Set `PASEO_ANDROID_NIGHTLY=1` (as the `nightly-apk` EAS profile does) for the side-by-side Nightly build.
 
-EAS profiles: `development`, `production`, `production-apk`, and `nightly-apk` in `packages/app/eas.json`.
+EAS profiles: `play-508`, `development`, `production`, `production-apk`, and `nightly-apk` in `packages/app/eas.json`.
 
 `development` uses Android `debug`.
+
+## 508 Android preview
+
+This fork uses a separate package, app storage and `paseo508://` link scheme.
+Pair a host inside the preview. Existing `paseo://` links still open the upstream app.
+Local previews omit the upstream Expo project and can run without push credentials.
+
+From a clean checkout with the Android toolchain below, run these commands with
+an ARM64 emulator as the only connected device. Use a dedicated checkout because
+Expo regenerates the native project with `--clean`.
+
+```sh
+npm ci
+npm run build:app-deps
+cd packages/app
+export APP_VARIANT=508 NODE_ENV=production
+npx expo prebuild --platform android --clean --no-install
+cd android
+./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=3
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb shell am start -n dev.co508.paseo/.MainActivity
+```
+
+The generated project uses a debug key for this local APK. Use an emulator or a spare device.
+Switching to Play signing requires uninstalling the local APK, which clears its app data.
+For a resume check, open a chat on a test host, send the app to the background for
+75 seconds, add a message from another client, and return. Time the reconnect and
+message update separately. Check that the added message appears exactly once.
+
+The Android 15 emulator run on 0.22.3 shows the [separate app identity](android-508/identity.png)
+and the [chat after returning](android-508/resumed.png). This fixture uses an isolated
+daemon and a fake agent over a direct ADB connection. Test cellular handoff and relay
+recovery separately on a physical phone.
+
+### Internal testing
+
+Create a dedicated Expo project with slug `paseo-508`. Configure `EXPO_OWNER_508`
+and `EAS_PROJECT_ID_508` locally and in the 508 build environment. For push, provide
+the matching Android Firebase config via `GOOGLE_SERVICES_FILE_508` and configure
+FCM credentials for this project. Keep credential files out of Git.
+
+From `packages/app`, use `eas build --platform android --profile play-508` with
+a dedicated upload key. Register `dev.co508.paseo` in the 508 Play Console, enable
+Play App Signing and upload the first signed AAB manually to internal testing.
+Review branding, license notices, privacy disclosures and tester access before rollout.
+For later versions use `APP_VARIANT=508 eas submit --platform android --profile play-508 --id <build-id>`
+with a configured Play service account. This profile creates an internal draft.
+Use a higher version code for every upload.
 
 ## Version codes
 
