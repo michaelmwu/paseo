@@ -398,9 +398,14 @@ test("Cmd-K reveals a workspace from a folded offscreen No project group", async
     const row = sidebarRow(page, subject.workspaceId);
     await expect(row).toBeVisible({ timeout: 10_000 });
     await expectNoProjectGroupExpanded(page, true);
+    const stickyHeader = scroll.getByTestId("sidebar-workspaces-section-header");
     await expect(async () => {
-      const target = await requireBox(row);
-      expect(Math.abs(target.y - (await requireBox(scroll)).y)).toBeLessThanOrEqual(1);
+      const rowBox = await requireBox(row);
+      const headerBox = await requireBox(stickyHeader);
+      const scrollBox = await requireBox(scroll);
+      const visibleTop = Math.max(scrollBox.y, headerBox.y + headerBox.height);
+      expect(Math.abs(rowBox.y - visibleTop)).toBeLessThanOrEqual(1);
+      expect(rowBox.y + rowBox.height).toBeLessThanOrEqual(scrollBox.y + scrollBox.height + 1);
     }).toPass({ timeout: 10_000 });
     const screenshot = testInfo.outputPath("sidebar-jump-no-project.png");
     await scroll.screenshot({ path: screenshot, animations: "disabled" });
