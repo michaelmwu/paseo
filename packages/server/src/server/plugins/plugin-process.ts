@@ -1259,6 +1259,8 @@ export function createPluginWorker(options: {
       return;
     }
     const { account, origin } = toDaemonCaller(message);
+    const canInfer =
+      account.permissions.includes("daemon.manage") && account.permissions.includes("daemon.read");
     void registered.contract.input
       .parseAsync(message.input)
       .then(async (input) => {
@@ -1268,9 +1270,7 @@ export function createPluginWorker(options: {
             paseo,
             account,
             origin,
-            ...(account.permissions.includes("daemon.manage")
-              ? { inference: pluginInference(paseo) }
-              : {}),
+            ...(canInfer ? { inference: pluginInference(paseo) } : {}),
           });
         }
         const scoped = await openScopedPaseo(message.callScopeId);
@@ -1279,9 +1279,7 @@ export function createPluginWorker(options: {
             paseo: scoped.paseo,
             account,
             origin,
-            ...(account.permissions.includes("daemon.manage")
-              ? { inference: pluginInference(scoped.paseo) }
-              : {}),
+            ...(canInfer ? { inference: pluginInference(scoped.paseo) } : {}),
           });
         } finally {
           await scoped.dispose();

@@ -10,7 +10,7 @@ function api(providers: { provider: string; model?: string }[]) {
   return {
     config: { get: async () => ({ config: { metadataGeneration: { providers } } }) },
     providers: {
-      waitForReady: async () => ({
+      snapshot: async () => ({
         entries: [claude, pi, codex].map(({ provider, model }) => ({
           provider,
           status: "ready",
@@ -99,4 +99,38 @@ it("bounds shared work and releases slots after a failed generation", async () =
     reason: "exhausted",
     attempts: [{ ...claude, reason: "failed" }],
   });
+});
+
+it("uses a ready model while unrelated providers are loading", async () => {
+  const host = api([pi]);
+  const snapshot = await host.providers.snapshot();
+  snapshot.entries[0]!.status = "loading";
+  vi.spyOn(host.providers, "snapshot").mockResolvedValue(snapshot);
+  const wait = vi.fn();
+  Object.assign(host.providers, { waitForReady: wait });
+  expect(await pluginInference(host, async () => "done").generate(request)).toMatchObject({
+    ok: true,
+    ...pi,
+  });
+  expect(wait).not.toHaveBeenCalled();
+});
+it("releases capacity when setup or schema validation stalls", async () => {
+  vi.useFakeTimers();
+  try {
+    const host = api([pi]);
+    vi.spyOn(host.config, "get").mockImplementationOnce(() => new Promise(() => {}));
+    const inference = pluginInference(host, async () => "1");
+    const setup = inference.generate(request);
+    const validation = inference.generate({
+      ...request,
+      schema: z.number().refine(() => new Promise<boolean>(() => {})),
+    });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(await setup).toMatchObject({ ok: false, reason: "unavailable" });
+    expect(await validation).toMatchObject({ ok: false, attempts: [{ ...pi, reason: "timeout" }] });
+    expect(await inference.generate(request)).toMatchObject({ ok: true });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
