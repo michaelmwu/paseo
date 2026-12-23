@@ -20,6 +20,7 @@ import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleX from "lucide-react-native/icons/circle-x";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import Link2 from "lucide-react-native/icons/link-2";
+import MonitorUp from "lucide-react-native/icons/monitor-up";
 import Settings from "lucide-react-native/icons/settings";
 import Trash2 from "lucide-react-native/icons/trash";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
@@ -78,6 +79,7 @@ import type { CreateTarget, Fold, Header, Mark, ProjectHeaderMenu } from "./type
 
 const ThemedExternalLink = withUnistyles(ExternalLink);
 const ThemedLink2 = withUnistyles(Link2);
+const ThemedMonitorUp = withUnistyles(MonitorUp);
 const ThemedTrash2 = withUnistyles(Trash2);
 const ThemedSettings = withUnistyles(Settings);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
@@ -113,6 +115,7 @@ const waitingGroupIconProps = densityIconProps("sm", (theme) => ({
 const trash2LeadingIcon = <ThemedTrash2 size={14} uniProps={foregroundMutedColorMapping} />;
 const settingsLeadingIcon = <ThemedSettings size={14} uniProps={foregroundMutedColorMapping} />;
 const projectLinksLeadingIcon = <ThemedLink2 size={14} uniProps={foregroundMutedColorMapping} />;
+const addToHostLeadingIcon = <ThemedMonitorUp size={14} uniProps={foregroundMutedColorMapping} />;
 const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
@@ -692,6 +695,7 @@ function CrossHostProjectMenuItem({
   return cloneRepo && hosts.length > 1 ? (
     <ContextMenuItem
       testID={`sidebar-project-menu-add-to-host-${projectViewKey}`}
+      leading={addToHostLeadingIcon}
       disabled={!otherHost}
       onSelect={openCrossHostClone}
     >
