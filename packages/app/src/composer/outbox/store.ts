@@ -28,6 +28,7 @@ const OutboxItemSchema = z.strictObject({
   statusChecks: z.number().optional(),
   createdAt: z.number(),
   error: z.string().optional(),
+  recovery: z.literal("choose_codex_permissions").optional(),
 });
 const StoredOutboxSchema = z.strictObject({
   version: z.literal(1),

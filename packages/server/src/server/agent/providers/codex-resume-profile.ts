@@ -1,0 +1,58 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { MessageDeliveryError } from "../../message-receipts/outcome.js";
+
+export const codexProfileModes = { ":read-only": "read-only", ":workspace": "auto" } as const;
+
+export class MissingCodexProfile extends MessageDeliveryError {
+  constructor(cause: unknown) {
+    super({ outcome: "not_submitted", cause });
+  }
+}
+
+// Keep consent local to one direct send, including when agent initialization
+// runs through the manager's shared load path. Never persist a pending choice.
+const selection = new AsyncLocalStorage<{
+  agentId: string;
+  profile: ":read-only" | ":workspace";
+  consumed: boolean;
+}>();
+
+export function withResumeProfile<T>(
+  agentId: string,
+  profile: ":read-only" | ":workspace",
+  send: () => Promise<T>,
+) {
+  return selection.run({ agentId, profile, consumed: false }, send);
+}
+
+export async function resumeWithProfile<T>(
+  agentId: string | undefined,
+  supported: boolean,
+  resume: (permissions?: string) => Promise<T>,
+): Promise<T> {
+  try {
+    return await resume();
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !error.message.includes("Could not load saved permission profile")
+    )
+      throw error;
+    if (!supported) {
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "Update Codex to 0.178.0 or newer or restore the saved permission profile.",
+        cause: error,
+      });
+    }
+    const choice = selection.getStore();
+    if (!choice || choice.agentId !== agentId || choice.consumed)
+      throw new MissingCodexProfile(error);
+    choice.consumed = true;
+    try {
+      return await resume(choice.profile);
+    } catch (cause) {
+      throw new MissingCodexProfile(cause);
+    }
+  }
+}

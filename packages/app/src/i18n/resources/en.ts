@@ -242,6 +242,11 @@ export const en = {
       attachmentMessage: "Message with attachments",
 
       failed: "Not delivered. Retry this saved message.",
+      missingProfile:
+        "Codex could not load the saved permissions. Choose access for this conversation.",
+      chooseProfile: "Choose permissions & retry",
+      readOnly: "Read only",
+      workspace: "Allow workspace edits",
       inFlight: "The host is still processing this message. Checking automatically…",
       checking: "Checking delivery…",
       check: "Check delivery status",

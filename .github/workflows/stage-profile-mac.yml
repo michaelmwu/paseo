@@ -1,0 +1,48 @@
+name: Stage permission recovery for Apple Silicon
+on:
+  push:
+    branches: [fix/profile-personal-mac, fix/profile-508-mac]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 55
+    env:
+      NODE_OPTIONS: --max-old-space-size=7168
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+      - run: node scripts/npm-retry.mjs ci
+      - run: npm run build:desktop -- --publish never --mac dir --arm64 -c.mac.identity=- -c.mac.timestamp=none -c.mac.notarize=false
+      - name: Package, verify and launch
+        run: |
+          app=$(find packages/desktop/release -maxdepth 3 -name Paseo.app -print -quit)
+          codesign --verify --deep --strict "$app"
+          mkdir stage
+          ditto -c -k --sequesterRsrc --keepParent "$app" stage/Paseo-arm64.zip
+          ditto -x -k stage/Paseo-arm64.zip "$RUNNER_TEMP/unpacked"
+          codesign --verify --deep --strict "$RUNNER_TEMP/unpacked/Paseo.app"
+          hdiutil create -volname Paseo -srcfolder "$RUNNER_TEMP/unpacked" -format UDZO stage/Paseo-arm64.dmg
+          hdiutil verify stage/Paseo-arm64.dmg
+          shasum -a 256 stage/* > stage/SHA256SUMS
+          cat stage/SHA256SUMS
+          node packages/desktop/e2e/packaged-app-smoke.js --app "$RUNNER_TEMP/unpacked/Paseo.app"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Paseo-arm64
+          path: stage
+          compression-level: 0
+      - run: npm run typecheck
+      - run: npm run lint
+      - working-directory: packages/server
+        run: npx vitest run src/server/agent/providers/codex-resume-profile.test.ts --bail=1
+      - working-directory: packages/app
+        run: npx vitest run src/composer/outbox/outbox.test.ts --bail=1

@@ -238,6 +238,11 @@ export const ptBR: TranslationResources = {
   },
   composer: {
     outbox: {
+      missingProfile:
+        "O Codex não conseguiu carregar as permissões salvas. Escolha o acesso desta conversa.",
+      chooseProfile: "Escolher permissões e tentar de novo",
+      readOnly: "Somente leitura",
+      workspace: "Permitir edições no espaço de trabalho",
       pending: "Salvo neste dispositivo. Aguardando o host ou agente.",
       sending: "Enviando…",
       needsReview: "Entrega não confirmada. Verifique o status antes de outra ação.",
