@@ -236,7 +236,10 @@ test.describe("New workspace host project preservation", () => {
       .click({
         button: "right",
       });
-    await page.getByTestId(/^sidebar-project-menu-add-to-host-/).click({ timeout: 10000 });
+    const addToHost = page.getByTestId(/^sidebar-project-menu-add-to-host-/);
+    await expect(addToHost.locator("svg")).toBeVisible({ timeout: 10000 });
+    await page.screenshot({ path: testInfo.outputPath("add-to-host-menu.png") });
+    await addToHost.click();
     await expect(page.getByTestId("add-project-flow-input")).toHaveValue(
       "synthetic-team/context-project",
     );
