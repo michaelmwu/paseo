@@ -5346,6 +5346,7 @@ export class DaemonClientCore {
   // ============================================================================
 
   private validateMessageFeatures(options: SendMessageOptions) {
+    // COMPAT(codexResumeProfile): added in v0.22.3, remove after 2027-06-23 only once all supported hosts enforce explicit profile recovery.
     if (options.codexResumeProfile && !this.lastServerInfoMessage?.features?.codexResumeProfile) {
       throw new AgentMessageSendError({
         message: "Update the Paseo host to recover Codex permissions.",

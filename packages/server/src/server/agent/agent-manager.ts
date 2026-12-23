@@ -7081,6 +7081,9 @@ export class AgentManager {
 
   /** Stop the running turn. Nothing replaces it, so `onStop` listeners hear about it first. */
   cancelAgentRun(agentId: string): Promise<AgentRunCancellationResult> {
+    const session = this.agents.get(agentId)?.session;
+    if (session)
+      this.stoppedPreparations.set(session, (this.stoppedPreparations.get(session) ?? 0) + 1);
     return this.cancelRun(agentId, "stop");
   }
 
@@ -7189,12 +7192,6 @@ export class AgentManager {
       .get(agentId)
       ?.startup.abort(new AgentTurnStartCanceledError(PLAN_REVIEW_CANCELED_MESSAGE));
     const agent = this.requireSessionAgent(agentId);
-    if (cause === "stop") {
-      this.stoppedPreparations.set(
-        agent.session,
-        (this.stoppedPreparations.get(agent.session) ?? 0) + 1,
-      );
-    }
     const run =
       this.runs.getRun(agentId) ??
       (agent.lifecycle === "running" ? this.runs.trackAutonomousRun(agentId, null) : null);

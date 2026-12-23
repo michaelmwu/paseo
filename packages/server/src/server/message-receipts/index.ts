@@ -149,9 +149,11 @@ export class MessageReceipts {
     };
   }
 
-  private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
-    const file = path.join(this.directory, `${key}.json`);
-    const fingerprint = messageFingerprint(input.request);
+  private async reconcileReceipt(
+    file: string,
+    fingerprint: string,
+    input: SendMessageInput,
+  ): Promise<boolean> {
     const existing = await readReceipt(file);
     if (!existing && input.requireFailedReceipt) {
       throw new MessageDeliveryError({
@@ -167,13 +169,13 @@ export class MessageReceipts {
         });
       if (existing.state === "completed") {
         await input.onCompleted?.().catch(() => undefined);
-        return;
+        return true;
       }
       // A provider may have accepted the message before its receipt was committed.
       if (await input.isAccepted?.()) {
         await writeJsonFileAtomic(file, { ...existing, state: "completed" });
         await input.onCompleted?.().catch(() => undefined);
-        return;
+        return true;
       }
       if (!existing.failure)
         throw new MessageDeliveryError({
@@ -186,6 +188,13 @@ export class MessageReceipts {
           message: "This receipt did not fail because of a missing Codex profile.",
         });
     }
+    return false;
+  }
+
+  private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
+    const file = path.join(this.directory, `${key}.json`);
+    const fingerprint = messageFingerprint(input.request);
+    if (await this.reconcileReceipt(file, fingerprint, input)) return;
     const receipt = { fingerprint, agentId: input.agentId };
     let pending: Promise<void> | null = null;
     try {
