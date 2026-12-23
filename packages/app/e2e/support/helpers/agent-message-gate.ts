@@ -88,6 +88,29 @@ export async function gateNextAgentMessage(page: Page) {
       serverSocket.send(heldMessage);
       heldMessages[index] = null;
     },
+    // A simulated rejection never created a real negative receipt. Its retry
+    // needs a matching simulated acknowledgement from the same socket.
+    acknowledge(index: number) {
+      const request = requests[index];
+      if (!browserSocket || !heldMessages[index] || !request)
+        throw new Error("No held message to acknowledge");
+      heldMessages[index] = null;
+      browserSocket.send(
+        JSON.stringify({
+          type: "session",
+          message: {
+            type: "send_agent_message_response",
+            payload: {
+              requestId: request.requestId,
+              agentId: request.agentId,
+              messageId: request.messageId,
+              accepted: true,
+              error: null,
+            },
+          },
+        }),
+      );
+    },
     reject(input: {
       recovery?: "choose_codex_permissions";
       index?: number;
