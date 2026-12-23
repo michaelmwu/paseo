@@ -1,3 +1,5 @@
+import { MessageDeliveryError } from "../../message-receipts/outcome.js";
+import { resumeWithProfile } from "./codex-resume-profile.js";
 import { codexUpdateEnv } from "./codex-update-home.js";
 import { readCodexModelPages } from "./codex-model-pages.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
@@ -184,6 +186,11 @@ function assertChildWithPipes(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+function resumeFailure(threadId: string, message: string, error: unknown) {
+  if (error instanceof MessageDeliveryError) return error;
+  return new Error(`Failed to resume Codex thread ${threadId}: ${message}`, { cause: error });
 }
 
 function isArchivedCodexThreadResumeError(error: unknown, threadId: string): boolean {
@@ -3997,6 +4004,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly config: AgentSessionConfig;
   private readonly instructionSnapshot: CodexInstructionSnapshot;
   private supportsInstructionSnapshots = false;
+  private supportsResumeProfile = false;
   private readonly asyncQuestions: CodexAsyncQuestions;
   private readonly codexHome: string;
   private currentMode: string;
@@ -4292,6 +4300,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
     try {
       const userAgent = toObjectRecord(initialized)?.userAgent;
+      this.supportsResumeProfile = codexVersionAtLeast(String(userAgent), [0, 178, 0]);
       this.threadRollbackAvailable = codexServerHasThreadRollback(userAgent);
       this.supportsUnadvertisedFlex =
         typeof userAgent === "string" &&
@@ -4854,6 +4863,15 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   private async ensureThreadLoaded(): Promise<void> {
     if (!this.client || !this.currentThreadId) return;
+    const client = this.client;
+    const resume = () =>
+      resumeWithProfile(
+        this.agentId,
+        this.supportsResumeProfile,
+        (permissions) =>
+          client.request("thread/resume", permissions ? { ...params, permissions } : params),
+        this.providerOptions.sandbox_mode,
+      );
     // Paseo reads history only when it replays it; the resume response needs no turns.
     const params: Record<string, unknown> = {
       threadId: this.currentThreadId,
@@ -4891,7 +4909,7 @@ export class CodexAppServerAgentSession implements AgentSession {
           params.modelProvider = provider;
           codexConfig.model_provider = provider;
         }
-        const response = await this.client.request("thread/resume", params);
+        const response = await resume();
         this.rememberResolvedSandboxPolicy(response);
         this.rememberRestoredCollaborationMode(response);
         this.applyImportedThreadSettings(response);
@@ -4907,14 +4925,14 @@ export class CodexAppServerAgentSession implements AgentSession {
             throw unarchiveError;
           }
         }
-        const response = await this.client.request("thread/resume", params);
+        const response = await resume();
         this.rememberResolvedSandboxPolicy(response);
         this.rememberRestoredCollaborationMode(response);
         this.applyImportedThreadSettings(response);
         this.logger.info({ threadId }, "Unarchived Codex thread to restore active Paseo agent");
       } else {
         this.logger.warn({ error, threadId }, "Failed to resume persisted Codex thread");
-        throw new Error(`Failed to resume Codex thread ${threadId}: ${message}`, { cause: error });
+        throw resumeFailure(threadId, message, error);
       }
     }
     await this.instructionSnapshot.apply(

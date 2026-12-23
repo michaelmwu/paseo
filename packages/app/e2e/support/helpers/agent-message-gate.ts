@@ -10,6 +10,7 @@ interface SendAgentMessageRequest {
   text: unknown;
   attachments: unknown;
   agentId: string;
+  codexResumeProfile?: unknown;
   messageId?: string;
   /** Absent when the client sends into an idle agent. */
   activeTurnBehavior?: string;
@@ -32,6 +33,7 @@ function readSendRequest(message: WebSocketMessage): SendAgentMessageRequest | n
   return {
     type: "send_agent_message_request",
     requestId: request.requestId,
+    codexResumeProfile: request.codexResumeProfile,
     text: request.text,
     attachments: request.attachments,
     agentId: request.agentId,
@@ -99,7 +101,11 @@ export async function gateNextAgentMessage(page: Page) {
         accept: () => accept(index),
       };
     },
-    reject(input: { index?: number; outcome: "not_submitted" | "rejected" | "unknown" }) {
+    reject(input: {
+      recovery?: "choose_codex_permissions";
+      index?: number;
+      outcome: "not_submitted" | "rejected" | "unknown";
+    }) {
       const index = input.index ?? 0;
       const request = requests[index];
       if (!browserSocket || !heldMessages[index] || !request)
@@ -116,6 +122,7 @@ export async function gateNextAgentMessage(page: Page) {
               accepted: false,
               error: "Submission failed in recovery test",
               deliveryOutcome: input.outcome,
+              recovery: input.recovery,
             },
           },
         }),

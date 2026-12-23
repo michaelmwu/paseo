@@ -1843,6 +1843,7 @@ export const FetchAgentRequestMessageSchema = z.object({
 });
 
 export const SendAgentMessageRequestSchema = z.object({
+  codexResumeProfile: z.enum([":read-only", ":workspace"]).optional(),
   type: z.literal("send_agent_message_request"),
   requestId: z.string(),
   /** Accepts full ID, unique prefix, or exact full title (server resolves). */
@@ -5241,6 +5242,7 @@ export const ServerInfoStatusPayloadSchema = z
         nonAgentMessageQueue: z.boolean().optional(),
         // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
         agentMessageQueue: z.boolean().optional(),
+        codexResumeProfile: z.boolean().optional(),
         messageDeliveryStatus: z.boolean().optional(),
         // COMPAT(agentTurnIdentity): accept peers that observed pre-release v0.2.6 through 2027-01-31.
         agentTurnIdentity: z.boolean().optional(),
@@ -6847,6 +6849,7 @@ export const SendAgentMessageResponseMessageSchema = z.object({
     guidance: z.string().optional(),
     error: z.string().nullable(),
     deliveryOutcome: MessageDeliveryFailureOutcomeSchema.optional(),
+    recovery: z.literal("choose_codex_permissions").optional(),
   }),
 });
 
