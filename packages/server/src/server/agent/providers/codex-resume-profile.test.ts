@@ -46,3 +46,16 @@ it("keeps the message unsent when the Codex version cannot select profiles", asy
   });
   expect(resume).toHaveBeenCalledTimes(1);
 });
+
+it("rejects a profile that would be overridden by the configured sandbox", async () => {
+  const resume = vi.fn().mockRejectedValue(missing);
+  await expect(
+    withResumeProfile("agent", ":read-only", () =>
+      resumeWithProfile("agent", true, resume, "danger-full-access"),
+    ),
+  ).rejects.toMatchObject({
+    deliveryOutcome: "not_submitted",
+    message: expect.stringContaining("conflict"),
+  });
+  expect(resume).toHaveBeenCalledTimes(1);
+});
