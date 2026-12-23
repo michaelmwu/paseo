@@ -878,6 +878,8 @@ export interface ProviderUsageEnvironment {
 }
 
 export interface AgentSession {
+  /** Complete a provider reconnect before committing a pending delivery receipt. */
+  prepareForDispatch?(): Promise<void>;
   /** Persist the session's current handle immediately after an interactive resume. */
   readonly persistenceUpdatedOnResume?: boolean;
   /** Canonical model selected at open or resume, when the provider can report it synchronously. */
