@@ -34,6 +34,7 @@ function readSendRequest(message: WebSocketMessage): SendAgentMessageRequest | n
     type: "send_agent_message_request",
     requestId: request.requestId,
     codexResumeProfile: request.codexResumeProfile,
+    messageId: typeof request.messageId === "string" ? request.messageId : undefined,
     text: request.text,
     attachments: request.attachments,
     agentId: request.agentId,

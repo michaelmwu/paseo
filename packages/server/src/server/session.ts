@@ -5,7 +5,7 @@ import {
   MissingCodexProfile,
   withResumeProfile,
 } from "./agent/providers/codex-resume-profile.js";
-import { deliveryFailureOutcome } from "./message-receipts/outcome.js";
+import { MessageDeliveryError, deliveryFailureOutcome } from "./message-receipts/outcome.js";
 import { writeUploadedImage } from "./file-upload/index.js";
 import type { HostInstructionsRuntime } from "./host-instructions/runtime.js";
 import { findCheckoutMatchingWorkspace } from "./session/workspace-checkout/index.js";
@@ -11964,6 +11964,33 @@ export class Session {
     }
   }
 
+  private canRecoverCodex(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+  ): boolean {
+    return (
+      Boolean(msg.messageId) &&
+      !msg.sourceAgentId &&
+      msg.activeTurnBehavior !== "queue" &&
+      this.authorization.allowsPermission("workspace.write")
+    );
+  }
+
+  private validateProfileRetry(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+    agentId: string,
+  ) {
+    if (!msg.codexResumeProfile) return;
+    if (!this.canRecoverCodex(msg))
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "Permission recovery requires workspace write access and a direct saved message.",
+      });
+    if (this.agentManager.hasInFlightRun(agentId))
+      throw new MissingCodexProfile(
+        new Error("Wait for the active turn to finish before choosing permissions."),
+      );
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -12002,7 +12029,8 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
-      const requested = msg.activeTurnBehavior;
+      this.validateProfileRetry(msg, agentId);
+      const requested = msg.codexResumeProfile ? "interrupt" : msg.activeTurnBehavior;
       const receiptEvidence = this.messageReceiptInput({
         message: msg,
         agentId,
@@ -12097,6 +12125,7 @@ export class Session {
             agentId,
             messageId,
             request,
+            requireFailedReceipt: Boolean(msg.codexResumeProfile),
             send: (beforeDispatch) =>
               send(async () => {
                 await beforeDispatch();
@@ -12142,9 +12171,7 @@ export class Session {
           accepted: false,
           error: errorToFriendlyMessage(error),
           deliveryOutcome: deliveryFailureOutcome(error, dispatched ? "unknown" : "not_submitted"),
-          ...(error instanceof MissingCodexProfile &&
-          !msg.sourceAgentId &&
-          msg.activeTurnBehavior !== "queue"
+          ...(error instanceof MissingCodexProfile && this.canRecoverCodex(msg)
             ? { recovery: "choose_codex_permissions" as const }
             : {}),
         },

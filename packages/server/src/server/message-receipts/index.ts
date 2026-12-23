@@ -12,6 +12,7 @@ const ReceiptSchema = z.object({
   failure: z.object({ outcome: z.enum(["not_submitted", "rejected"]) }).optional(),
 });
 interface SendMessageInput {
+  requireFailedReceipt?: boolean;
   agentId: string;
   messageId: string;
   request: unknown;
@@ -146,6 +147,12 @@ export class MessageReceipts {
     const file = path.join(this.directory, `${key}.json`);
     const fingerprint = messageFingerprint(input.request);
     const existing = await readReceipt(file);
+    if (!existing && input.requireFailedReceipt) {
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "Permission recovery requires a failed delivery receipt.",
+      });
+    }
     if (existing) {
       if (existing.fingerprint !== fingerprint)
         throw new MessageDeliveryError({
@@ -188,6 +195,7 @@ export class MessageReceipts {
             failure: { outcome },
           });
         }
+        if (error instanceof MessageDeliveryError && error.deliveryOutcome === outcome) throw error;
         throw new MessageDeliveryError({ outcome, cause: error });
       }
     }

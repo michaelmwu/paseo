@@ -44,5 +44,7 @@ jobs:
       - run: npm run lint
       - working-directory: packages/server
         run: npx vitest run src/server/agent/providers/codex-resume-profile.test.ts --bail=1
+      - working-directory: packages/server
+        run: npx vitest run src/server/message-receipts/index.test.ts --bail=1
       - working-directory: packages/app
         run: npx vitest run src/composer/outbox/outbox.test.ts --bail=1

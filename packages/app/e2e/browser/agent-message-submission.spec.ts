@@ -1271,7 +1271,12 @@ test.describe("Agent message submission", () => {
         agentId: first.agentId,
         codexResumeProfile: ":read-only",
       });
+      expect(first.messageId).toBeTruthy();
       gate.accept(1);
+      await expect(
+        page.getByRole("button", { name: "Discard saved message", exact: true }),
+      ).toHaveCount(0);
+
       await expect(
         page
           .getByTestId("user-message")

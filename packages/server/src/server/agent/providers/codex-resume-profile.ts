@@ -31,6 +31,22 @@ export async function withResumeProfile<T>(
   }
 }
 
+function missingProfile(error: unknown) {
+  return (
+    error instanceof Error && error.message.includes("Could not load saved permission profile")
+  );
+}
+
+export function requireProfileApplied(agentId: string) {
+  const choice = selection.getStore();
+  if (choice && choice.agentId === agentId && !choice.consumed) {
+    throw new MessageDeliveryError({
+      outcome: "not_submitted",
+      message: "This session has already resumed. Check its current permissions before retrying.",
+    });
+  }
+}
+
 export async function resumeWithProfile<T>(
   agentId: string | undefined,
   supported: boolean,
@@ -40,11 +56,7 @@ export async function resumeWithProfile<T>(
   try {
     return await resume();
   } catch (error) {
-    if (
-      !(error instanceof Error) ||
-      !error.message.includes("Could not load saved permission profile")
-    )
-      throw error;
+    if (!missingProfile(error)) throw error;
     if (!supported) {
       throw new MessageDeliveryError({
         outcome: "not_submitted",
@@ -68,7 +80,8 @@ export async function resumeWithProfile<T>(
     try {
       return await resume(choice.profile);
     } catch (cause) {
-      throw new MissingCodexProfile(cause);
+      if (missingProfile(cause)) throw new MissingCodexProfile(cause);
+      throw new MessageDeliveryError({ outcome: "not_submitted", cause });
     }
   }
 }
