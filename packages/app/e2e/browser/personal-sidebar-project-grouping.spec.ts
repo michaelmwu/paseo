@@ -1,3 +1,4 @@
+import { openCommandCenterWithShortcut } from "../support/helpers/command-center";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test as base, type Page } from "../support/fixtures";
@@ -672,6 +673,42 @@ test.describe("Sidebar project grouping", () => {
       await openGroupedProjectWorkspace(page, GROUPED_PROJECT_NAME, "Primary workspace");
       await expect(page).toHaveURL(workspaceUrl);
     });
+  });
+
+  test("Cmd-K shows a linked project once and scopes its hosts", async ({
+    page,
+    crossHostProject,
+  }, testInfo) => {
+    await openScenario(page, crossHostProject);
+    await restoreProjectLinks(page, crossHostProject.hosts, [
+      localProjectLinkFor(crossHostProject),
+    ]);
+    await expectProjectContainsWorkspaces(page, {
+      projectName: GROUPED_PROJECT_NAME,
+      workspaceNames: ["Primary workspace", "Secondary workspace"],
+    });
+    const url = page.url();
+    await openCommandCenterWithShortcut(page);
+    const panel = page.getByTestId("command-center-panel");
+    await panel.getByTestId("command-center-input").fill("grouped-project");
+    const results = panel.locator('[data-testid^="command-center-project-"]');
+    await expect(results).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(results).toHaveCount(1);
+    await expect(results).toContainText("Primary Host · Secondary Host");
+    await panel.screenshot({ path: testInfo.outputPath("grouped-search.png") });
+    await page.keyboard.press("F2");
+    await page.getByRole("menuitem", { name: SECONDARY_HOST_LABEL, exact: true }).click();
+    await expect(results).toHaveCount(1);
+    await expect(results).toContainText(SECONDARY_HOST_LABEL);
+    await expect(results).not.toContainText(PRIMARY_HOST_LABEL);
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeHidden();
+    const group = page.getByTestId("sidebar-project-jump-highlight").locator("..");
+    await expect(group).toContainText("Primary workspace");
+    await expect(group).toContainText("Secondary workspace");
+    await expect(page).toHaveURL(url);
   });
 
   test("reviews and unlinks a device-local cross-host link from project settings", async ({
