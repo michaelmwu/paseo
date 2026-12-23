@@ -1,3 +1,4 @@
+import { MessageDeliveryError } from "./outcome.js";
 import { createHash } from "node:crypto";
 import type { Logger } from "pino";
 import type { DaemonDatabase } from "../database/index.js";
@@ -85,7 +86,9 @@ export class MessageReceipts {
   /** The receipt of an agent created under `idempotencyKey` before creation had its own store. */
   async findLegacyAgentCreation(idempotencyKey: string): Promise<LegacyAgentCreation | null> {
     await this.lifecycle.ready();
-    return this.table.get(digest(["create", idempotencyKey]));
+    const receipt = this.table.get(digest(["create", idempotencyKey]));
+    if (!receipt || receipt.state === "not_submitted") return null;
+    return { ...receipt, state: receipt.state };
   }
 
   send(input: SendMessageInput): Promise<void> {
@@ -128,11 +131,47 @@ export class MessageReceipts {
     return result;
   }
 
+  async getStatus(input: {
+    agentId: string;
+    messageId: string;
+    request: unknown;
+    queuedFingerprint: () => Promise<string | undefined>;
+  }) {
+    await this.lifecycle.ready();
+    const key = receiptKey(input);
+    const fingerprint = fingerprintRequest(input.request);
+    const inspect = () => {
+      const row = this.table.get(key);
+      if (row && row.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
+      return row;
+    };
+    const first = inspect();
+    if (first?.state === "completed") return { status: "accepted" as const };
+    const queued = await input.queuedFingerprint();
+    if (queued !== undefined) {
+      if (queued !== fingerprint) throw new Error("agent_request_key_conflict");
+      return { status: "accepted" as const };
+    }
+    if (this.pending.has(key)) return { status: "in_flight" as const };
+    const last = inspect();
+    if (last?.state === "completed") return { status: "accepted" as const };
+    if (last?.state === "not_submitted")
+      return {
+        status: "rejected" as const,
+        failure: {
+          outcome: "not_submitted" as const,
+          message: "The message did not reach the provider.",
+        },
+      };
+    return { status: "unknown" as const };
+  }
+
   private isDelivered(key: string, fingerprint: string): boolean {
     const existing = this.table.get(key);
     if (!existing) return false;
     if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
     if (existing.state === "completed") return true;
+    if (existing.state === "not_submitted") return false;
     // A provider may have accepted the message before its receipt was committed.
     throw new Error("agent_request_outcome_unknown");
   }
@@ -141,9 +180,23 @@ export class MessageReceipts {
     const fingerprint = digest(input.request);
     if (this.isDelivered(key, fingerprint)) return;
     const receipt = { fingerprint, agentId: input.agentId };
-    const outcome = await input.send(async () =>
-      this.table.save(key, { ...receipt, state: "pending" }),
-    );
+    let dispatched = false;
+    let outcome: "queued" | void;
+    try {
+      outcome = await input.send(async () => {
+        this.table.save(key, { ...receipt, state: "pending" });
+        dispatched = true;
+      });
+    } catch (error) {
+      if (
+        !dispatched &&
+        error instanceof MessageDeliveryError &&
+        error.deliveryOutcome === "not_submitted"
+      ) {
+        this.table.save(key, { ...receipt, state: "not_submitted" });
+      }
+      throw error;
+    }
     if (outcome !== "queued") this.table.save(key, { ...receipt, state: "completed" });
   }
 }

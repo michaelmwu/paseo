@@ -18,6 +18,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { ProviderLoginSheet } from "@/provider-login/provider-login-sheet";
 import { settingsStyles } from "@/styles/settings";
 import { openExternalUrl } from "@/utils/open-external-url";
 import {
@@ -113,11 +114,22 @@ interface ProviderDetailProps {
   onOpenProvider: (providerId: string) => void;
 }
 
+function supportsProviderLogin(
+  supported: boolean,
+  state: ReturnType<typeof useProviderInstallation>["state"],
+) {
+  if (!supported || state.status !== "ready") return false;
+  return (
+    state.installation?.canLogin === true && state.installation.inspection?.status === "installed"
+  );
+}
+
 function AccountDetail({ serverId, detail, onOpenProvider }: ProviderDetailProps) {
   const { provider, presence, label } = detail;
   const instances = useHostFeature(serverId, "providerInstances");
   const { refresh, isRefreshing } = useProvidersSnapshot(serverId);
   const installation = useProviderInstallation({ serverId, provider, visible: true });
+  const loginSupported = useHostFeature(serverId, "providerLogin");
   const refreshInstallation = installation.refresh;
   const handleRefresh = useCallback(() => {
     void refresh([provider]);
@@ -135,6 +147,7 @@ function AccountDetail({ serverId, detail, onOpenProvider }: ProviderDetailProps
     secretMissing: missingSecret !== null,
   });
   const sections = readDetailSections(entry, shownInstallation);
+  const canLogin = supportsProviderLogin(loginSupported, installation.state);
   const listsModels = sections.models === "all";
   const providerRefresh: ProviderRefresh = {
     checkedAt: entry.fetchedAt,
@@ -181,6 +194,7 @@ function AccountDetail({ serverId, detail, onOpenProvider }: ProviderDetailProps
         serverId={serverId}
         entry={entry}
         refresh={listsModels ? null : providerRefresh}
+        canLogin={canLogin}
       />
       {/* Config no longer owns a provider whose removal has succeeded. */}
       {detail.removing || detail.canRemove(entry) ? (
@@ -325,13 +339,19 @@ function Troubleshooting({
   serverId,
   entry,
   refresh,
+  canLogin,
 }: {
   serverId: string;
   entry: ProviderEntry;
   /** Null when the model list carries Refresh. */
   refresh: ProviderRefresh | null;
+  /** The host can run the provider's login. */
+  canLogin: boolean;
 }) {
   const { t } = useTranslation();
+  const [loginOpen, setLoginOpen] = useState(false);
+  const openLogin = useCallback(() => setLoginOpen(true), []);
+  const closeLogin = useCallback(() => setLoginOpen(false), []);
   const [diagnosticOpen, setDiagnosticOpen] = useState(false);
   const openDiagnostic = useCallback(() => setDiagnosticOpen(true), []);
   const closeDiagnostic = useCallback(() => setDiagnosticOpen(false), []);
@@ -344,6 +364,16 @@ function Troubleshooting({
     <SettingsSection title={t("settings.providers.detail.troubleshooting")}>
       <SettingsCard>
         {refresh ? <ProviderStatusRow refresh={refresh} /> : null}
+        {canLogin ? (
+          <SettingsRow
+            label={t("providerLogin.settingsLabel")}
+            hint={t("providerLogin.settingsHint")}
+          >
+            <Button variant="outline" onPress={openLogin} testID="provider-login-open-sheet">
+              {t("providerLogin.logIn")}
+            </Button>
+          </SettingsRow>
+        ) : null}
         <SettingsDetailRow
           label={t("settings.providers.detail.diagnosticReport")}
           onPress={openDiagnostic}
@@ -364,6 +394,15 @@ function Troubleshooting({
         visible={diagnosticOpen}
         onClose={closeDiagnostic}
       />
+      {canLogin ? (
+        <ProviderLoginSheet
+          serverId={serverId}
+          provider={entry.provider}
+          label={entry.label ?? entry.provider}
+          visible={loginOpen}
+          onClose={closeLogin}
+        />
+      ) : null}
     </SettingsSection>
   );
 }

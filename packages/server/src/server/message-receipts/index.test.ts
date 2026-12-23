@@ -17,6 +17,37 @@ import { fingerprintRequest, MessageReceipts } from "./index.js";
 afterEach(() => {
   vi.useRealTimers();
 });
+
+test("status reconciles a host queue entry and completed receipt without dispatch", async () => {
+  const directory = await createTempDir("status-restart-");
+  const { requests, shutDown } = startDaemon(directory);
+  const request = { prompt: "queued" };
+  const fingerprint = fingerprintRequest(request);
+  let queued: string | undefined;
+  const input = {
+    agentId: "agent",
+    messageId: "status",
+    request,
+    queuedFingerprint: async () => queued,
+  };
+  expect(await requests.getStatus(input)).toEqual({ status: "unknown" });
+  queued = "different";
+  await expect(requests.getStatus(input)).rejects.toThrow("agent_request_key_conflict");
+  queued = fingerprint;
+  expect(await requests.getStatus(input)).toEqual({ status: "accepted" });
+  queued = undefined;
+  expect(await requests.getStatus(input)).toEqual({ status: "unknown" });
+  await requests.complete({ ...input, fingerprint });
+  shutDown();
+  expect(
+    await startDaemon(directory).requests.getStatus({
+      ...input,
+      queuedFingerprint: async () => {
+        throw Error("must not inspect queue");
+      },
+    }),
+  ).toEqual({ status: "accepted" });
+});
 async function fixture() {
   const directory = await createTempDir("agent-requests-");
   return { directory, requests: createTestMessageReceipts(directory) };
@@ -185,7 +216,12 @@ test("imports the JSON receipts, keeping every pending one and recent completed 
   const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
   async function writeReceipt(messageId: string, state: string, ageDays: number) {
     const file = path.join(legacy, `${hash(["send", "agent", messageId])}.json`);
-    const receipt = { fingerprint: fingerprintRequest({}), agentId: "agent", state };
+    const receipt = {
+      fingerprint: fingerprintRequest({}),
+      agentId: "agent",
+      state,
+      notSubmitted: messageId === "rejected",
+    };
     await writeFile(file, JSON.stringify(receipt));
     const modified = new Date(Date.now() - ageDays * DAY_MS);
     await utimes(file, modified, modified);
@@ -193,11 +229,24 @@ test("imports the JSON receipts, keeping every pending one and recent completed 
   await writeReceipt("done", "completed", 1);
   await writeReceipt("expired", "completed", 15);
   await writeReceipt("lost", "pending", 90);
+  await writeReceipt("rejected", "pending", 2);
   await writeFile(path.join(legacy, `${hash("corrupt")}.json`), "{");
 
   const deliveries: string[] = [];
   await requests.send(deliveringInput("done", deliveries));
   await requests.send(deliveringInput("expired", deliveries));
+  const status = (messageId: string) =>
+    requests.getStatus({
+      agentId: "agent",
+      messageId,
+      request: {},
+      queuedFingerprint: async () => undefined,
+    });
+  expect(await status("lost")).toEqual({ status: "unknown" });
+  expect(await status("rejected")).toMatchObject({
+    status: "rejected",
+    failure: { outcome: "not_submitted" },
+  });
   await expect(requests.send(lostInput("lost"))).rejects.toThrow("agent_request_outcome_unknown");
 
   expect(deliveries).toEqual(["expired"]);

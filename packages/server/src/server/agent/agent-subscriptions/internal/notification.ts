@@ -53,6 +53,33 @@ function formatUndeliveredNotificationBody(
   return sections.join("\n\n");
 }
 
+function failureSections(
+  params: SubscriptionNotificationBodyInput,
+  lastAssistantMessage: string | undefined,
+): string[] {
+  const sections: string[] = [];
+  const failed = params.reason === "errored";
+  const error = params.error?.trim();
+  if ((failed || params.reason === "was canceled") && error) {
+    const heading = `[System Error] ${error}`;
+    const saved =
+      failed &&
+      (lastAssistantMessage === heading || lastAssistantMessage?.startsWith(heading + "\n"));
+    if (!saved) {
+      const limit = failed ? NOTIFICATION_MESSAGE_LIMIT : NOTIFICATION_ERROR_LIMIT;
+      const detail =
+        error.length > limit
+          ? `${error.slice(0, limit)}\n[truncated ${error.length - limit} chars]`
+          : error;
+      sections.push(`Error: ${detail}`);
+    }
+  }
+  if (failed && (lastAssistantMessage?.length ?? 0) <= NOTIFICATION_MESSAGE_LIMIT) {
+    sections.push("Use get_agent_activity to inspect the agent's timeline for details.");
+  }
+  return sections;
+}
+
 export function formatSubscriptionNotificationBody(
   params: SubscriptionNotificationBodyInput,
 ): string {
@@ -80,14 +107,8 @@ export function formatSubscriptionNotificationBody(
   const sections = [statusLine];
   if (params.serverId) sections.push(`Server: ${params.serverId}`);
 
-  if ((params.reason === "errored" || params.reason === "was canceled") && params.error?.trim()) {
-    let errorDetail = params.error.trim();
-    if (errorDetail.length > NOTIFICATION_ERROR_LIMIT) {
-      const omitted = errorDetail.length - NOTIFICATION_ERROR_LIMIT;
-      errorDetail = `${errorDetail.slice(0, NOTIFICATION_ERROR_LIMIT)}\n[truncated ${omitted} chars]`;
-    }
-    sections.push(`Error: ${errorDetail}`);
-  }
+  let lastAssistantMessage = params.lastAssistantMessage?.trim();
+  sections.push(...failureSections(params, lastAssistantMessage));
 
   if (params.reason === "was archived" || params.reason === "was deleted") {
     sections.push("Your subscription to this agent has been removed.");
@@ -109,7 +130,6 @@ export function formatSubscriptionNotificationBody(
     );
   }
 
-  let lastAssistantMessage = params.lastAssistantMessage?.trim();
   if (lastAssistantMessage) {
     if (lastAssistantMessage.length > NOTIFICATION_MESSAGE_LIMIT) {
       const omitted = lastAssistantMessage.length - NOTIFICATION_MESSAGE_LIMIT;

@@ -29,7 +29,7 @@ export const messageReceiptsSchema: SchemaModule = {
 /** Also the shape of the JSON file each receipt had before `paseo.db`. */
 export const MessageReceiptSchema = z.object({
   fingerprint: z.string(),
-  state: z.enum(["pending", "completed"]),
+  state: z.enum(["pending", "completed", "not_submitted"]),
   agentId: z.string(),
 });
 
