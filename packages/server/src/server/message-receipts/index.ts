@@ -1,3 +1,4 @@
+import { MissingCodexProfile } from "../agent/providers/codex-resume-profile.js";
 import { MessageDeliveryError, deliveryFailureOutcome } from "./outcome.js";
 import { messageFingerprint } from "./fingerprint.js";
 import { readFile } from "node:fs/promises";
@@ -9,9 +10,15 @@ const ReceiptSchema = z.object({
   fingerprint: z.string(),
   state: z.enum(["pending", "completed"]),
   agentId: z.string(),
-  failure: z.object({ outcome: z.enum(["not_submitted", "rejected"]) }).optional(),
+  failure: z
+    .object({
+      recovery: z.literal("choose_codex_permissions").optional(),
+      outcome: z.enum(["not_submitted", "rejected"]),
+    })
+    .optional(),
 });
 interface SendMessageInput {
+  requireFailedReceipt?: boolean;
   agentId: string;
   messageId: string;
   request: unknown;
@@ -142,10 +149,18 @@ export class MessageReceipts {
     };
   }
 
-  private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
-    const file = path.join(this.directory, `${key}.json`);
-    const fingerprint = messageFingerprint(input.request);
+  private async reconcileReceipt(
+    file: string,
+    fingerprint: string,
+    input: SendMessageInput,
+  ): Promise<boolean> {
     const existing = await readReceipt(file);
+    if (!existing && input.requireFailedReceipt) {
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "Permission recovery requires a failed delivery receipt.",
+      });
+    }
     if (existing) {
       if (existing.fingerprint !== fingerprint)
         throw new MessageDeliveryError({
@@ -154,20 +169,32 @@ export class MessageReceipts {
         });
       if (existing.state === "completed") {
         await input.onCompleted?.().catch(() => undefined);
-        return;
+        return true;
       }
       // A provider may have accepted the message before its receipt was committed.
       if (await input.isAccepted?.()) {
         await writeJsonFileAtomic(file, { ...existing, state: "completed" });
         await input.onCompleted?.().catch(() => undefined);
-        return;
+        return true;
       }
       if (!existing.failure)
         throw new MessageDeliveryError({
           outcome: "unknown",
           message: "agent_request_outcome_unknown",
         });
+      if (input.requireFailedReceipt && existing.failure.recovery !== "choose_codex_permissions")
+        throw new MessageDeliveryError({
+          outcome: "not_submitted",
+          message: "This receipt did not fail because of a missing Codex profile.",
+        });
     }
+    return false;
+  }
+
+  private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
+    const file = path.join(this.directory, `${key}.json`);
+    const fingerprint = messageFingerprint(input.request);
+    if (await this.reconcileReceipt(file, fingerprint, input)) return;
     const receipt = { fingerprint, agentId: input.agentId };
     let pending: Promise<void> | null = null;
     try {
@@ -185,9 +212,15 @@ export class MessageReceipts {
           await writeJsonFileAtomic(file, {
             ...receipt,
             state: "pending",
-            failure: { outcome },
+            failure: {
+              outcome,
+              ...(!pending && error instanceof MissingCodexProfile
+                ? { recovery: "choose_codex_permissions" }
+                : {}),
+            },
           });
         }
+        if (error instanceof MessageDeliveryError && error.deliveryOutcome === outcome) throw error;
         throw new MessageDeliveryError({ outcome, cause: error });
       }
     }

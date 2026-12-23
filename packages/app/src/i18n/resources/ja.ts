@@ -238,6 +238,11 @@ export const ja: TranslationResources = {
   },
   composer: {
     outbox: {
+      missingProfile:
+        "Codex が保存済みの権限を読み込めませんでした。この会話の権限を選択してください。",
+      chooseProfile: "権限を選んで再試行",
+      readOnly: "読み取り専用",
+      workspace: "ワークスペースの編集を許可",
       pending: "この端末に保存済みです。ホストまたはエージェントの準備を待っています。",
       sending: "送信中…",
       needsReview: "配信は未確認です。操作する前に状態を確認してください。",

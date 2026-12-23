@@ -1,6 +1,11 @@
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
 import type { AgentPromptInput } from "./agent/agent-sdk-types.js";
-import { deliveryFailureOutcome } from "./message-receipts/outcome.js";
+import {
+  codexProfileModes,
+  MissingCodexProfile,
+  withResumeProfile,
+} from "./agent/providers/codex-resume-profile.js";
+import { MessageDeliveryError, deliveryFailureOutcome } from "./message-receipts/outcome.js";
 import { writeUploadedImage } from "./file-upload/index.js";
 import type { HostInstructionsRuntime } from "./host-instructions/runtime.js";
 import { findCheckoutMatchingWorkspace } from "./session/workspace-checkout/index.js";
@@ -11959,6 +11964,28 @@ export class Session {
     }
   }
 
+  private canRecoverCodex(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+  ): boolean {
+    return (
+      Boolean(msg.messageId) &&
+      !msg.sourceAgentId &&
+      msg.activeTurnBehavior !== "queue" &&
+      this.authorization.allowsPermission("workspace.write")
+    );
+  }
+
+  private validateProfileRetry(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+  ) {
+    if (!msg.codexResumeProfile) return;
+    if (!this.canRecoverCodex(msg))
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "Permission recovery requires workspace write access and a direct saved message.",
+      });
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -11997,7 +12024,8 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
-      const requested = msg.activeTurnBehavior;
+      this.validateProfileRetry(msg);
+      const requested = msg.codexResumeProfile ? "interrupt" : msg.activeTurnBehavior;
       const receiptEvidence = this.messageReceiptInput({
         message: msg,
         agentId,
@@ -12040,6 +12068,10 @@ export class Session {
         });
       };
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
+        if (msg.codexResumeProfile && this.agentManager.hasInFlightRun(agentId))
+          throw new MissingCodexProfile(
+            new Error("Wait for the active turn to finish before choosing permissions."),
+          );
         if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
         const result = await sendPromptToAgent({
           agentMessages: this.agentMessages,
@@ -12054,7 +12086,12 @@ export class Session {
           messageId: msg.messageId,
           fingerprint,
           activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
-          sessionMode: msg.sessionMode,
+          ...(msg.codexResumeProfile
+            ? { idleOnly: true, replaceRunning: false, allowDeferredSteer: false }
+            : {}),
+          sessionMode: msg.codexResumeProfile
+            ? codexProfileModes[msg.codexResumeProfile]
+            : msg.sessionMode,
           clearPendingPermissions: true,
           beforeDispatch,
           logger: this.sessionLogger,
@@ -12084,18 +12121,24 @@ export class Session {
         else await enqueue();
         await this.agentQueue.flush({ agentId });
       } else if (msg.messageId) {
-        await this.messageReceipts.send({
-          agentId,
-          messageId: msg.messageId,
-          request,
-          send: (beforeDispatch) =>
-            send(async () => {
-              await beforeDispatch();
-              dispatched = true;
-            }),
-          isAccepted: receiptEvidence.isAccepted,
-          onCompleted: receiptEvidence.onCompleted,
-        });
+        const messageId = msg.messageId;
+        const deliver = () =>
+          this.messageReceipts.send({
+            agentId,
+            messageId,
+            request,
+            requireFailedReceipt: Boolean(msg.codexResumeProfile),
+            send: (beforeDispatch) =>
+              send(async () => {
+                await beforeDispatch();
+                dispatched = true;
+              }),
+            isAccepted: receiptEvidence.isAccepted,
+            onCompleted: receiptEvidence.onCompleted,
+          });
+        if (msg.codexResumeProfile)
+          await withResumeProfile(agentId, msg.codexResumeProfile, deliver);
+        else await deliver();
       } else {
         await send(async () => {
           dispatched = true;
@@ -12130,6 +12173,9 @@ export class Session {
           accepted: false,
           error: errorToFriendlyMessage(error),
           deliveryOutcome: deliveryFailureOutcome(error, dispatched ? "unknown" : "not_submitted"),
+          ...(error instanceof MissingCodexProfile && this.canRecoverCodex(msg)
+            ? { recovery: "choose_codex_permissions" as const }
+            : {}),
         },
       });
     }

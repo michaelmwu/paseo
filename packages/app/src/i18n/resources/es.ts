@@ -238,6 +238,11 @@ export const es: TranslationResources = {
   },
   composer: {
     outbox: {
+      missingProfile:
+        "Codex no pudo cargar los permisos guardados. Elige el acceso para esta conversación.",
+      chooseProfile: "Elegir permisos y reintentar",
+      readOnly: "Solo lectura",
+      workspace: "Permitir cambios en el espacio de trabajo",
       pending: "Guardado en este dispositivo. Esperando al host o al agente.",
       sending: "Enviando…",
       needsReview: "Entrega sin confirmar. Comprueba el estado antes de otra acción.",
