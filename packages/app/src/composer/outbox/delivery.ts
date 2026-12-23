@@ -71,6 +71,17 @@ function requestOptions(item: OutboxItem) {
   };
 }
 
+function profileRecovery(error: unknown, failed: boolean) {
+  if (
+    failed &&
+    error instanceof Error &&
+    "recovery" in error &&
+    error.recovery === "choose_codex_permissions"
+  )
+    return "choose_codex_permissions" as const;
+  return undefined;
+}
+
 function definitelyUnsent(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -147,6 +158,7 @@ export async function checkOutboxItem(input: {
 }
 
 interface DeliveryInput {
+  codexResumeProfile?: ":read-only" | ":workspace";
   item: OutboxItem;
   client: OutboxDeliveryClient;
   encode?: (
@@ -207,19 +219,23 @@ export function deliverOutboxItem(input: DeliveryInput) {
 function canStartDelivery(id: string, agentKey: string, client: OutboxDeliveryClient) {
   return !inFlight.has(id) && !activeAgents.has(agentKey) && client.isConnected;
 }
-async function deliverLocked(input: DeliveryInput): Promise<boolean> {
-  const { client } = input;
-  // Read current persisted state so a stale Retry closure cannot resubmit an uncertain attempt.
-  const storedItem = useOutboxStore
-    .getState()
-    .items.find((current) => current.id === input.item.id);
+function retryCandidate(input: DeliveryInput) {
   const first = useOutboxStore
     .getState()
     .items.find(
       (row) => row.serverId === input.item.serverId && row.agentId === input.item.agentId,
     );
-  if (!storedItem || first !== storedItem || ["checking", "sending"].includes(storedItem.status))
-    return false;
+  if (!first || first.id !== input.item.id || ["checking", "sending"].includes(first.status))
+    return null;
+  if (input.codexResumeProfile && (first.status !== "failed" || !first.recovery)) return null;
+  return first;
+}
+
+async function deliverLocked(input: DeliveryInput): Promise<boolean> {
+  const { client } = input;
+  // Reread under the delivery lock so a stale tap cannot replay an accepted request.
+  const storedItem = retryCandidate(input);
+  if (!storedItem) return false;
   let item: OutboxItem = storedItem;
   if (item.status === "needs_review" || item.status === "in_flight") {
     await checkOutboxItem({ item, client });
@@ -250,7 +266,10 @@ async function deliverLocked(input: DeliveryInput): Promise<boolean> {
     }
     if (!item.queuedOnHost) submission ??= beginOutboxSubmission(item);
     invoked = true;
-    const result = await client.sendAgentMessage(item.agentId, item.text, requestOptions(item));
+    const result = await client.sendAgentMessage(item.agentId, item.text, {
+      ...requestOptions(item),
+      ...(input.codexResumeProfile ? { codexResumeProfile: input.codexResumeProfile } : {}),
+    });
     settleOutboxSubmission(submission, item, result);
     await removeOutboxItem(item.id);
   } catch (error) {
@@ -260,6 +279,7 @@ async function deliverLocked(input: DeliveryInput): Promise<boolean> {
     await updateOutboxItem(item.id, (current) => ({
       ...current,
       status: failed ? "failed" : "needs_review",
+      recovery: profileRecovery(error, failed),
       error: error instanceof Error ? error.message : String(error),
     }));
   } finally {
