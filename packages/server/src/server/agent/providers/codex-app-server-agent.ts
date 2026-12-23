@@ -4903,8 +4903,12 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (!this.client || !this.currentThreadId) return;
     const client = this.client;
     const resume = () =>
-      resumeWithProfile(this.agentId, this.supportsResumeProfile, (permissions) =>
-        client.request("thread/resume", permissions ? { ...params, permissions } : params),
+      resumeWithProfile(
+        this.agentId,
+        this.supportsResumeProfile,
+        (permissions) =>
+          client.request("thread/resume", permissions ? { ...params, permissions } : params),
+        this.providerOptions.sandbox_mode,
       );
     // Paseo reads history only when it replays it; the resume response needs no turns.
     const params: Record<string, unknown> = {

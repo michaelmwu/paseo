@@ -17,18 +17,25 @@ const selection = new AsyncLocalStorage<{
   consumed: boolean;
 }>();
 
-export function withResumeProfile<T>(
+export async function withResumeProfile<T>(
   agentId: string,
   profile: ":read-only" | ":workspace",
   send: () => Promise<T>,
 ) {
-  return selection.run({ agentId, profile, consumed: false }, send);
+  const choice = { agentId, profile, consumed: false };
+  try {
+    return await selection.run(choice, send);
+  } finally {
+    // Detached provider work may outlive the original request.
+    choice.consumed = true;
+  }
 }
 
 export async function resumeWithProfile<T>(
   agentId: string | undefined,
   supported: boolean,
   resume: (permissions?: string) => Promise<T>,
+  configuredSandbox?: string,
 ): Promise<T> {
   try {
     return await resume();
@@ -48,6 +55,15 @@ export async function resumeWithProfile<T>(
     const choice = selection.getStore();
     if (!choice || choice.agentId !== agentId || choice.consumed)
       throw new MissingCodexProfile(error);
+    // Explicit host sandbox settings take precedence over the mode at turn/start.
+    const requestedSandbox = choice.profile === ":read-only" ? "read-only" : "workspace-write";
+    if (configuredSandbox && configuredSandbox !== requestedSandbox) {
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message:
+          "The selected permissions conflict with the Codex sandbox configured on this host.",
+      });
+    }
     choice.consumed = true;
     try {
       return await resume(choice.profile);
