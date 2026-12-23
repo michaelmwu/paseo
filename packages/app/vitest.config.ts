@@ -177,6 +177,15 @@ export default defineConfig({
     projects: [
       {
         extends: true,
+        resolve: {
+          // Unit stores use the production native mutex; real browser tests use Web Locks.
+          alias: [
+            {
+              find: "@/composer/draft/creation-admission-lock",
+              replacement: path.resolve(__dirname, "src/composer/draft/creation-admission-lock.ts"),
+            },
+          ],
+        },
         test: {
           name: "unit",
           environment: "node",
@@ -284,6 +293,7 @@ export default defineConfig({
       "expo-router/react-navigation",
       "@testing-library/react",
       "@tanstack/react-query",
+      "zustand/traditional",
       "@tanstack/react-virtual",
       "@legendapp/list/react-native",
       "react-i18next",

@@ -447,12 +447,14 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     get openOptionsPatch() {
       return inner.openOptionsPatch;
     },
+    getResolvedModelId: inner.getResolvedModelId?.bind(inner),
     usageSession: inner.usageSession?.bind(inner),
     run: (prompt, options) => inner.run(prompt, options),
     startTurn: (prompt, options) => inner.startTurn(prompt, options),
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);
     },
+    canSteerDeferredTurn: inner.canSteerDeferredTurn?.bind(inner),
     subscribe: (callback, options) =>
       inner.subscribe(
         (event, delivery) => callback(mapStreamEvent(provider, event), delivery),
@@ -464,13 +466,17 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
       }
     },
     getRuntimeInfo: async () => mapRuntimeInfo(provider, await inner.getRuntimeInfo()),
+    matchesConfiguredModel: inner.matchesConfiguredModel?.bind(inner),
+    matchesObservedMode: inner.matchesObservedMode?.bind(inner),
     getAvailableModes: () => inner.getAvailableModes(),
     getCurrentMode: () => inner.getCurrentMode(),
     setMode: (modeId) => inner.setMode(modeId),
     getPendingPermissions: () => inner.getPendingPermissions(),
-    respondToPermission: (requestId, response) => inner.respondToPermission(requestId, response),
+    respondToPermission: (requestId, response, options) =>
+      inner.respondToPermission(requestId, response, options),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),
     interrupt: () => inner.interrupt(),
+    hasPendingInterruptRecovery: inner.hasPendingInterruptRecovery?.bind(inner),
     forceInterrupt: inner.forceInterrupt?.bind(inner),
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
     close: () => inner.close(),
@@ -537,6 +543,7 @@ function wrapClientProvider(
     },
     nativeSessionStoreKey: inner.nativeSessionStoreKey?.bind(inner),
     catalogRefresh: inner.catalogRefresh,
+    readsHistoryWithoutSideEffects: inner.readsHistoryWithoutSideEffects,
     supportsLaunchWrap,
     createSession: async (config, launchContext, options) =>
       wrapSessionProvider(

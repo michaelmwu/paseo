@@ -249,6 +249,9 @@ test("OMP resumes a session whose recorded model was removed on OMP's default mo
   expect(runtime.recordedLaunches.at(-1)?.model).toBe("openrouter/fallback");
   await expect(session.getRuntimeInfo()).resolves.toMatchObject({ model: "openrouter/fallback" });
   expect(session.describePersistence()?.metadata?.model).toBe("openrouter/fallback");
+  expect(session.matchesConfiguredModel?.("9router/deepseek-v4-flash")).toBe(false);
+  expect(session.matchesConfiguredModel?.("openrouter:fallback")).toBe(true);
+  expect(session.matchesConfiguredModel?.("other/fallback")).toBe(false);
 });
 
 test("OMP resumes a session whose recorded model was removed on the requested model when it exists", async () => {
@@ -1931,16 +1934,19 @@ describe("OMP agent client and session", () => {
   test.each(["result after ack", "result before ack"] as const)(
     "fails a prompt OMP rejects before its agent runs (%s)",
     async (order) => {
-      const omp = new OmpHarness();
+      const scheduler = new ManualNoTurnScheduler();
+      const omp = new OmpHarness({ noTurnScheduler: scheduler });
       await omp.start();
 
-      await expect(
+      const failure = expect(
         omp.runPromptRejectedBeforeAgentRuns(
           "Reply with ok.",
           "No API key found for anthropic.",
           order,
         ),
       ).rejects.toThrow("No API key found for anthropic.");
+      await vi.waitFor(() => scheduler.settle());
+      await failure;
       expect(omp.turnFailures()).toEqual(["No API key found for anthropic."]);
       expect(omp.completedTurnCount()).toBe(0);
     },
@@ -2272,7 +2278,7 @@ describe("OMP agent client and session", () => {
     await omp.start();
     omp.processExit("OMP RPC process exited with code null and signal SIGKILL");
     omp.failNextStart(new Error("Bun failed during startup"));
-    await omp.startTurn("continue");
+    await expect(omp.startTurn("continue")).rejects.toThrow("Bun failed during startup");
     expect(omp.turnFailures()).toEqual([
       "OMP RPC process exited with code null and signal SIGKILL",
       "Bun failed during startup",
@@ -2981,16 +2987,17 @@ test("interrupting OMP during image conversion cancels the admitted turn and per
       admitted = true;
       return result;
     });
+  const canceled = expect(first).rejects.toThrow("canceled before starting");
   await waitForImmediate();
   expect(admitted).toBe(false);
   expect(runtime.latestSession().prompts).toHaveLength(0);
   await session.interrupt();
   const followup = await session.startTurn("follow-up after image interrupt");
-  const original = await first;
+  await canceled;
   expect(events).toContainEqual(
-    expect.objectContaining({ type: "turn_canceled", turnId: original.turnId }),
+    expect.objectContaining({ type: "turn_canceled", turnId: expect.any(String) }),
   );
-  expect(followup.turnId).not.toBe(original.turnId);
+  expect(followup.turnId).toBeTruthy();
   expect(runtime.latestSession().prompts).toEqual([
     { message: "follow-up after image interrupt", imageCount: 0 },
   ]);

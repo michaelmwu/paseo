@@ -1,19 +1,21 @@
 import { formatSystemNotificationPrompt } from "../agent/agent-messages/index.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "pino";
-import type { AgentManager } from "../agent/agent-manager.js";
+import type { AgentManager, ManagedAgent } from "../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../agent/agent-sdk-types.js";
-import type { AgentStorage } from "../agent/agent-storage.js";
+import type { AgentStorage, StoredAgentRecord } from "../agent/agent-storage.js";
 import { curateAgentActivity } from "../agent/activity-curator.js";
-import { ensureAgentLoaded } from "../agent/agent-loading.js";
+import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "../agent/agent-loading.js";
+import { ForegroundPromptStart } from "../agent/agent-run-state.js";
 import { startAgentRun, type AgentRunController } from "../agent/agent-prompt.js";
 import { resolveCreateAgentTitles } from "../agent/create-agent-title.js";
 import { type BoundCreateAgentCommand, formatProviderModel } from "../agent/create-agent/create.js";
+import { isProviderQualifiedOmpModel } from "../agent/providers/omp/agent.js";
 import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
 import type { CreatePaseoWorktreeWorkflowResult } from "../worktree-session.js";
-import { InvalidScheduleIdError, ScheduleStore } from "./store.js";
+import { canonicalize, InvalidScheduleIdError, ScheduleStore } from "./store.js";
 
 export { InvalidScheduleIdError };
 import { computeNextRunAt, validateScheduleCadence } from "./cron.js";
@@ -29,7 +31,69 @@ import type {
 } from "@getpaseo/protocol/schedule/types";
 import type { FirstAgentContext } from "@getpaseo/protocol/messages";
 
+type NewAgentConfig = Extract<ScheduleTarget, { type: "new-agent" }>["config"];
+type RetainedSession = NonNullable<StoredSchedule["retainedSession"]>;
+interface RetainedRunTarget {
+  workspace: PersistedWorkspaceRecord;
+  agentId: string | null;
+  runtimeKey?: string;
+}
+
+function settingsKey(value: unknown): string {
+  return createHash("sha256")
+    .update(JSON.stringify(canonicalize(value)))
+    .digest("hex");
+}
+
+function agentSettingsKey(agent: ManagedAgent, model: string | null): string {
+  return settingsKey({
+    provider: agent.provider,
+    cwd: agent.cwd,
+    mode: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null,
+    model,
+    thinking: agent.runtimeInfo?.thinkingOptionId ?? agent.config.thinkingOptionId ?? null,
+    options: agent.effectiveOptions ?? agent.config.providerOptions ?? {},
+    toolPolicy: agent.config.toolPolicy ?? null,
+  });
+}
+
+function usesResolvedOmpModel(agent: ManagedAgent): boolean {
+  return agent.provider === "omp" && !isProviderQualifiedOmpModel(agent.config.model);
+}
+
+function matchesQualifiedOmpAlias(agent: ManagedAgent): boolean {
+  // A qualified selection can be provider:model at creation and provider/model on resume.
+  const model = agent.config.model;
+  return (
+    agent.provider === "omp" &&
+    model !== undefined &&
+    /^[^/:]+:[^/]+$/.test(model) &&
+    model.replace(":", "/") === agent.runtimeInfo?.model &&
+    agent.session?.matchesConfiguredModel?.(model) === true
+  );
+}
+
+function effectiveAgentSettingsKey(agent: ManagedAgent): string | undefined {
+  const configuredModel = agent.config.model ?? null;
+  if (usesResolvedOmpModel(agent)) {
+    // An omitted or bare selection cannot identify the provider on resume.
+    const runtimeModel = agent.runtimeInfo?.model;
+    if (!runtimeModel || !isProviderQualifiedOmpModel(runtimeModel)) return undefined;
+    return `v3:${settingsKey({ configuredModel, runtimeKey: agentSettingsKey(agent, runtimeModel) })}`;
+  }
+  // Provider discovery can update runtimeInfo.model without changing the selection.
+  return `v2:${agentSettingsKey(agent, configuredModel)}`;
+}
+
+const RETAINED_SETTINGS_CHANGED =
+  "Schedule-owned agent settings changed. Restore its model and approval settings or archive the agent.";
+
+function retainsWorkspace(config: NewAgentConfig): boolean {
+  return config.sessionPolicy === "shared-workspace" || config.sessionPolicy === "shared-agent";
+}
+
 const SCHEDULE_TICK_INTERVAL_MS = 1000;
+const QUOTA_RESET_BUFFER_MS = 60_000;
 
 // A run failed because its target no longer exists: the agent was deleted or
 // archived, or a new-agent cwd was removed. These are permanent, so the schedule
@@ -150,6 +214,13 @@ function applyNewAgentConfig(
       delete config.thinkingOptionId;
     }
   }
+  for (const key of ["workspaceId", "agentId"] as const) {
+    if (patch[key] === null) delete config[key];
+    else if (patch[key] !== undefined) config[key] = patch[key];
+  }
+  if (patch.sessionPolicy !== undefined) {
+    config.sessionPolicy = patch.sessionPolicy;
+  }
   if (patch.archiveOnFinish !== undefined) {
     config.archiveOnFinish = patch.archiveOnFinish;
   }
@@ -225,21 +296,17 @@ function mergeScheduleCadenceTimezone(
   return next;
 }
 
-// A repeated create that omits Archive on finish keeps the value saved on the
-// schedule, so re-registering it does not undo a choice made in the app.
-function mergeArchiveOnFinish(current: ScheduleTarget, next: ScheduleTarget): ScheduleTarget {
-  if (
-    current.type === "new-agent" &&
-    next.type === "new-agent" &&
-    next.config.archiveOnFinish === undefined &&
-    current.config.archiveOnFinish !== undefined
-  ) {
-    return {
-      ...next,
-      config: { ...next.config, archiveOnFinish: current.config.archiveOnFinish },
-    };
-  }
-  return next;
+// Older clients omit lifecycle options when refreshing an existing schedule.
+function mergeLifecycleOptions(current: ScheduleTarget, next: ScheduleTarget): ScheduleTarget {
+  if (current.type !== "new-agent" || next.type !== "new-agent") return next;
+  return {
+    ...next,
+    config: {
+      ...next.config,
+      archiveOnFinish: next.config.archiveOnFinish ?? current.config.archiveOnFinish,
+      sessionPolicy: next.config.sessionPolicy ?? current.config.sessionPolicy,
+    },
+  };
 }
 
 function buildRunOutput(params: {
@@ -274,12 +341,16 @@ type ScheduleAgentManager = Pick<
     AgentManager,
     | "createAgentFromRecord"
     | "getRegisteredProviderIds"
+    | "resolveDefaultModelId"
+    | "getLatestTimelineItem"
     | "resumeAgentFromPersistence"
     | "runAgent"
     | "waitForAgentEvent"
     | "waitForAgentClose"
     | "setDaemonBackgroundWork"
     | "removeDaemonBackgroundWork"
+    | "hasPendingPermissions"
+    | "closeAgent"
   >;
 
 interface ScheduleWorkspaceCreateInput {
@@ -299,7 +370,10 @@ export interface ScheduleServiceOptions {
   createPaseoWorktreeWorkspace: (
     input: ScheduleWorkspaceCreateInput,
   ) => Promise<CreatePaseoWorktreeWorkflowResult>;
+  getProjectRoot?: (projectId: string) => Promise<string | null>;
+  getWorkspace?: (workspaceId: string) => Promise<PersistedWorkspaceRecord | null>;
   archiveWorkspace: (workspaceId: string) => Promise<void>;
+  assertQuotaResumeAllowed: (record: StoredAgentRecord) => Promise<void>;
   now?: () => Date;
   runner?: (schedule: StoredSchedule, runId: string) => Promise<ScheduleExecutionResult>;
 }
@@ -324,7 +398,10 @@ export class ScheduleService {
   private readonly createPaseoWorktreeWorkspace: (
     input: ScheduleWorkspaceCreateInput,
   ) => Promise<CreatePaseoWorktreeWorkflowResult>;
+  private readonly getProjectRoot: ScheduleServiceOptions["getProjectRoot"];
+  private readonly getWorkspace: ScheduleServiceOptions["getWorkspace"];
   private readonly archiveWorkspace: (workspaceId: string) => Promise<void>;
+  private readonly assertQuotaResumeAllowed: ScheduleServiceOptions["assertQuotaResumeAllowed"];
   private readonly now: () => Date;
   private readonly runner: (
     schedule: StoredSchedule,
@@ -347,9 +424,12 @@ export class ScheduleService {
       (schedule, change) => this.syncHeartbeat(schedule, change),
     );
     this.agentStorage = options.agentStorage;
+    this.assertQuotaResumeAllowed = options.assertQuotaResumeAllowed;
     this.createAgent = options.createAgent;
     this.createDirectoryWorkspace = options.createDirectoryWorkspace;
     this.createPaseoWorktreeWorkspace = options.createPaseoWorktreeWorkspace;
+    this.getProjectRoot = options.getProjectRoot;
+    this.getWorkspace = options.getWorkspace;
     this.archiveWorkspace = options.archiveWorkspace;
     this.now = options.now ?? (() => new Date());
     this.runner = options.runner ?? ((schedule, runId) => this.executeSchedule(schedule, runId));
@@ -407,12 +487,57 @@ export class ScheduleService {
   }
 
   async create(input: CreateScheduleInput): Promise<StoredSchedule> {
+    if (input.target.type === "new-agent") await this.validateSelection(input.target.config);
     const prompt = normalizePrompt(input.prompt);
     validateScheduleCadence(input.cadence);
     return this.createScheduleRecord(input, {
       name: trimOptionalName(input.name),
       prompt,
       target: input.target,
+    });
+  }
+
+  async createQuotaResume(agentId: string, messageId: string): Promise<StoredSchedule> {
+    const now = this.now();
+    const record = await this.agentStorage.get(agentId);
+    const latest = await this.agentManager.getLatestTimelineItem(agentId);
+    if (
+      record?.provider !== "claude" ||
+      record.archivedAt ||
+      this.agentManager.hasInFlightRun(agentId) ||
+      latest?.type !== "assistant_message" ||
+      latest.messageId !== messageId ||
+      !latest.quotaResetAt
+    ) {
+      throw new ScheduleStateConflictError("The quota rejection is no longer the latest turn");
+    }
+
+    await this.assertQuotaResumeAllowed(record);
+    const resetsAt = Date.parse(latest.quotaResetAt);
+    if (!(resetsAt > now.getTime())) {
+      throw new ScheduleStateConflictError("The quota reset has already passed");
+    }
+    const bufferedReset = new Date(resetsAt + QUOTA_RESET_BUFFER_MS);
+    if (!Number.isFinite(bufferedReset.getTime())) {
+      throw new ScheduleStateConflictError("The provider reported an invalid quota reset");
+    }
+    const runAt = bufferedReset.toISOString();
+    const input: CreateScheduleInput = {
+      name: "Resume at reset",
+      prompt: "Continue the previous task from where you left off.",
+      target: { type: "agent", agentId },
+      cadence: { type: "cron", expression: "0 0 * * *" },
+      maxRuns: 1,
+      runOnCreate: false,
+    };
+    return this.store.createIfAbsent(`quota-${messageId}`, {
+      ...this.buildScheduleRecord(input, {
+        name: input.name ?? null,
+        prompt: input.prompt,
+        target: input.target,
+      }),
+      nextRunAt: runAt,
+      quotaReset: { messageId, runAt },
     });
   }
 
@@ -452,6 +577,7 @@ export class ScheduleService {
   // existing non-completed schedule in place instead of minting a duplicate.
   async createOrReplace(input: CreateScheduleInput): Promise<StoredSchedule> {
     const name = trimOptionalName(input.name);
+    if (input.target.type === "new-agent") await this.validateSelection(input.target.config);
     const prompt = normalizePrompt(input.prompt);
     validateScheduleCadence(input.cadence);
     if (name === null) {
@@ -473,7 +599,7 @@ export class ScheduleService {
           name,
           prompt,
           cadence,
-          target: mergeArchiveOnFinish(current.target, inputTarget),
+          target: mergeLifecycleOptions(current.target, inputTarget),
           status: "active",
           pausedAt: null,
           nextRunAt: nextRunAt.toISOString(),
@@ -487,6 +613,17 @@ export class ScheduleService {
 
   async list(): Promise<StoredSchedule[]> {
     return this.store.list();
+  }
+
+  async isWorkspaceRetained(workspaceId: string): Promise<boolean> {
+    return (await this.store.list()).some(
+      (schedule) =>
+        schedule.status !== "completed" &&
+        schedule.target.type === "new-agent" &&
+        (schedule.target.config.workspaceId === workspaceId ||
+          ((retainsWorkspace(schedule.target.config) || this.runningScheduleIds.has(schedule.id)) &&
+            schedule.retainedSession?.workspaceId === workspaceId)),
+    );
   }
 
   async inspect(id: string): Promise<StoredSchedule> {
@@ -532,7 +669,8 @@ export class ScheduleService {
         ...schedule,
         status: "active" as const,
         pausedAt: null,
-        nextRunAt: computeNextRunAt(schedule.cadence, now).toISOString(),
+        nextRunAt:
+          schedule.quotaReset?.runAt ?? computeNextRunAt(schedule.cadence, now).toISOString(),
         updatedAt: now.toISOString(),
       };
     });
@@ -541,6 +679,9 @@ export class ScheduleService {
 
   async update(input: UpdateScheduleInput): Promise<StoredSchedule> {
     const next = await this.store.update(input.id, async (schedule) => {
+      if (schedule.quotaReset) {
+        throw new ScheduleStateConflictError("Quota reset schedules use the provider’s reset time");
+      }
       const now = this.now();
       let updated: StoredSchedule = schedule;
 
@@ -565,6 +706,17 @@ export class ScheduleService {
           throw new Error("new-agent config updates are only valid for new-agent target schedules");
         }
         const patchedTarget = applyNewAgentConfig(updated.target, input.newAgentConfig);
+        const before = updated.target.config;
+        const after = patchedTarget.config;
+        await this.validateSelection(after);
+        if (
+          before.workspaceId !== after.workspaceId ||
+          before.agentId !== after.agentId ||
+          (input.newAgentConfig.sessionPolicy === "fresh" && updated.retainedSession)
+        ) {
+          this.assertRetainedSessionCanDetach(updated);
+          updated = { ...updated, retainedSession: undefined };
+        }
         updated = {
           ...updated,
           target: patchedTarget,
@@ -692,6 +844,11 @@ export class ScheduleService {
     if (schedule.status === "completed") {
       throw new ScheduleStateConflictError(`Schedule ${id} is already completed`);
     }
+    if (schedule.quotaReset) {
+      throw new ScheduleStateConflictError(
+        "Quota reset schedules wait for the provider’s reset time",
+      );
+    }
     if (this.runningScheduleIds.has(id)) {
       throw new ScheduleStateConflictError(`Schedule ${id} is already running`);
     }
@@ -757,7 +914,9 @@ export class ScheduleService {
         const runningRun = runs[runningIndex];
         if (
           updated.target.type === "new-agent" &&
+          !retainsWorkspace(updated.target.config) &&
           runningRun.workspaceId &&
+          runningRun.workspaceId !== updated.retainedSession?.workspaceId &&
           shouldArchiveScheduleRunWorkspace({
             agentId: runningRun.agentId,
             archiveOnFinish: updated.target.config.archiveOnFinish,
@@ -786,7 +945,7 @@ export class ScheduleService {
         return completeSchedule(updated, now);
       }
 
-      if (updated.status === "active") {
+      if (updated.status === "active" && !updated.quotaReset) {
         const nextRunAt = nextRunAfterSlot(updated, updated.runs.at(-1)?.scheduledFor, now);
         if (nextRunAt && nextRunAt !== updated.nextRunAt) {
           updated.nextRunAt = nextRunAt;
@@ -848,6 +1007,11 @@ export class ScheduleService {
   ): Promise<void> {
     const manual = options?.manual === true;
     // Reserve before store I/O; persisted history cannot prove a run is still alive.
+    if (this.runningScheduleIds.has(schedule.id)) {
+      if (manual)
+        throw new ScheduleStateConflictError(`Schedule ${schedule.id} is already running`);
+      return;
+    }
     this.runningScheduleIds.add(schedule.id);
     try {
       let runId: string;
@@ -1048,120 +1212,243 @@ export class ScheduleService {
     requireSchedule(updatedSchedule, params.scheduleId);
   }
 
+  private async executeAgentSchedule(
+    schedule: StoredSchedule,
+    runId: string,
+    agentId: string,
+  ): Promise<ScheduleExecutionResult> {
+    const wrappedPrompt = formatSystemNotificationPrompt(buildScheduleFireBody(schedule, runId));
+    const record = await this.agentStorage.get(agentId);
+    if (!record) {
+      throw new ScheduleTargetGoneError(`Agent ${agentId} no longer exists`);
+    }
+    if (record.archivedAt) {
+      throw new ScheduleTargetGoneError(`Agent ${agentId} is archived`);
+    }
+
+    const agent = await ensureAgentLoaded(agentId, {
+      agentManager: this.agentManager,
+      agentStorage: this.agentStorage,
+      logger: this.logger,
+    });
+    if (schedule.quotaReset) {
+      await this.assertQuotaResumeAllowed(record);
+      const [latest, saved] = await Promise.all([
+        this.agentManager.getLatestTimelineItem(agent.id),
+        this.store.get(schedule.id),
+      ]);
+      const current = this.agentManager.getAgent(agent.id);
+      if (
+        saved?.status !== "active" ||
+        current?.provider !== "claude" ||
+        current.pendingPermissions.size > 0 ||
+        latest?.type !== "assistant_message" ||
+        latest.messageId !== schedule.quotaReset.messageId
+      ) {
+        throw new ScheduleTargetGoneError("The chat has moved on since the quota rejection");
+      }
+    }
+    if (this.agentManager.hasInFlightRun(agent.id)) {
+      throw new Error(`Agent ${agent.id} already has an active run`);
+    }
+    const lastUserMessageAt = this.agentManager.getAgent(agent.id)?.lastUserMessageAt;
+    await startAgentRun(
+      this.agentManager,
+      agent.id,
+      wrappedPrompt,
+      this.logger,
+      schedule.quotaReset
+        ? {
+            replaceRunning: false,
+            skipPluginReload: true,
+            admit: () => {
+              const current = this.agentManager.getAgent(agent.id);
+              return (
+                current?.provider === "claude" &&
+                current.pendingPermissions.size === 0 &&
+                current.lastUserMessageAt === lastUserMessageAt
+              );
+            },
+          }
+        : {
+            replaceRunning: true,
+            activeTurnBehavior: "steer",
+          },
+    );
+    const waitResult = await this.agentManager.waitForAgentEvent(agent.id, {
+      waitForActive: true,
+    });
+    if (waitResult.permission) {
+      throw new Error(`Scheduled agent ${agent.id} is waiting for permission`);
+    }
+    if (waitResult.status === "error") {
+      throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agent.id} failed`);
+    }
+    return {
+      agentId: agent.id,
+      output: buildRunOutput({
+        output: null,
+        timelineText: "",
+        finalText: waitResult.lastMessage ?? "",
+      }),
+    };
+  }
+
   private async executeSchedule(
     schedule: StoredSchedule,
     runId: string,
   ): Promise<ScheduleExecutionResult> {
     if (schedule.target.type === "agent") {
-      const wrappedPrompt = formatSystemNotificationPrompt(buildScheduleFireBody(schedule, runId));
-      const record = await this.agentStorage.get(schedule.target.agentId);
-      if (!record) {
-        throw new ScheduleTargetGoneError(`Agent ${schedule.target.agentId} no longer exists`);
-      }
-      if (record.archivedAt) {
-        throw new ScheduleTargetGoneError(`Agent ${schedule.target.agentId} is archived`);
-      }
-
-      const agent = await ensureAgentLoaded(schedule.target.agentId, {
-        agentManager: this.agentManager,
-        agentStorage: this.agentStorage,
-        logger: this.logger,
-      });
-      if (this.agentManager.hasInFlightRun(agent.id)) {
-        throw new Error(`Agent ${agent.id} already has an active run`);
-      }
-      await startAgentRun(this.agentManager, agent.id, wrappedPrompt, this.logger, {
-        replaceRunning: true,
-        activeTurnBehavior: "steer",
-      });
-      const waitResult = await this.agentManager.waitForAgentEvent(agent.id, {
-        waitForActive: true,
-      });
-      if (waitResult.permission) {
-        throw new Error(`Scheduled agent ${agent.id} is waiting for permission`);
-      }
-      if (waitResult.status === "error") {
-        throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agent.id} failed`);
-      }
-      return {
-        agentId: agent.id,
-        output: buildRunOutput({
-          output: null,
-          timelineText: "",
-          finalText: waitResult.lastMessage ?? "",
-        }),
-      };
+      return this.executeAgentSchedule(schedule, runId, schedule.target.agentId);
     }
 
     const config = schedule.target.type === "new-agent" ? schedule.target.config : null;
     if (!config) {
       throw new Error(`Schedule ${schedule.id} target changed during execution`);
     }
-    await this.assertNewAgentCwdDirectory(config.cwd);
+    return this.executeNewAgent(schedule, runId, config);
+  }
+
+  // A selected workspace is never provisioned or replaced by a schedule.
+  private async validateSelection(
+    config: NewAgentConfig,
+  ): Promise<PersistedWorkspaceRecord | null> {
+    if (config.agentId && (!config.workspaceId || config.sessionPolicy !== "shared-agent")) {
+      throw new Error("Selecting an agent requires its workspace and shared-agent policy");
+    }
+    if (!config.workspaceId) return null;
+    if (!retainsWorkspace(config))
+      throw new Error("Selecting a workspace requires a shared policy");
+    const workspace = await this.getRetainedWorkspace(config.workspaceId);
+    if (
+      !workspace ||
+      workspace.archivedAt ||
+      workspace.workspaceId !== config.workspaceId ||
+      !workspace.projectId ||
+      (await this.getProjectRoot?.(workspace.projectId)) !== config.cwd ||
+      !(await stat(workspace.cwd)).isDirectory()
+    ) {
+      throw new Error("Selected workspace is unavailable or outside the selected project");
+    }
+    if (config.agentId) {
+      const record = await this.agentStorage.get(config.agentId);
+      if (!record || record.archivedAt || record.workspaceId !== workspace.workspaceId) {
+        throw new Error("Selected agent is unavailable or outside the selected workspace");
+      }
+    }
+    return workspace;
+  }
+
+  private async runSelectedAgent(
+    schedule: StoredSchedule,
+    runId: string,
+    config: NewAgentConfig,
+    agentId: string,
+  ) {
+    this.assertRetainedAgentIdle(agentId);
+    const record = await this.agentStorage.get(agentId);
+    if (
+      !record ||
+      (!this.agentManager.getAgent(agentId) &&
+        (!record.persistence ||
+          record.lastStatus === "running" ||
+          record.attentionReason === "permission"))
+    ) {
+      throw new Error("Selected agent has no idle resumable session");
+    }
+    const agent = await ensureUnarchivedAgentLoaded(agentId, {
+      agentManager: this.agentManager,
+      agentStorage: this.agentStorage,
+      logger: this.logger,
+    });
+    const key = effectiveAgentSettingsKey(agent);
+    await this.recordRunWorkspace({
+      scheduleId: schedule.id,
+      runId,
+      workspaceId: config.workspaceId!,
+      agentId,
+    });
+    await this.validateSelection(config);
+    this.assertRetainedAgentIdle(agentId);
+    const guard = () => {
+      const current = this.agentManager.getAgent(agentId);
+      if (
+        !current ||
+        current.workspaceId !== config.workspaceId ||
+        this.agentManager.hasPendingPermissions(agentId) ||
+        effectiveAgentSettingsKey(current) !== key
+      ) {
+        throw new Error("Selected agent or settings changed before dispatch");
+      }
+    };
+    guard();
+    return this.runScheduledAgent(
+      agentId,
+      schedule.prompt,
+      new ForegroundPromptStart(agentId, undefined, undefined, guard),
+    );
+  }
+
+  private async executeNewAgent(
+    schedule: StoredSchedule,
+    runId: string,
+    config: NewAgentConfig,
+  ): Promise<ScheduleExecutionResult> {
+    const selected = await this.validateSelection(config);
+    if (config.agentId) return this.runSelectedAgent(schedule, runId, config, config.agentId);
+    const retainWorkspace = retainsWorkspace(config);
     let workspace: PersistedWorkspaceRecord | null = null;
     let agentId: string | null = null;
     try {
-      workspace = await this.createScheduleRunWorkspace(config, schedule.prompt);
+      const target = retainWorkspace
+        ? await this.resolveRetainedSession(schedule, config, selected)
+        : await this.createFreshRunTarget(config, schedule.prompt);
+      workspace = target.workspace;
       await this.recordRunWorkspace({
         scheduleId: schedule.id,
         runId,
         workspaceId: workspace.workspaceId,
-        agentId: null,
+        agentId: target.agentId,
       });
-      const runConfig = { ...config, cwd: workspace.cwd };
-      const created = await this.createAgent({
-        kind: "mcp",
-        provider: formatScheduleProviderModel(runConfig),
-        config: buildScheduleAgentConfig(runConfig),
-        cwd: workspace.cwd,
-        workspaceId: workspace.workspaceId,
-        title: resolveScheduleAgentTitle(config, schedule.prompt),
-        labels: {
-          "paseo.schedule-id": schedule.id,
-          "paseo.schedule-run": runId,
-        },
-        mode: config.modeId,
-        thinking: config.thinkingOptionId,
-        unattended: true,
-        promptFailure: "return-error",
-        subscribe: false,
-      });
-      const agent = created.snapshot;
-      agentId = agent.id;
-      await this.recordRunWorkspace({
-        scheduleId: schedule.id,
-        runId,
-        workspaceId: workspace.workspaceId,
-        agentId,
-      });
-      if (created.initialPromptError) {
-        throw created.initialPromptError;
+
+      let runtimeKey = target.runtimeKey;
+      agentId = target.agentId;
+      if (!agentId) {
+        const created = await this.createScheduledAgent(schedule, runId, config, workspace);
+        agentId = created.snapshot.id;
+        if (retainWorkspace) {
+          const createdAgentId = agentId;
+          const createdRuntimeKey = effectiveAgentSettingsKey(created.snapshot);
+          runtimeKey = createdRuntimeKey;
+          await this.updateRetainedSession(schedule.id, (session) => ({
+            ...session,
+            agentId: createdAgentId,
+            runtimeKey: createdRuntimeKey,
+          }));
+        }
+        await this.recordRunWorkspace({
+          scheduleId: schedule.id,
+          runId,
+          workspaceId: workspace.workspaceId,
+          agentId,
+        });
+        if (created.initialPromptError) throw created.initialPromptError;
       }
-      const result = await this.agentManager.runAgent(agent.id, schedule.prompt);
-      const waitResult = await this.agentManager.waitForAgentEvent(agent.id, {
-        waitForActive: true,
-      });
-      if (result.canceled) {
-        throw new Error(`Scheduled agent ${agent.id} was canceled`);
-      }
-      if (waitResult.permission) {
-        throw new Error(`Scheduled agent ${agent.id} is waiting for permission`);
-      }
-      if (waitResult.status === "error") {
-        throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agent.id} failed`);
-      }
-      const timelineText = curateAgentActivity(result.timeline);
-      return {
-        agentId: agent.id,
-        output: buildRunOutput({
-          output: waitResult.lastMessage ?? null,
-          timelineText,
-          finalText: result.finalText,
-        }),
-      };
+
+      const promptStart = retainWorkspace
+        ? await this.retainedPromptStart(
+            schedule.id,
+            workspace.workspaceId,
+            agentId,
+            config.model,
+            runtimeKey,
+          )
+        : undefined;
+      return await this.runScheduledAgent(agentId, schedule.prompt, promptStart);
     } finally {
       if (
         workspace &&
+        !retainWorkspace &&
         shouldArchiveScheduleRunWorkspace({ agentId, archiveOnFinish: config.archiveOnFinish })
       ) {
         try {
@@ -1180,6 +1467,329 @@ export class ScheduleService {
         }
       }
     }
+  }
+
+  private async createFreshRunTarget(
+    config: NewAgentConfig,
+    prompt: string,
+  ): Promise<RetainedRunTarget> {
+    await this.assertNewAgentCwdDirectory(config.cwd);
+    return { workspace: await this.createScheduleRunWorkspace(config, prompt), agentId: null };
+  }
+
+  private createScheduledAgent(
+    schedule: StoredSchedule,
+    runId: string,
+    config: NewAgentConfig,
+    workspace: PersistedWorkspaceRecord,
+  ): ReturnType<BoundCreateAgentCommand> {
+    const runConfig = { ...config, cwd: workspace.cwd };
+    return this.createAgent({
+      kind: "mcp",
+      provider: formatScheduleProviderModel(runConfig),
+      config: buildScheduleAgentConfig(runConfig),
+      cwd: workspace.cwd,
+      workspaceId: workspace.workspaceId,
+      title: resolveScheduleAgentTitle(config, schedule.prompt),
+      labels: {
+        "paseo.schedule-id": schedule.id,
+        "paseo.schedule-run": runId,
+      },
+      mode: config.modeId,
+      thinking: config.thinkingOptionId,
+      unattended: true,
+      promptFailure: "return-error",
+      subscribe: false,
+    });
+  }
+
+  private async runScheduledAgent(
+    agentId: string,
+    prompt: string,
+    promptStart?: ForegroundPromptStart,
+  ): Promise<ScheduleExecutionResult> {
+    const result = await this.agentManager.runAgent(agentId, prompt, undefined, promptStart);
+    const waitResult = await this.agentManager.waitForAgentEvent(agentId, { waitForActive: true });
+    if (result.canceled) throw new Error(`Scheduled agent ${agentId} was canceled`);
+    if (waitResult.permission)
+      throw new Error(`Scheduled agent ${agentId} is waiting for permission`);
+    if (waitResult.status === "error") {
+      throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agentId} failed`);
+    }
+    return {
+      agentId,
+      output: buildRunOutput({
+        output: waitResult.lastMessage ?? null,
+        timelineText: curateAgentActivity(result.timeline),
+        finalText: result.finalText,
+      }),
+    };
+  }
+
+  private async retainedPromptStart(
+    scheduleId: string,
+    workspaceId: string,
+    agentId: string,
+    configuredModel: string | undefined,
+    runtimeKey?: string,
+  ): Promise<ForegroundPromptStart> {
+    const workspace = await this.getRetainedWorkspace(workspaceId);
+    if (!workspace || workspace.archivedAt)
+      throw new Error("Schedule-owned workspace is unavailable");
+    const record = await this.requireOwnedAgent(scheduleId, workspaceId, agentId);
+    if (record.archivedAt) throw new Error("Schedule-owned agent was archived before dispatch");
+    this.assertRetainedAgentIdle(agentId);
+    const agent = this.agentManager.getAgent(agentId);
+    if (!agent || agent.workspaceId !== workspaceId) throw new Error(RETAINED_SETTINGS_CHANGED);
+    const expectedKey = effectiveAgentSettingsKey(agent);
+    if (!expectedKey) throw new Error(RETAINED_SETTINGS_CHANGED);
+    const resolvedOmpModel = usesResolvedOmpModel(agent) ? agent.runtimeInfo?.model : undefined;
+    const expectedMode =
+      agent.currentModeId ?? agent.runtimeInfo?.modeId ?? agent.config.modeId ?? null;
+    const validateModel = (current: ManagedAgent) => {
+      const model = current.config.model;
+      if (model && current.session?.matchesConfiguredModel?.(model) === false) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      if (
+        resolvedOmpModel &&
+        current.session?.matchesConfiguredModel?.(resolvedOmpModel) !== true
+      ) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+    };
+    validateModel(agent);
+    if (runtimeKey !== expectedKey) {
+      await this.upgradeRetainedSettingsKey({
+        scheduleId,
+        workspaceId,
+        agent,
+        configuredModel,
+        runtimeKey,
+        expectedKey,
+      });
+    }
+    const validateSettings = () => {
+      const currentAgent = this.agentManager.getAgent(agentId);
+      if (
+        !currentAgent ||
+        currentAgent.workspaceId !== workspaceId ||
+        effectiveAgentSettingsKey(currentAgent) !== expectedKey
+      ) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      validateModel(currentAgent);
+      // Provider updates can already be live while the manager holds their events
+      // behind the foreground-start boundary.
+      const session = currentAgent.session;
+      if (session?.matchesObservedMode?.(expectedMode) === false) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      if (
+        this.agentManager.hasPendingPermissions(agentId) ||
+        session?.getPendingPermissions().length
+      ) {
+        throw new Error(`Schedule-owned agent ${agentId} is waiting for permission`);
+      }
+    };
+    validateSettings();
+    return new ForegroundPromptStart(agentId, undefined, undefined, validateSettings);
+  }
+
+  private async upgradeRetainedSettingsKey({
+    scheduleId,
+    workspaceId,
+    agent,
+    configuredModel,
+    runtimeKey,
+    expectedKey,
+  }: {
+    scheduleId: string;
+    workspaceId: string;
+    agent: ManagedAgent;
+    configuredModel: string | undefined;
+    runtimeKey: string | undefined;
+    expectedKey: string;
+  }): Promise<void> {
+    const model = agent.config.model ?? null;
+    const runtimeModel = agent.runtimeInfo?.model ?? model;
+    const legacyKey = agentSettingsKey(agent, runtimeModel);
+    const configuredKey = agentSettingsKey(agent, model);
+
+    const matchesSavedOmpAlias = matchesQualifiedOmpAlias(agent);
+    if (runtimeKey !== legacyKey && !(matchesSavedOmpAlias && runtimeKey === configuredKey)) {
+      throw new Error(RETAINED_SETTINGS_CHANGED);
+    }
+
+    // An exact legacy runtime hash already proves the qualified identity.
+    // An unqualified v2 key cannot match that hash and cannot be upgraded.
+    if (legacyKey !== configuredKey && !matchesSavedOmpAlias && !usesResolvedOmpModel(agent)) {
+      const selection = configuredModel?.trim();
+      const expectedModel =
+        selection && selection !== "default"
+          ? selection
+          : await this.agentManager.resolveDefaultModelId(agent);
+      if (model !== (expectedModel ?? null)) throw new Error(RETAINED_SETTINGS_CHANGED);
+    }
+    await this.updateRetainedSession(scheduleId, (session) => {
+      if (
+        session.agentId !== agent.id ||
+        session.workspaceId !== workspaceId ||
+        session.runtimeKey !== runtimeKey
+      ) {
+        throw new Error(RETAINED_SETTINGS_CHANGED);
+      }
+      return { ...session, runtimeKey: expectedKey };
+    });
+  }
+
+  private async requireOwnedAgent(scheduleId: string, workspaceId: string, agentId: string) {
+    const record = await this.agentStorage.get(agentId);
+    if (
+      !record ||
+      record.workspaceId !== workspaceId ||
+      record.labels["paseo.schedule-id"] !== scheduleId
+    ) {
+      throw new Error("Schedule-owned agent is unavailable or its ownership changed");
+    }
+    if (
+      !record.archivedAt &&
+      !this.agentManager.getAgent(record.id) &&
+      (record.lastStatus === "running" || record.attentionReason === "permission")
+    ) {
+      throw new Error(
+        `Schedule-owned agent ${record.id} has an unresolved run or permission request`,
+      );
+    }
+    return record;
+  }
+
+  private assertRetainedSessionCanDetach(schedule: StoredSchedule): void {
+    if (this.runningScheduleIds.has(schedule.id)) {
+      throw new ScheduleStateConflictError(`Schedule ${schedule.id} is already running`);
+    }
+    if (schedule.retainedSession?.agentId) {
+      this.assertRetainedAgentIdle(schedule.retainedSession.agentId);
+    }
+  }
+
+  private assertRetainedAgentIdle(agentId: string): void {
+    if (
+      this.agentManager.hasInFlightRun(agentId) ||
+      this.agentManager.hasPendingPermissions(agentId) ||
+      this.agentManager.getAgent(agentId)?.pendingTurnClaim
+    ) {
+      throw new Error(`Schedule-owned agent ${agentId} is busy or waiting for permission`);
+    }
+  }
+
+  private async updateRetainedSession(
+    scheduleId: string,
+    update: (session: RetainedSession) => RetainedSession,
+  ): Promise<void> {
+    const schedule = await this.store.update(scheduleId, (current) => {
+      if (!current.retainedSession) throw new Error("Schedule-owned session is missing");
+      return { ...current, retainedSession: update(current.retainedSession) };
+    });
+    requireSchedule(schedule, scheduleId);
+  }
+
+  private getRetainedWorkspace(workspaceId: string): Promise<PersistedWorkspaceRecord | null> {
+    if (!this.getWorkspace) throw new Error("Schedule workspace lookup is unavailable");
+    return this.getWorkspace(workspaceId);
+  }
+
+  private async findRetainedRunTarget(
+    schedule: StoredSchedule,
+    config: NewAgentConfig,
+    configKey: string,
+  ): Promise<RetainedRunTarget | null> {
+    const previous = schedule.retainedSession;
+    if (!previous) return null;
+    // Before creation finishes, a missing ID can't distinguish a failed create from
+    // an unrecorded success. An explicit switch to Fresh clears this reservation.
+    if (!previous.workspaceId || !previous.agentId) {
+      throw new Error(
+        "Session provisioning is incomplete. Inspect the previous run, then set Workspace to New each run and save to reset the session.",
+      );
+    }
+    this.assertRetainedAgentIdle(previous.agentId);
+    const workspace = await this.getRetainedWorkspace(previous.workspaceId);
+    if (!workspace) throw new Error("Schedule-owned workspace is unavailable");
+    if (workspace.archivedAt) return null;
+
+    const record = await this.requireOwnedAgent(
+      schedule.id,
+      workspace.workspaceId,
+      previous.agentId,
+    );
+    if (previous.cwd !== config.cwd || previous.isolation !== (config.isolation ?? "local")) {
+      return null;
+    }
+    const stats = await stat(workspace.cwd);
+    if (!stats.isDirectory()) throw new Error("Schedule-owned workspace is unavailable");
+    if (
+      config.sessionPolicy !== "shared-agent" ||
+      record.archivedAt ||
+      previous.configKey !== configKey
+    ) {
+      return { workspace, agentId: null };
+    }
+    if (record.provider !== config.provider || record.cwd !== workspace.cwd) {
+      throw new Error("Schedule-owned agent configuration changed outside the schedule");
+    }
+    if (!record.persistence && !this.agentManager.getAgent(record.id)) {
+      throw new Error("Schedule-owned agent has no resumable provider session");
+    }
+    await ensureUnarchivedAgentLoaded(record.id, {
+      agentManager: this.agentManager,
+      agentStorage: this.agentStorage,
+      logger: this.logger,
+    });
+    return { workspace, agentId: record.id, runtimeKey: previous.runtimeKey };
+  }
+
+  private async resolveRetainedSession(
+    schedule: StoredSchedule,
+    config: NewAgentConfig,
+    selected: PersistedWorkspaceRecord | null,
+  ): Promise<RetainedRunTarget> {
+    const {
+      sessionPolicy: _policy,
+      archiveOnFinish: _archive,
+      isolation = "local",
+      ...settings
+    } = config;
+    const configKey = settingsKey(settings);
+    const previous = await this.findRetainedRunTarget(schedule, config, configKey);
+    if (
+      selected &&
+      schedule.retainedSession &&
+      (!previous || previous.workspace.workspaceId !== selected.workspaceId)
+    ) {
+      throw new Error("Selected workspace no longer matches the retained session");
+    }
+    if (previous?.agentId) return previous;
+
+    let workspace = selected ?? previous?.workspace;
+    if (!workspace) await this.assertNewAgentCwdDirectory(config.cwd);
+    const updated = await this.store.update(schedule.id, (current) => ({
+      ...current,
+      retainedSession: {
+        cwd: config.cwd,
+        isolation,
+        configKey,
+        workspaceId: workspace?.workspaceId ?? null,
+        agentId: null,
+      },
+    }));
+    requireSchedule(updated, schedule.id);
+    if (!workspace) {
+      workspace = await this.createScheduleRunWorkspace(config, schedule.prompt);
+      const workspaceId = workspace.workspaceId;
+      await this.updateRetainedSession(schedule.id, (session) => ({ ...session, workspaceId }));
+    }
+    return { workspace, agentId: null };
   }
 
   private async createScheduleRunWorkspace(
