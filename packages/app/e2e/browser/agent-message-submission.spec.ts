@@ -1214,6 +1214,44 @@ test.describe("Agent message submission", () => {
   });
 
   for (const width of [1280, 390]) {
+    test(`outbox recovers Codex permissions at width ${width}`, async ({
+      page,
+      unrelatedRunningScenario,
+    }, testInfo) => {
+      const { agent, gate } = unrelatedRunningScenario;
+      await page.setViewportSize({ width, height: 844 });
+      await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
+      await expectComposerVisible(page);
+      await fillComposerDraft(page, "Review the changes to the settings screen");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      const first = await gate.waitForRequest();
+      gate.reject({ outcome: "not_submitted", recovery: "choose_codex_permissions" });
+      const choose = page.getByText("Choose permissions & retry", { exact: true });
+      await choose.click();
+      await page.getByText("Cancel", { exact: true }).last().click();
+      await choose.click();
+      const readOnly = page.getByText("Read only", { exact: true }).last();
+      await expect(readOnly).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`permissions-${width}.png`) });
+      await readOnly.click();
+      const second = await gate.waitForRequest(2);
+      expect(second).toMatchObject({
+        messageId: first.messageId,
+        agentId: first.agentId,
+        codexResumeProfile: ":read-only",
+      });
+      expect(first.messageId).toBeTruthy();
+      const key = "paseo-message-outbox-item-v1:" + encodeURIComponent(String(first.messageId));
+      const saved = () => page.evaluate((id) => localStorage.getItem(id), key);
+      expect(await saved()).not.toBeNull();
+      gate.acknowledge(1);
+      await expect.poll(saved).toBeNull();
+      await expect(choose).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Discard saved message", exact: true }),
+      ).toHaveCount(0);
+      expect(gate.requestCount()).toBe(2);
+    });
     test(`outbox retries a definite failure with its original identity at width ${width}`, async ({
       page,
       unrelatedRunningScenario,
