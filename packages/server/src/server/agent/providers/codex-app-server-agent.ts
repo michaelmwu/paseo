@@ -4176,7 +4176,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     name: string;
   } | null = null;
   private cachedSkills: Array<{ name: string; description: string; path: string }> | null = null;
-  private pendingLiteralFollowUp: { prompt: string; plan?: SuspendedPlan } | null = null;
+  private pendingLiteralFollowUpPrompt: string | null = null;
   private answerPlan: SuspendedPlan | undefined;
 
   private readonly usageSessionKey = randomUUID();
@@ -4494,7 +4494,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         error: error.message,
       });
     }
-    this.answerPlan = undefined;
+    this.finishAnswerPlan();
     this.activeForegroundTurnId = null;
     this.pendingSubmissions = [];
     this.acceptedTurnId = null;
@@ -5235,6 +5235,13 @@ export class CodexAppServerAgentSession implements AgentSession {
     });
   }
 
+  private consumeLiteralFollowUp(prompt: AgentPromptInput): boolean {
+    const matches = prompt === this.pendingLiteralFollowUpPrompt;
+    this.pendingLiteralFollowUpPrompt = null;
+    if (!matches) this.finishAnswerPlan();
+    return matches;
+  }
+
   async startTurn(
     prompt: AgentPromptInput,
     options?: AgentRunOptions,
@@ -5257,9 +5264,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (pendingStart.cancelRequested) throw new AgentTurnStartCanceledError();
     };
 
-    const followUp =
-      prompt === this.pendingLiteralFollowUp?.prompt ? this.pendingLiteralFollowUp : null;
-    this.pendingLiteralFollowUp = null;
+    const isLiteralFollowUp = this.consumeLiteralFollowUp(prompt);
 
     const review = options?.planReview;
     if (!review) this.dismissPendingPlanApprovals("Dismissed by a new prompt");
@@ -5274,7 +5279,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       }
 
       let effectivePrompt: CodexPromptInput = prompt;
-      if (!followUp) {
+      if (!isLiteralFollowUp) {
         const slashCommand = await this.resolveSlashCommandInvocation(prompt);
         effectivePrompt = slashCommand
           ? await this.buildCommandPromptInput(slashCommand.commandName, slashCommand.args)
@@ -5295,7 +5300,6 @@ export class CodexAppServerAgentSession implements AgentSession {
       const previousAutonomousTurnId =
         this.activeForegroundTurnId === null ? this.currentTurnId : null;
       this.activeForegroundTurnId = turnId;
-      this.answerPlan = followUp?.plan;
       this.pendingSubmissions = options?.clientMessageId
         ? [{ clientMessageId: options.clientMessageId, text: null }]
         : [];
@@ -5344,7 +5348,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.acceptedTurnId = null;
     this.pendingForegroundTurnIdentification?.resolve(null);
     this.pendingForegroundTurnIdentification = null;
-    this.answerPlan = undefined;
+    this.finishAnswerPlan();
     this.activeForegroundTurnId = null;
     this.pendingSubmissions = [];
     if (
@@ -5931,7 +5935,8 @@ export class CodexAppServerAgentSession implements AgentSession {
       followUpPrompt = undefined;
     }
     if (followUpPrompt) {
-      this.pendingLiteralFollowUp = { prompt: followUpPrompt, plan: this.suspendPlanForAnswer() };
+      this.pendingLiteralFollowUpPrompt = followUpPrompt;
+      this.suspendPlanForAnswer();
     }
     this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item: prepared.complete() });
     this.emitEvent({
@@ -5945,7 +5950,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   // Retire the approval before publishing the answer to other clients. The proposal
   // stays in its original timeline slot, without a user decision.
-  private suspendPlanForAnswer(): SuspendedPlan | undefined {
+  private suspendPlanForAnswer(): void {
     for (const [requestId, pending] of this.pendingPermissionHandlers) {
       if (pending.kind !== "plan" || !pending.plan) continue;
       this.resolvePlanPermission(
@@ -5956,9 +5961,18 @@ export class CodexAppServerAgentSession implements AgentSession {
         },
         "proposed",
       );
-      return { requestId, ...pending.plan };
+      this.answerPlan = { requestId, ...pending.plan };
+      return;
     }
-    return undefined;
+  }
+
+  private finishAnswerPlan(): void {
+    const plan = this.answerPlan;
+    if (!plan) return;
+    this.answerPlan = undefined;
+    const item = mapCodexPlanToToolCall({ callId: plan.requestId, text: plan.text });
+    if (item)
+      this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, turnId: plan.turnId, item });
   }
 
   private handlePlanPermissionResponse(params: {
@@ -5977,7 +5991,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
     this.resolvePlanPermission(requestId, response);
     if (followUpPrompt) {
-      this.pendingLiteralFollowUp = { prompt: followUpPrompt };
+      this.pendingLiteralFollowUpPrompt = followUpPrompt;
       return { followUpPrompt };
     }
   }
@@ -5993,7 +6007,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   }
 
   private async clearPendingPermissionsForSteer(): Promise<void> {
-    this.answerPlan = undefined;
+    this.finishAnswerPlan();
     const requestIds = Array.from(this.pendingPermissionHandlers.keys());
     for (const requestId of requestIds) {
       if (!this.pendingPermissionHandlers.has(requestId)) continue;
@@ -6029,6 +6043,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   ): void {
     const plan = this.pendingPermissionHandlers.get(requestId)?.plan;
     if (plan) {
+      const finalStatus = outcome === "canceled" ? "canceled" : "completed";
       this.emitEvent({
         type: "timeline",
         provider: CODEX_PROVIDER,
@@ -6036,8 +6051,10 @@ export class CodexAppServerAgentSession implements AgentSession {
         item: {
           type: "tool_call",
           callId: requestId,
-          name: "plan_approval",
-          status: outcome === "canceled" ? "canceled" : "completed",
+          // A completed row cannot return to running on connected clients. Show the
+          // proposal as a plan while only its approval is suspended.
+          name: outcome === "proposed" ? "plan" : "plan_approval",
+          status: outcome === "proposed" ? "running" : finalStatus,
           error: null,
           detail: { type: "plan", text: plan.text },
           metadata:
@@ -6616,7 +6633,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.settleStreamRetry({ status: "canceled" });
     this.subscribers.clear();
     this.startupEvents = null;
-    this.answerPlan = undefined;
+    this.finishAnswerPlan();
     this.activeForegroundTurnId = null;
     this.pendingSubmissions = [];
     this.acceptedTurnId = null;
@@ -7983,9 +8000,12 @@ export class CodexAppServerAgentSession implements AgentSession {
     } else {
       this.settleStreamRetry({ status: "completed" });
       if (this.planModeEnabled && this.latestPlanResult?.text) {
+        this.finishAnswerPlan();
         this.emitSyntheticPlanApprovalRequest(this.latestPlanResult.text);
       } else if (this.planModeEnabled && this.answerPlan) {
-        this.emitSyntheticPlanApprovalRequest(this.answerPlan.text, this.answerPlan);
+        const original = this.answerPlan;
+        this.answerPlan = undefined;
+        this.emitSyntheticPlanApprovalRequest(original.text, original);
       }
       this.emitEvent({
         type: "turn_completed",
@@ -8018,7 +8038,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   }
 
   private clearForegroundTurnFields(): void {
-    this.answerPlan = undefined;
+    this.finishAnswerPlan();
     this.activeForegroundTurnId = null;
     this.pendingSubmissions = [];
     this.acceptedTurnId = null;
