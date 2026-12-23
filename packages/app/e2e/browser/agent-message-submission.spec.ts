@@ -1240,16 +1240,16 @@ test.describe("Agent message submission", () => {
         codexResumeProfile: ":read-only",
       });
       expect(first.messageId).toBeTruthy();
-      gate.accept(1);
+      const key = "paseo-message-outbox-item-v1:" + encodeURIComponent(String(first.messageId));
+      const saved = () => page.evaluate((id) => localStorage.getItem(id), key);
+      expect(await saved()).not.toBeNull();
+      gate.acknowledge(1);
+      await expect.poll(saved).toBeNull();
+      await expect(choose).toHaveCount(0);
       await expect(
         page.getByRole("button", { name: "Discard saved message", exact: true }),
       ).toHaveCount(0);
-
-      await expect(
-        page
-          .getByTestId("user-message")
-          .filter({ hasText: "Review the changes to the settings screen" }),
-      ).toHaveCount(1);
+      expect(gate.requestCount()).toBe(2);
     });
     test(`outbox retries a definite failure with its original identity at width ${width}`, async ({
       page,
