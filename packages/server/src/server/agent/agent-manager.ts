@@ -8036,6 +8036,9 @@ export class AgentManager {
 
   /** Stop the running turn. Nothing replaces it, so `onStop` listeners hear about it first. */
   cancelAgentRun(agentId: string): Promise<AgentRunCancellationResult> {
+    const session = this.agents.get(agentId)?.session;
+    if (session)
+      this.stoppedPreparations.set(session, (this.stoppedPreparations.get(session) ?? 0) + 1);
     return this.cancelRun(agentId, "stop");
   }
 
@@ -8167,12 +8170,6 @@ export class AgentManager {
   }): Promise<AgentRunCancellationResult> {
     this.abortPlanReviewStart(agentId);
     const agent = this.requireSessionAgent(agentId);
-    if (cause === "stop") {
-      this.stoppedPreparations.set(
-        agent.session,
-        (this.stoppedPreparations.get(agent.session) ?? 0) + 1,
-      );
-    }
     const approvalCanceled = this.abortClaudePlanApproval(agent);
     const run =
       this.runs.getRun(agentId) ??
