@@ -1590,7 +1590,9 @@ test.describe("Agent message submission", () => {
     await replaySteeredSleepTurnInBrowser(page, testInfo, "codex");
   });
 
-  test("keeps queued text in the outbox when delivery is unconfirmed", async ({ page }, testInfo) => {
+  test("keeps queued text in the outbox when delivery is unconfirmed", async ({
+    page,
+  }, testInfo) => {
     test.setTimeout(120_000);
     const gate = await gateNextAgentMessage(page);
     const agent = await startRunningMockAgent(page, {
@@ -1618,7 +1620,9 @@ test.describe("Agent message submission", () => {
       await expect(
         page.getByRole("button", { name: "Check delivery status", exact: true }),
       ).toBeVisible();
-      await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(
+        0,
+      );
       expect(gate.requestCount()).toBe(1);
       await page.screenshot({ path: testInfo.outputPath("queue-disconnect-unconfirmed.png") });
     } finally {
