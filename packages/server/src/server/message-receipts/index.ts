@@ -12,6 +12,7 @@ const ReceiptSchema = z.object({
   notSubmitted: z.boolean().optional(),
 });
 interface SendMessageInput {
+  requireFailedReceipt?: boolean;
   agentId: string;
   messageId: string;
   request: unknown;
@@ -120,8 +121,18 @@ export class MessageReceipts {
     return path.join(this.directory, `${key}.json`);
   }
 
-  private async isDelivered(key: string, fingerprint: string): Promise<boolean> {
+  private async isDelivered(
+    key: string,
+    fingerprint: string,
+    requireFailedReceipt = false,
+  ): Promise<boolean> {
     const existing = await readReceipt(this.file(key));
+    if (!existing && requireFailedReceipt) {
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "Permission recovery requires a failed delivery receipt.",
+      });
+    }
     if (!existing) return false;
     if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
     if (existing.state === "completed") return true;
@@ -133,7 +144,7 @@ export class MessageReceipts {
   private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
     const file = this.file(key);
     const fingerprint = digest(input.request);
-    if (await this.isDelivered(key, fingerprint)) return;
+    if (await this.isDelivered(key, fingerprint, input.requireFailedReceipt)) return;
     const receipt = { fingerprint, agentId: input.agentId };
     let pending: Promise<void> | null = null;
     let outcome: "queued" | void;
@@ -150,7 +161,7 @@ export class MessageReceipts {
       )
         throw error;
       await writeJsonFileAtomic(file, { ...receipt, state: "pending", notSubmitted: true });
-      throw new MessageDeliveryError({ outcome: "not_submitted", cause: error });
+      throw error;
     }
     if (outcome !== "queued") {
       await writeJsonFileAtomic(file, { ...receipt, state: "completed" });

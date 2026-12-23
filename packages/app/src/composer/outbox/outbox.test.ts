@@ -554,6 +554,10 @@ it("keeps a failed profile retry recoverable and ignores duplicate taps after ac
   const client = idleClient(send);
   const { deliverOutboxItem } = await import("./delivery");
   await deliverOutboxItem({ item, client });
+  const row = backing.get(store.ITEM_PREFIX + item.id);
+  expect(JSON.parse(row!)).not.toHaveProperty("recovery");
+  await deliverOutboxItem({ item, client });
+  expect(send).toHaveBeenCalledTimes(1);
   const retry = { item, client, codexResumeProfile: ":read-only" as const };
   await deliverOutboxItem(retry);
   expect(store.useOutboxStore.getState().items[0]).toMatchObject({
