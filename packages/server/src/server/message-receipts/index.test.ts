@@ -1,3 +1,4 @@
+import { MessageDeliveryError } from "./outcome.js";
 import { MissingCodexProfile } from "../agent/providers/codex-resume-profile.js";
 import { messageFingerprint } from "./fingerprint.js";
 import { MessageAcceptanceStore } from "./acceptance.js";
@@ -430,6 +431,26 @@ test("profile selection requires a failed receipt and preserves the recovery err
   await expect(requests.send({ ...input, requireFailedReceipt: true })).rejects.toThrow(
     "requires a failed delivery receipt",
   );
+  const unrelated = new MessageDeliveryError({ outcome: "not_submitted", message: "unrelated" });
+  await expect(
+    requests.send({
+      ...input,
+      send: async () => {
+        throw unrelated;
+      },
+    }),
+  ).rejects.toBe(unrelated);
+  await expect(requests.send({ ...input, requireFailedReceipt: true })).rejects.toThrow(
+    "did not fail",
+  );
   await expect(requests.send(input)).rejects.toBe(error);
   await expect(requests.send({ ...input, requireFailedReceipt: true })).rejects.toBe(error);
+  await requests.send({
+    ...input,
+    requireFailedReceipt: true,
+    send: async (before) => {
+      await before();
+    },
+  });
+  await expect(requests.send({ ...input, requireFailedReceipt: true })).resolves.toBeUndefined();
 });

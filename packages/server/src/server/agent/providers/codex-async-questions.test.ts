@@ -82,6 +82,36 @@ async function setup(metadata?: Record<string, unknown>, rejectSteer = false, pl
 
 const answer = { behavior: "allow" as const, updatedInput: { answers: { "Question 1": "Green" } } };
 
+test.each(["interrupt", "close"] as const)(
+  "settles the suspended proposal on %s before start",
+  async (action) => {
+    const { session, appServer, ask, finish, events } = await setup(undefined, false, true);
+    try {
+      await ask();
+      appServer.child.stdout.write(
+        JSON.stringify({
+          method: "turn/plan/updated",
+          params: { threadId: "thread-1", plan: [{ step: "Paint", status: "pending" }] },
+        }) + "\n",
+      );
+      await finish();
+      const proposal = session.getPendingPermissions().find((request) => request.kind === "plan")!;
+      await session.respondToPermission("permission-async-question-1", answer);
+      const rows = () =>
+        events.flatMap((e) =>
+          e.type === "timeline" && e.item.type === "tool_call" && e.item.callId === proposal.id
+            ? [e.item.status]
+            : [],
+        );
+      expect(rows().at(-1)).toBe("running");
+      await session[action]();
+      expect(rows().at(-1)).toBe("completed");
+      expect(session.getPendingPermissions()).toEqual([]);
+    } finally {
+      await session.close();
+    }
+  },
+);
 test.each(["unchanged", "revised", "interrupted"] as const)(
   "answering an async question suspends plan approval without rejecting it (%s)",
   async (outcome) => {
@@ -764,6 +794,40 @@ test("keeps a late async answer containing an enabled Codex skill token literal 
       }),
     );
     appServer.assertNoErrors();
+  } finally {
+    await session.close();
+  }
+});
+test("an autonomous proposal retains one timeline key through an answer", async () => {
+  const { session, appServer, ask, finish, events } = await setup(undefined, false, true);
+  try {
+    await finish();
+    const started = waitForNextEvent(session, "turn_started");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "native-turn" });
+    await started;
+    await ask();
+    appServer.child.stdout.write(
+      JSON.stringify({
+        method: "turn/plan/updated",
+        params: { threadId: "thread-1", plan: [{ step: "Paint", status: "pending" }] },
+      }) + "\n",
+    );
+    await finish();
+    const proposal = session.getPendingPermissions().find((request) => request.kind === "plan")!;
+    await session.respondToPermission("permission-async-question-1", answer);
+    await session.startTurn("Green");
+    const next = waitForNextEvent(session, "turn_started");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "answer-turn" });
+    await next;
+    await finish();
+    const keys = events.flatMap((e) =>
+      e.type === "timeline" && e.item.type === "tool_call" && e.item.callId === proposal.id
+        ? [e.turnId]
+        : [],
+    );
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
   } finally {
     await session.close();
   }

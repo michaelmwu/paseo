@@ -1,3 +1,4 @@
+import { MissingCodexProfile } from "../agent/providers/codex-resume-profile.js";
 import { MessageDeliveryError, deliveryFailureOutcome } from "./outcome.js";
 import { messageFingerprint } from "./fingerprint.js";
 import { readFile } from "node:fs/promises";
@@ -9,7 +10,12 @@ const ReceiptSchema = z.object({
   fingerprint: z.string(),
   state: z.enum(["pending", "completed"]),
   agentId: z.string(),
-  failure: z.object({ outcome: z.enum(["not_submitted", "rejected"]) }).optional(),
+  failure: z
+    .object({
+      recovery: z.literal("choose_codex_permissions").optional(),
+      outcome: z.enum(["not_submitted", "rejected"]),
+    })
+    .optional(),
 });
 interface SendMessageInput {
   requireFailedReceipt?: boolean;
@@ -174,6 +180,11 @@ export class MessageReceipts {
           outcome: "unknown",
           message: "agent_request_outcome_unknown",
         });
+      if (input.requireFailedReceipt && existing.failure.recovery !== "choose_codex_permissions")
+        throw new MessageDeliveryError({
+          outcome: "not_submitted",
+          message: "This receipt did not fail because of a missing Codex profile.",
+        });
     }
     const receipt = { fingerprint, agentId: input.agentId };
     let pending: Promise<void> | null = null;
@@ -192,7 +203,12 @@ export class MessageReceipts {
           await writeJsonFileAtomic(file, {
             ...receipt,
             state: "pending",
-            failure: { outcome },
+            failure: {
+              outcome,
+              ...(!pending && error instanceof MissingCodexProfile
+                ? { recovery: "choose_codex_permissions" }
+                : {}),
+            },
           });
         }
         if (error instanceof MessageDeliveryError && error.deliveryOutcome === outcome) throw error;

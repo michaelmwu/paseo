@@ -74,3 +74,16 @@ it("blocks stale consent and reports the actual error from a failed override", a
     });
   });
 });
+
+it("preserves recovery on a native sandbox conflict", async () => {
+  const resume = vi.fn().mockRejectedValueOnce(missing);
+  await expect(
+    withResumeProfile("agent", ":workspace", () =>
+      resumeWithProfile("agent", true, resume, undefined, "read-only"),
+    ),
+  ).rejects.toMatchObject({
+    name: expect.any(String),
+    message: expect.stringContaining("conflict"),
+  });
+  expect(resume).toHaveBeenCalledTimes(1);
+});

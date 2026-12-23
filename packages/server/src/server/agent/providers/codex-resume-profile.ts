@@ -52,6 +52,7 @@ export async function resumeWithProfile<T>(
   supported: boolean,
   resume: (permissions?: string) => Promise<T>,
   configuredSandbox?: string,
+  nativeSandbox?: string,
 ): Promise<T> {
   try {
     return await resume();
@@ -69,12 +70,18 @@ export async function resumeWithProfile<T>(
       throw new MissingCodexProfile(error);
     // Explicit host sandbox settings take precedence over the mode at turn/start.
     const requestedSandbox = choice.profile === ":read-only" ? "read-only" : "workspace-write";
-    if (configuredSandbox && configuredSandbox !== requestedSandbox) {
-      throw new MessageDeliveryError({
-        outcome: "not_submitted",
-        message:
-          "The selected permissions conflict with the Codex sandbox configured on this host.",
-      });
+    if (
+      [configuredSandbox, nativeSandbox].some(
+        (value) => value !== undefined && value !== requestedSandbox,
+      )
+    ) {
+      throw new MissingCodexProfile(
+        new Error(
+          nativeSandbox === "unknown"
+            ? "Could not verify the Codex sandbox. Check the host configuration before retrying."
+            : "The selected permissions conflict with the Codex sandbox configured on this host.",
+        ),
+      );
     }
     choice.consumed = true;
     try {
