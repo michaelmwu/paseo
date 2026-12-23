@@ -1,3 +1,4 @@
+import { MessageDeliveryError } from "../message-receipts/outcome.js";
 import { requireProfileApplied } from "./providers/codex-resume-profile.js";
 import { resolveAgentTitle } from "./agent-projections.js";
 import {
@@ -561,10 +562,18 @@ export async function sendPromptToAgent(
 
 async function prepareReceiptDispatch(
   agent: Awaited<ReturnType<typeof ensureAgentLoaded>>,
-  params: Pick<SendPromptToAgentParams, "agentId" | "beforeDispatch">,
+  params: Pick<SendPromptToAgentParams, "agentId" | "beforeDispatch" | "agentManager">,
 ) {
   if (!params.beforeDispatch) return;
-  await agent.session?.prepareForDispatch?.();
+  if (
+    agent.session?.prepareForDispatch &&
+    !(await params.agentManager.prepareSessionForDispatch(agent.session))
+  ) {
+    throw new MessageDeliveryError({
+      outcome: "not_submitted",
+      message: "Stopped while preparing the message.",
+    });
+  }
   requireProfileApplied(params.agentId);
 }
 

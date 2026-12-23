@@ -7166,6 +7166,16 @@ export class AgentManager {
     return cause === "stop" ? { status: "settled" } : { status: "not_running" };
   }
 
+  // A reconnect precedes foreground run ownership. A Stop during that wait
+  // must invalidate every send waiting on the same session.
+  private readonly stoppedPreparations = new WeakMap<AgentSession, number>();
+
+  async prepareSessionForDispatch(session: AgentSession): Promise<boolean> {
+    const generation = this.stoppedPreparations.get(session);
+    await session.prepareForDispatch?.();
+    return generation === this.stoppedPreparations.get(session);
+  }
+
   private async cancelAgentRunNow({
     agentId,
     cause,
@@ -7179,6 +7189,12 @@ export class AgentManager {
       .get(agentId)
       ?.startup.abort(new AgentTurnStartCanceledError(PLAN_REVIEW_CANCELED_MESSAGE));
     const agent = this.requireSessionAgent(agentId);
+    if (cause === "stop") {
+      this.stoppedPreparations.set(
+        agent.session,
+        (this.stoppedPreparations.get(agent.session) ?? 0) + 1,
+      );
+    }
     const run =
       this.runs.getRun(agentId) ??
       (agent.lifecycle === "running" ? this.runs.trackAutonomousRun(agentId, null) : null);
