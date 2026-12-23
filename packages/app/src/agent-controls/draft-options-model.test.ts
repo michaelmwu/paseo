@@ -30,6 +30,29 @@ function answer(
 }
 
 describe("draft options model", () => {
+  it("initializes delayed draft options once without overwriting edits", () => {
+    const model = openDraftOptions({ provider: null });
+    model.observeProvider("mock");
+    model.setOption("edited", "new value");
+    model.initializeSeed("mock", { inherited: true, edited: "old value" });
+    model.initializeSeed("mock", { inherited: false });
+
+    expect(ownDraftOptions(model.getState())).toEqual({ inherited: true, edited: "new value" });
+  });
+
+  it("does not restore delayed options after a provider switch or profile selection", () => {
+    const switched = openDraftOptions({ provider: "mock" });
+    switched.observeProvider("codex");
+    switched.observeProvider("mock");
+    switched.initializeSeed("mock", { inherited: true });
+    expect(ownDraftOptions(switched.getState())).toBeUndefined();
+
+    const profiled = openDraftOptions({ provider: "mock" });
+    profiled.applyProfile({ provider: "mock", options: { profile: true } });
+    profiled.initializeSeed("mock", { inherited: true });
+    expect(ownDraftOptions(profiled.getState())).toEqual({ profile: true });
+  });
+
   it("retains an Ultracode option only after the current host advertises it", () => {
     const model = openDraftOptions({ provider: "claude" });
     const legacy = { provider: "claude", cwd: "/repo", thinkingOptionId: "ultracode" };

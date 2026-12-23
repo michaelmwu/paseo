@@ -44,6 +44,7 @@ export interface DraftOptionsModel {
   subscribe: (listener: () => void) => () => void;
   /** The provider the draft's form now has. A different one than the model's is a manual choice. */
   observeProvider: (provider: string | null) => void;
+  initializeSeed: (provider: string, options: ProviderOptions) => void;
   applyProfile: (profile: { provider: string; options: ProviderOptions }) => void;
   setRemembered: (remembered: ProviderOptions) => void;
   setOption: (key: string, value: unknown) => void;
@@ -69,6 +70,7 @@ export function openDraftOptions(input: {
     drawn: new Set(),
   };
   const listeners = new Set<() => void>();
+  let seedInitialized = input.seed !== undefined;
 
   function publish(update: (current: DraftOptionsState) => DraftOptionsState): void {
     const next = update(state);
@@ -82,6 +84,7 @@ export function openDraftOptions(input: {
       if (provider === current.provider) return current;
       // The first provider a draft picks does not discard what it was opened with.
       if (current.provider === null) return { ...current, provider };
+      seedInitialized = true;
       return { ...current, provider, seed: {}, edits: {}, resolved: null, drawn: new Set() };
     });
   }
@@ -95,7 +98,13 @@ export function openDraftOptions(input: {
       };
     },
     observeProvider,
-    applyProfile: (profile) =>
+    initializeSeed: (provider, options) => {
+      if (seedInitialized || state.provider !== provider) return;
+      seedInitialized = true;
+      publish((current) => ({ ...current, seed: options }));
+    },
+    applyProfile: (profile) => {
+      seedInitialized = true;
       publish((current) => ({
         ...current,
         provider: profile.provider,
@@ -103,7 +112,8 @@ export function openDraftOptions(input: {
         edits: {},
         resolved: current.provider === profile.provider ? current.resolved : null,
         drawn: current.provider === profile.provider ? current.drawn : new Set(),
-      })),
+      }));
+    },
     setRemembered: (remembered) => publish((current) => ({ ...current, remembered })),
     setOption: (key, value) => {
       if (input.currentProvider) observeProvider(input.currentProvider());

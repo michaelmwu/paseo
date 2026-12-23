@@ -28,6 +28,7 @@ export function useDraftProviderOptions(input: {
   modelId: string | null | undefined;
   thinkingOptionId: string | null | undefined;
   initialOptions?: ProviderOptions;
+  delayedSeedProvider?: AgentProvider;
   /** A staged switch owns its model, including its initial selection and remembered values. */
   model?: DraftOptionsModel;
 }) {
@@ -41,6 +42,7 @@ export function useDraftProviderOptions(input: {
     modelId,
     thinkingOptionId,
     initialOptions,
+    delayedSeedProvider,
   } = input;
   const [formModel] = useState(() =>
     openDraftOptions({ provider, seed: initialOptions, currentProvider: getProvider }),
@@ -54,8 +56,12 @@ export function useDraftProviderOptions(input: {
   const persisted = preferences.providerPreferences?.[provider ?? ""]?.options;
 
   useEffect(() => {
-    if (model === formModel) model.observeProvider(provider);
-  }, [formModel, model, provider]);
+    if (model !== formModel) return;
+    model.observeProvider(provider);
+    if (initialOptions && delayedSeedProvider === provider && provider) {
+      model.initializeSeed(provider, initialOptions);
+    }
+  }, [delayedSeedProvider, formModel, initialOptions, model, provider]);
   useEffect(() => {
     if (model === formModel) model.setRemembered(persisted ?? {});
   }, [formModel, model, persisted]);

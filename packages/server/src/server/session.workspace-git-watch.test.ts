@@ -1268,6 +1268,7 @@ describe("active workspace observation rule", () => {
       expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith(idleCwd, {
         force: true,
         reason: "checkout-status-catchup",
+        resolveSshForgeWeb: true,
       });
       expect(
         emitted.find(
@@ -1288,7 +1289,9 @@ describe("active workspace observation rule", () => {
         cwd: idleCwd,
         requestId: "req-warm-status",
       });
-      expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith(idleCwd);
+      expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith(idleCwd, {
+        resolveSshForgeWeb: true,
+      });
 
       // Once the 5-minute demand lease expires (plus reconcile debounce), the idle workspace unsubscribes.
       expect(subscriptions[0]?.unsubscribe).not.toHaveBeenCalled();

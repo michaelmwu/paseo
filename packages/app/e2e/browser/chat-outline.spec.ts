@@ -357,9 +357,13 @@ test("indexes a new agent's prompts only once the agent exists", async ({ page }
   try {
     await page.setViewportSize(WIDE_VIEWPORT);
     await creation.openAgentDraft();
+    expect(await creation.agentIds()).toEqual([]);
+    expect(promptIndex.requestedAgentIds()).toEqual([]);
+
     await creation.submitPrompt("Start an agent with an outline.");
     await creation.expectPromptVisible();
 
+    await creation.expectAgentCount(1);
     const agentIds = await creation.agentIds();
     expect(agentIds).toHaveLength(1);
     await promptIndex.waitForRequestFor(agentIds[0]!);
