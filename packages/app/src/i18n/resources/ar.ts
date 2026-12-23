@@ -240,6 +240,10 @@ export const ar: TranslationResources = {
   },
   composer: {
     outbox: {
+      missingProfile: "تعذر على Codex تحميل الأذونات المحفوظة. اختر صلاحيات هذه المحادثة.",
+      chooseProfile: "اختر الأذونات وأعد المحاولة",
+      readOnly: "القراءة فقط",
+      workspace: "السماح بتعديل مساحة العمل",
       pending: "تم الحفظ على هذا الجهاز. بانتظار جاهزية المضيف أو الوكيل.",
       sending: "جارٍ الإرسال…",
       needsReview: "لم يتم تأكيد التسليم. تحقق من الحالة قبل أي إجراء آخر.",
