@@ -524,3 +524,36 @@ it("preserves the original wire image payload for read-only reconciliation after
   expect(client.sendAgentMessage).toHaveBeenCalledTimes(1);
   expect(restored.useOutboxStore.getState().items).toEqual([]);
 });
+
+it("keeps a failed profile retry recoverable and ignores duplicate taps after acceptance", async () => {
+  const { store, item } = await saveMessage("profile");
+  const failure = Object.assign(new Error("Missing profile"), {
+    deliveryOutcome: "not_submitted",
+    recovery: "choose_codex_permissions",
+  });
+  const send = vi
+    .fn()
+    .mockRejectedValueOnce(failure)
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValue({});
+  const client = idleClient(send);
+  const { deliverOutboxItem } = await import("./delivery");
+  await deliverOutboxItem({ item, client });
+  const row = backing.get(store.ITEM_PREFIX + item.id);
+  expect(JSON.parse(row!)).not.toHaveProperty("recovery");
+  await deliverOutboxItem({ item, client });
+  expect(send).toHaveBeenCalledTimes(1);
+  const retry = { item, client, codexResumeProfile: ":read-only" as const };
+  await deliverOutboxItem(retry);
+  expect(store.useOutboxStore.getState().items[0]).toMatchObject({
+    status: "failed",
+    recovery: "choose_codex_permissions",
+  });
+  await Promise.all([deliverOutboxItem(retry), deliverOutboxItem(retry)]);
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(send.mock.calls[2][2]).toEqual({
+    ...send.mock.calls[0][2],
+    codexResumeProfile: ":read-only",
+  });
+  expect(store.useOutboxStore.getState().items).toEqual([]);
+});

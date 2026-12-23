@@ -569,6 +569,55 @@ function resolveMessageInputPassthroughAction(
   }
 }
 
+function needsProfile(item: OutboxItem) {
+  return item.status === "failed" && item.recovery === "choose_codex_permissions";
+}
+
+function ProfileRecovery({
+  item,
+  client,
+  connected,
+  t,
+}: {
+  item: OutboxItem;
+  client: ReturnType<typeof useHostRuntimeClient>;
+  connected: boolean;
+  t: TFunction;
+}) {
+  const [choosing, setChoosing] = useState(false);
+  const open = useCallback(() => setChoosing(true), []);
+  const close = useCallback(() => setChoosing(false), []);
+  const retryWith = useCallback(
+    (codexResumeProfile: ":read-only" | ":workspace") => {
+      setChoosing(false);
+      if (client && connected) void deliverOutboxItem({ item, client, codexResumeProfile });
+    },
+    [client, connected, item],
+  );
+  const readOnly = useCallback(() => retryWith(":read-only"), [retryWith]);
+  const workspace = useCallback(() => retryWith(":workspace"), [retryWith]);
+  if (!connected || !client) return null;
+  if (!choosing)
+    return (
+      <Button variant="ghost" size="sm" onPress={open}>
+        {t("composer.outbox.chooseProfile")}
+      </Button>
+    );
+  return (
+    <View>
+      <Button variant="ghost" size="sm" onPress={readOnly}>
+        {t("composer.outbox.readOnly")}
+      </Button>
+      <Button variant="ghost" size="sm" onPress={workspace}>
+        {t("composer.outbox.workspace")}
+      </Button>
+      <Button variant="ghost" size="sm" onPress={close}>
+        {t("common.actions.cancel")}
+      </Button>
+    </View>
+  );
+}
+
 function OutboxRow({
   item,
   client,
@@ -582,6 +631,8 @@ function OutboxRow({
   connected: boolean;
   t: TFunction;
 }) {
+  const recover = needsProfile(item);
+  const retryable = ["needs_review", "in_flight", "failed"].includes(item.status);
   const retry = useCallback(() => {
     if (client) void deliverOutboxItem({ item, client });
   }, [client, item]);
@@ -630,8 +681,11 @@ function OutboxRow({
               : styles.outboxStatus
           }
         >
-          {status}
+          {recover ? t("composer.outbox.missingProfile") : status}
         </Text>
+        {recover ? (
+          <ProfileRecovery item={item} client={client} connected={connected} t={t} />
+        ) : null}
         {onFindMessage && (item.status === "needs_review" || item.status === "in_flight") ? (
           <Button
             variant="ghost"
@@ -643,14 +697,10 @@ function OutboxRow({
             {t("composer.viewMessage")}
           </Button>
         ) : null}
-        {item.error ? <Text style={styles.sendErrorText}>{item.error}</Text> : null}
+        {item.error && !recover ? <Text style={styles.sendErrorText}>{item.error}</Text> : null}
       </View>
       <View style={styles.queueActions}>
-        {(item.status === "needs_review" ||
-          item.status === "in_flight" ||
-          item.status === "failed") &&
-        connected &&
-        client ? (
+        {retryable && !recover && connected && client ? (
           <Pressable
             onPress={retry}
             style={[styles.queueActionButton, styles.queueSendButton]}

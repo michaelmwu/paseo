@@ -239,6 +239,11 @@ export const fr: TranslationResources = {
   },
   composer: {
     outbox: {
+      missingProfile:
+        "Codex n’a pas pu charger les autorisations enregistrées. Choisissez les droits de cette conversation.",
+      chooseProfile: "Choisir les droits et réessayer",
+      readOnly: "Lecture seule",
+      workspace: "Autoriser les modifications dans l’espace de travail",
       pending: "Enregistré sur cet appareil. En attente de l’hôte ou de l’agent.",
       sending: "Envoi en cours…",
       needsReview: "Livraison non confirmée. Vérifiez son état avant toute autre action.",

@@ -721,6 +721,7 @@ export interface AgentMessageReceipt {
 }
 
 export interface SendMessageOptions {
+  codexResumeProfile?: ":read-only" | ":workspace";
   sourceAgentId?: string;
   sourceAgentServerId?: string;
   sessionMode?: string;
@@ -1415,14 +1416,17 @@ export type PluginCatalogEntry = Omit<PluginCatalogResponseEntry, "clientBundle"
 };
 
 export class AgentMessageSendError extends Error {
+  readonly recovery?: "choose_codex_permissions";
   readonly deliveryOutcome: "not_submitted" | "rejected" | "unknown";
   constructor(input: {
     message: string;
+    recovery?: "choose_codex_permissions";
     deliveryOutcome: "not_submitted" | "rejected" | "unknown";
     cause?: unknown;
   }) {
     super(input.message, { cause: input.cause });
     this.deliveryOutcome = input.deliveryOutcome;
+    this.recovery = input.recovery;
     this.name = "AgentMessageSendError";
   }
 }
@@ -5341,11 +5345,13 @@ export class DaemonClientCore {
   // Agent Interaction
   // ============================================================================
 
-  async sendAgentMessage(
-    agentId: string,
-    text: string,
-    options: SendMessageOptions = {},
-  ): Promise<AgentMessageReceipt> {
+  private validateMessageFeatures(options: SendMessageOptions) {
+    if (options.codexResumeProfile && !this.lastServerInfoMessage?.features?.codexResumeProfile) {
+      throw new AgentMessageSendError({
+        message: "Update the Paseo host to recover Codex permissions.",
+        deliveryOutcome: "not_submitted",
+      });
+    }
     if (
       options.sourceAgentId &&
       this.lastServerInfoMessage?.features?.agentMessageProvenance !== true
@@ -5364,11 +5370,20 @@ export class DaemonClientCore {
         deliveryOutcome: "not_submitted",
       });
     }
+  }
+
+  async sendAgentMessage(
+    agentId: string,
+    text: string,
+    options: SendMessageOptions = {},
+  ): Promise<AgentMessageReceipt> {
+    this.validateMessageFeatures(options);
     const activeTurnBehavior = this.activeTurnBehaviorForHost(options);
     const requestId = this.createRequestId();
     const messageId = options.messageId ?? crypto.randomUUID();
     const message = this.codec.parseInbound({
       type: "send_agent_message_request",
+      codexResumeProfile: options.codexResumeProfile,
       requestId,
       agentId,
       text,
@@ -5399,6 +5414,7 @@ export class DaemonClientCore {
       throw new AgentMessageSendError({
         message: payload.error ?? "sendAgentMessage rejected",
         deliveryOutcome: payload.deliveryOutcome ?? "unknown",
+        recovery: payload.recovery,
       });
     }
     return {

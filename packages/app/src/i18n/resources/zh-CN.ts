@@ -235,6 +235,10 @@ export const zhCN: TranslationResources = {
   },
   composer: {
     outbox: {
+      missingProfile: "Codex 无法加载已保存的权限。请选择此对话的访问权限。",
+      chooseProfile: "选择权限并重试",
+      readOnly: "只读",
+      workspace: "允许编辑工作区",
       pending: "已保存在此设备，等待主机或代理就绪。",
       sending: "发送中…",
       needsReview: "发送结果未确认，请先检查状态。",
