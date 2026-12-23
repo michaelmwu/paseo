@@ -1,3 +1,4 @@
+import { requireProfileApplied } from "./providers/codex-resume-profile.js";
 import { resolveAgentTitle } from "./agent-projections.js";
 import { MessageDeliveryError } from "../message-receipts/outcome.js";
 import {
@@ -574,6 +575,15 @@ async function applyRequestedSessionMode(
   }
 }
 
+async function prepareReceiptDispatch(
+  agent: Awaited<ReturnType<typeof ensureAgentLoaded>>,
+  params: Pick<SendPromptToAgentParams, "agentId" | "beforeDispatch">,
+) {
+  if (!params.beforeDispatch) return;
+  await agent.session?.prepareForDispatch?.();
+  requireProfileApplied(params.agentId);
+}
+
 /** Dispatch daemon-prepared context without reclassifying it as human input. */
 export async function sendPreparedPromptToAgent(
   params: Omit<SendPromptToAgentParams, "source" | "messageId">,
@@ -597,11 +607,12 @@ export async function sendPreparedPromptToAgent(
   }
 
   try {
-    await ensureAgentLoaded(params.agentId, {
+    const loaded = await ensureAgentLoaded(params.agentId, {
       agentManager: params.agentManager,
       agentStorage: params.agentStorage,
       logger: params.logger,
     });
+    await prepareReceiptDispatch(loaded, params);
   } catch (error) {
     // A send that could not load the agent leaves it where it was: still archived.
     // Concurrent sends share this load, so none of them holds a live session.

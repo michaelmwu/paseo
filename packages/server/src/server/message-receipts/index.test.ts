@@ -1,3 +1,4 @@
+import { MissingCodexProfile } from "../agent/providers/codex-resume-profile.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -132,4 +133,22 @@ test("a send that defers to the queue does not write a completed receipt until c
   });
   await new MessageReceipts(directory).send(input);
   expect(attempts).toBe(2);
+});
+
+test("profile selection requires a failed receipt and preserves the recovery error", async () => {
+  const { requests } = await fixture();
+  const error = new MissingCodexProfile(new Error("profile unavailable"));
+  const input = {
+    agentId: "agent",
+    messageId: "profile",
+    request: { prompt: "original" },
+    send: async () => {
+      throw error;
+    },
+  };
+  await expect(requests.send({ ...input, requireFailedReceipt: true })).rejects.toThrow(
+    "requires a failed delivery receipt",
+  );
+  await expect(requests.send(input)).rejects.toBe(error);
+  await expect(requests.send({ ...input, requireFailedReceipt: true })).rejects.toBe(error);
 });

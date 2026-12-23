@@ -241,6 +241,10 @@ export const ko: TranslationResources = {
   },
   composer: {
     outbox: {
+      missingProfile: "Codex가 저장된 권한을 불러오지 못했습니다. 이 대화의 권한을 선택하세요.",
+      chooseProfile: "권한 선택 후 다시 시도",
+      readOnly: "읽기 전용",
+      workspace: "작업 공간 편집 허용",
       pending: "기기에 저장되었습니다. 호스트 또는 에이전트를 기다리는 중입니다.",
       sending: "전송 중…",
       needsReview: "전송 결과가 확인되지 않았습니다. 먼저 상태를 확인하세요.",

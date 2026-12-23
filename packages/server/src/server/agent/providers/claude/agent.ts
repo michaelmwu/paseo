@@ -3395,7 +3395,10 @@ class ClaudeAgentSession implements AgentSession {
     mode: PermissionMode,
     signal?: AbortSignal,
   ): Promise<void> {
-    if (!signal) return await query.setPermissionMode(mode);
+    if (!signal) {
+      await query.setPermissionMode(mode);
+      return;
+    }
     signal.throwIfAborted();
     let abort!: () => void;
     const canceled = new Promise<never>((_resolve, reject) => {
