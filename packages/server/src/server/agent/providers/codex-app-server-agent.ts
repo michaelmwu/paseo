@@ -4861,6 +4861,11 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
+  async prepareForDispatch(): Promise<void> {
+    await this.connect();
+    if (this.currentThreadId) await this.ensureThreadLoaded();
+  }
+
   private async ensureThreadLoaded(): Promise<void> {
     if (!this.client || !this.currentThreadId) return;
     const client = this.client;

@@ -227,8 +227,17 @@ function retryCandidate(input: DeliveryInput) {
     );
   if (!first || first.id !== input.item.id || ["checking", "sending"].includes(first.status))
     return null;
+  if (first.recovery && first.status === "failed" && !input.codexResumeProfile) return null;
   if (input.codexResumeProfile && (first.status !== "failed" || !first.recovery)) return null;
   return first;
+}
+
+function deferUnsent(item: OutboxItem) {
+  return updateOutboxItem(item.id, (current) => ({
+    ...current,
+    status: current.recovery ? "failed" : "pending",
+    error: undefined,
+  }));
 }
 
 async function deliverLocked(input: DeliveryInput): Promise<boolean> {
@@ -251,17 +260,13 @@ async function deliverLocked(input: DeliveryInput): Promise<boolean> {
     : undefined;
   try {
     if (!(await readyToDeliver(item, client))) {
-      await updateOutboxItem(item.id, (current) => ({
-        ...current,
-        status: "pending",
-        error: undefined,
-      }));
+      await deferUnsent(item);
       return false;
     }
     item = await prepareDelivery(item, input);
     if (!useOutboxStore.getState().items.some((current) => current.id === item.id)) return false;
     if (!client.isConnected) {
-      await updateOutboxItem(item.id, (current) => ({ ...current, status: "pending" }));
+      await deferUnsent(item);
       return false;
     }
     if (!item.queuedOnHost) submission ??= beginOutboxSubmission(item);

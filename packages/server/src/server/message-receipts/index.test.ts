@@ -1,3 +1,4 @@
+import { MissingCodexProfile } from "../agent/providers/codex-resume-profile.js";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -270,4 +271,22 @@ test("receipt lookups and pruning use their indexes", async () => {
   expect(planFor(database, queries, "DELETE", "message_receipts")).toContain(
     "idx_message_receipts_prune",
   );
+});
+
+test("profile selection requires a failed receipt and preserves the recovery error", async () => {
+  const { requests } = await fixture();
+  const error = new MissingCodexProfile(new Error("profile unavailable"));
+  const input = {
+    agentId: "agent",
+    messageId: "profile",
+    request: { prompt: "original" },
+    send: async () => {
+      throw error;
+    },
+  };
+  await expect(requests.send({ ...input, requireFailedReceipt: true })).rejects.toThrow(
+    "requires a failed delivery receipt",
+  );
+  await expect(requests.send(input)).rejects.toBe(error);
+  await expect(requests.send({ ...input, requireFailedReceipt: true })).rejects.toBe(error);
 });

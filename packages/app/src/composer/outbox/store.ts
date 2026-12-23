@@ -8,6 +8,7 @@ import { AttachmentMetadataSchema } from "@/stores/draft-store/state";
 
 const STORAGE_KEY = "paseo-message-outbox-v1";
 export const ITEM_PREFIX = "paseo-message-outbox-item-v1:";
+const recoveryKey = (id: string) => "paseo-profile-recovery:" + encodeURIComponent(id);
 const ownedSending = new Set<string>();
 const itemKey = (id: string) => `${ITEM_PREFIX}${encodeURIComponent(id)}`;
 
@@ -46,12 +47,14 @@ let hydration: Promise<void> | null = null;
 let mutation: Promise<unknown> = Promise.resolve();
 
 async function readItems(): Promise<OutboxItem[]> {
-  const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(ITEM_PREFIX));
+  const allKeys = await AsyncStorage.getAllKeys();
+  const keys = allKeys.filter((key) => key.startsWith(ITEM_PREFIX));
   const entries = await AsyncStorage.multiGet(keys);
   return entries
     .flatMap(([, raw]) => {
       if (!raw) return [];
       const item = OutboxItemSchema.parse(JSON.parse(raw));
+      if (allKeys.includes(recoveryKey(item.id))) item.recovery = "choose_codex_permissions";
       if ((item.status === "sending" || item.status === "checking") && !ownedSending.has(item.id))
         item.status = "needs_review";
       return [item];
@@ -113,7 +116,13 @@ export function updateOutboxItem(
   return mutateItem(async () => {
     const raw = await AsyncStorage.getItem(itemKey(id));
     if (!raw) return;
-    const item = update(OutboxItemSchema.parse(JSON.parse(raw)));
+    const current = OutboxItemSchema.parse(JSON.parse(raw));
+    const marker = recoveryKey(id);
+    if (await AsyncStorage.getItem(marker)) current.recovery = "choose_codex_permissions";
+    const { recovery, ...item } = update(current);
+    // Older app versions parse each v1 row strictly. Keep the optional action separate.
+    if (recovery) await AsyncStorage.setItem(marker, recovery);
+    else if (current.recovery) await AsyncStorage.removeItem(marker);
     if (item.status === "sending" || item.status === "checking") ownedSending.add(id);
     else ownedSending.delete(id);
     await AsyncStorage.setItem(itemKey(id), JSON.stringify(item));
@@ -123,6 +132,7 @@ export function updateOutboxItem(
 export function removeOutboxItem(id: string): Promise<void> {
   return mutateItem(async () => {
     await AsyncStorage.removeItem(itemKey(id));
+    await AsyncStorage.removeItem(recoveryKey(id));
     ownedSending.delete(id);
   });
 }
@@ -135,6 +145,7 @@ export async function discardOutboxItem(id: string): Promise<void> {
       const raw = await AsyncStorage.getItem(itemKey(id));
       if (!raw || ownedSending.has(id)) return;
       await AsyncStorage.removeItem(itemKey(id));
+      await AsyncStorage.removeItem(recoveryKey(id));
     }),
   );
 }

@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import {
+  requireProfileApplied,
   MissingCodexProfile,
   resumeWithProfile,
   withResumeProfile,
@@ -58,4 +59,18 @@ it("rejects a profile that would be overridden by the configured sandbox", async
     message: expect.stringContaining("conflict"),
   });
   expect(resume).toHaveBeenCalledTimes(1);
+});
+
+it("blocks stale consent and reports the actual error from a failed override", async () => {
+  await withResumeProfile("agent", ":read-only", async () => {
+    expect(() => requireProfileApplied("agent")).toThrow("already resumed");
+    const resume = vi
+      .fn()
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(new Error("active writer"));
+    await expect(resumeWithProfile("agent", true, resume)).rejects.toMatchObject({
+      deliveryOutcome: "not_submitted",
+      message: "active writer",
+    });
+  });
 });
