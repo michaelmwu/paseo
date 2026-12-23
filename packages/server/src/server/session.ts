@@ -12549,7 +12549,6 @@ export class Session {
 
   private validateProfileRetry(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
-    agentId: string,
   ) {
     if (!msg.codexResumeProfile) return;
     if (!this.canRecoverCodex(msg))
@@ -12557,10 +12556,6 @@ export class Session {
         outcome: "not_submitted",
         message: "Permission recovery requires workspace write access and a direct saved message.",
       });
-    if (this.agentManager.hasInFlightRun(agentId))
-      throw new MissingCodexProfile(
-        new Error("Wait for the active turn to finish before choosing permissions."),
-      );
   }
 
   private async handleSendAgentMessageRequest(
@@ -12597,7 +12592,7 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
-      this.validateProfileRetry(msg, agentId);
+      this.validateProfileRetry(msg);
       const requested = msg.codexResumeProfile ? "interrupt" : msg.activeTurnBehavior;
       const fingerprint = messageId ? fingerprintRequest(request) : undefined;
       // An agent's message never reads as a person's, and no client names its own author.
@@ -12649,6 +12644,10 @@ export class Session {
         });
       };
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
+        if (msg.codexResumeProfile && this.agentManager.hasInFlightRun(agentId))
+          throw new MissingCodexProfile(
+            new Error("Wait for the active turn to finish before choosing permissions."),
+          );
         try {
           await this.enforceAgentMessagePolicy({
             agentId,
@@ -12677,6 +12676,9 @@ export class Session {
           messageId,
           fingerprint,
           activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
+          ...(msg.codexResumeProfile
+            ? { idleOnly: true, replaceRunning: false, allowDeferredSteer: false }
+            : {}),
           sessionMode: msg.codexResumeProfile
             ? codexProfileModes[msg.codexResumeProfile]
             : msg.sessionMode,

@@ -4011,6 +4011,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly instructionSnapshot: CodexInstructionSnapshot;
   private supportsInstructionSnapshots = false;
   private supportsResumeProfile = false;
+  private nativeSandbox: string | undefined;
   private readonly asyncQuestions: CodexAsyncQuestions;
   private readonly codexHome: string;
   private currentMode: string;
@@ -4363,12 +4364,15 @@ export class CodexAppServerAgentSession implements AgentSession {
   }
 
   private async loadResolvedConfig(): Promise<void> {
+    this.nativeSandbox = "unknown";
     if (!this.client) return;
     try {
       const response = toObjectRecord(
         await this.client.request("config/read", { cwd: this.config.cwd ?? null }),
       );
       const config = toObjectRecord(response?.config);
+      if (config)
+        this.nativeSandbox = config.sandbox_mode == null ? undefined : String(config.sandbox_mode);
       this.resolvedWorkspaceWrite = readSandboxWorkspaceWrite(config?.sandbox_workspace_write);
       this.configuredDeveloperInstructions =
         typeof config?.developer_instructions === "string"
@@ -4673,17 +4677,22 @@ export class CodexAppServerAgentSession implements AgentSession {
       },
     };
 
+    // Preserve one timeline key even when a native autonomous turn has no foreground ID.
+    const plan = original ?? {
+      text: planText,
+      turnId: this.activeForegroundTurnId ?? this.currentTurnId ?? requestId,
+    };
     this.pendingPermissions.set(requestId, request);
     this.pendingPermissionHandlers.set(requestId, {
       resolve: () => undefined,
       kind: "plan",
-      plan: original ?? { text: planText, turnId: this.activeForegroundTurnId ?? undefined },
+      plan,
     });
     // Reserve the proposal's place before a later prompt can resolve it.
     this.emitEvent({
       type: "timeline",
       provider: CODEX_PROVIDER,
-      ...(original ? { turnId: original.turnId } : {}),
+      turnId: plan.turnId,
       item: {
         type: "tool_call",
         callId: requestId,
@@ -4886,6 +4895,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         (permissions) =>
           client.request("thread/resume", permissions ? { ...params, permissions } : params),
         this.providerOptions.sandbox_mode,
+        this.nativeSandbox,
       );
     // Paseo reads history only when it replays it; the resume response needs no turns.
     const params: Record<string, unknown> = {
@@ -5673,9 +5683,22 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   async getAvailableModes(): Promise<AgentMode[]> {
     if (this.autoReviewEnabled) {
-      return CODEX_MODES;
+      return this.visibleModes();
     }
-    return CODEX_MODES.filter((mode) => mode.id !== "auto-review");
+    return this.visibleModes().filter((mode) => mode.id !== "auto-review");
+  }
+
+  private visibleModes(): AgentMode[] {
+    return this.currentMode === "read-only"
+      ? [
+          ...CODEX_MODES,
+          {
+            id: "read-only",
+            label: "Read-only",
+            description: "Inspect the workspace without editing files.",
+          },
+        ]
+      : CODEX_MODES;
   }
 
   async getCurrentMode(): Promise<string | null> {
@@ -6215,7 +6238,11 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     const foregroundTurnId = this.activeForegroundTurnId;
     const nativeTurnId = this.currentTurnId;
-    if (!foregroundTurnId && !nativeTurnId) return;
+    if (!foregroundTurnId && !nativeTurnId) {
+      // Stop can cancel the manager's preparation before startTurn ever runs.
+      this.finishAnswerPlan();
+      return;
+    }
 
     const client = this.client;
     const threadId = this.currentThreadId;
@@ -6599,9 +6626,9 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.pendingToolCallDetails.clear();
     this.pendingSubAgentNotificationsByThreadId.clear();
     this.settleStreamRetry({ status: "canceled" });
+    this.finishAnswerPlan();
     this.subscribers.clear();
     this.startupEvents = null;
-    this.finishAnswerPlan();
     this.activeForegroundTurnId = null;
     this.pendingSubmissions = [];
     this.acceptedTurnId = null;

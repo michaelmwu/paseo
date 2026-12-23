@@ -1,3 +1,4 @@
+import { MissingCodexProfile } from "../agent/providers/codex-resume-profile.js";
 import { MessageDeliveryError } from "./outcome.js";
 import { createHash } from "node:crypto";
 import type { Logger } from "pino";
@@ -178,7 +179,17 @@ export class MessageReceipts {
     if (!existing) return false;
     if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
     if (existing.state === "completed") return true;
-    if (existing.state === "not_submitted") return false;
+    if (existing.state === "not_submitted") {
+      if (
+        requireFailedReceipt &&
+        this.table.getMeta("recovery:" + key) !== "choose_codex_permissions"
+      )
+        throw new MessageDeliveryError({
+          outcome: "not_submitted",
+          message: "This receipt did not fail because of a missing Codex profile.",
+        });
+      return false;
+    }
     // A provider may have accepted the message before its receipt was committed.
     throw new Error("agent_request_outcome_unknown");
   }
@@ -200,7 +211,11 @@ export class MessageReceipts {
         error instanceof MessageDeliveryError &&
         error.deliveryOutcome === "not_submitted"
       ) {
-        this.table.save(key, { ...receipt, state: "not_submitted" });
+        this.table.save(
+          key,
+          { ...receipt, state: "not_submitted" },
+          error instanceof MissingCodexProfile ? "choose_codex_permissions" : undefined,
+        );
       }
       throw error;
     }

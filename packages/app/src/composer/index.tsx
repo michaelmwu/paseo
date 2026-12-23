@@ -699,7 +699,7 @@ function OutboxRow({
             {t("composer.viewMessage")}
           </Button>
         ) : null}
-        {item.error && !recover ? <Text style={styles.sendErrorText}>{item.error}</Text> : null}
+        {item.error ? <Text style={styles.sendErrorText}>{item.error}</Text> : null}
       </View>
       <View style={styles.queueActions}>
         {retryable && !recover && connected && client ? (

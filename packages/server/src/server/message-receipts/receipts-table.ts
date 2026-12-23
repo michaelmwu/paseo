@@ -61,8 +61,17 @@ export class MessageReceiptsTable {
     return row ? MessageReceiptSchema.parse(row) : null;
   }
 
-  save(key: string, receipt: MessageReceipt): void {
+  save(key: string, receipt: MessageReceipt, recovery?: "choose_codex_permissions"): void {
     this.database.write((sql) => {
+      // Commit the optional recovery reason with the receipt. Older daemons still read the same state.
+      const marker = "recovery:" + key;
+      if (recovery)
+        sql.run(
+          "INSERT OR REPLACE INTO message_receipts_meta (key,value) VALUES (?,?)",
+          marker,
+          recovery,
+        );
+      else sql.run("DELETE FROM message_receipts_meta WHERE key = ?", marker);
       insertReceipt(
         sql,
         { key, receipt, updatedAtMs: Date.now() },
