@@ -249,6 +249,9 @@ test("OMP resumes a session whose recorded model was removed on OMP's default mo
   expect(runtime.recordedLaunches.at(-1)?.model).toBe("openrouter/fallback");
   await expect(session.getRuntimeInfo()).resolves.toMatchObject({ model: "openrouter/fallback" });
   expect(session.describePersistence()?.metadata?.model).toBe("openrouter/fallback");
+  expect(session.matchesConfiguredModel?.("9router/deepseek-v4-flash")).toBe(false);
+  expect(session.matchesConfiguredModel?.("openrouter:fallback")).toBe(true);
+  expect(session.matchesConfiguredModel?.("other/fallback")).toBe(false);
 });
 
 test("OMP resumes a session whose recorded model was removed on the requested model when it exists", async () => {
