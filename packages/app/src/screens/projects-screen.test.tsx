@@ -77,6 +77,9 @@ vi.mock("react-native", async (importOriginal) => {
     Pressable: passthrough,
     Image: ({ source }: { source?: { uri?: string } }) =>
       React.createElement("img", { src: source?.uri ?? "" }),
+    StyleSheet: {
+      create: <T,>(styles: T): T => styles,
+    },
     Platform: {
       OS: "web",
       select: <T,>(options: { web?: T; default?: T }) => options.web ?? options.default,
@@ -88,12 +91,63 @@ vi.mock("expo-router", () => ({
   router: { push },
 }));
 
-vi.mock("@/components/ui/loading-spinner", () => ({
-  LoadingSpinner: ({ size }: { size?: string | number }) =>
-    React.createElement("span", {
-      "data-testid": "projects-loading-spinner",
-      "data-size": size,
-    }),
+vi.mock("@/navigation/settings-navigation", async () => {
+  const { buildProjectSettingsRoute } = await import("@/utils/host-routes");
+  return {
+    openProjectSettings: (serverId: string, projectId: string) =>
+      push(buildProjectSettingsRoute(serverId, projectId)),
+  };
+});
+
+vi.mock("react-native-reanimated", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-native-reanimated")>();
+  return {
+    ...actual,
+    default: { ...actual.default, View: "div" },
+    useAnimatedStyle: (factory: () => unknown) => factory(),
+  };
+});
+
+vi.mock("react-native-gesture-handler", () => ({
+  Gesture: { Pan: () => undefined },
+  GestureDetector: ({ children }: { children?: React.ReactNode }) => children,
+}));
+
+vi.mock("react-native-unistyles", async () => import("../../test-stubs/react-native-unistyles"));
+
+vi.mock("@gorhom/bottom-sheet", async () => import("../../test-stubs/gorhom-bottom-sheet"));
+
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+
+vi.mock("@/contexts/toast-context", () => ({
+  useToast: () => ({ show: vi.fn(), error: vi.fn() }),
+}));
+
+vi.mock("@/components/settings/detail-row", () => ({
+  SettingsDetailRow: ({
+    label,
+    onPress,
+    accessibilityLabel,
+    testID,
+  }: {
+    label: string;
+    onPress: () => void;
+    accessibilityLabel?: string;
+    testID?: string;
+  }) => (
+    <div data-testid={testID}>
+      <button
+        type="button"
+        role="button"
+        aria-label={accessibilityLabel ?? label}
+        onClick={onPress}
+      >
+        {label}
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
@@ -305,20 +359,31 @@ describe("ProjectsScreen", () => {
     ).toBeNull();
   });
 
-  it("renders a centered loading spinner before the first response", () => {
+  it("keeps project links available while loading and renders projects when they arrive", () => {
     setProjectsState({ isLoading: true, projects: [] });
 
     render();
 
-    expect(container?.querySelector('[data-testid="projects-loading-spinner"]')).not.toBeNull();
+    expect(container?.querySelector('[aria-label="Link projects across hosts"]')).not.toBeNull();
+    expect(container?.querySelectorAll('[data-testid^="project-row-"]')).toHaveLength(0);
+
+    setProjectsState({
+      projects: [project({ hosts: [hostEntry({ projectName: "acme/app" })] })],
+    });
+    render();
+
+    expect(container?.querySelector('[aria-label="Link projects across hosts"]')).not.toBeNull();
+    expect(findRow(container!, "remote:github.com/acme/app").textContent).toBe("acme/app");
   });
 
-  it("renders the empty state when there are no projects", () => {
+  it("keeps project links available when the host has no projects", () => {
     setProjectsState({ projects: [] });
 
     render();
 
-    expect(container?.textContent).toContain("No projects yet");
+    expect(container?.querySelectorAll('[data-testid^="project-row-"]')).toHaveLength(0);
+    expect(container?.textContent).toContain("Link projects across hosts");
+    expect(container?.querySelector('[aria-label="Link projects across hosts"]')).not.toBeNull();
     expect(container?.textContent).not.toContain("Non-GitHub remote projects aren't supported yet");
   });
 

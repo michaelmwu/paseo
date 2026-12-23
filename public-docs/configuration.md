@@ -200,3 +200,5 @@ Customize wording per repository by adding `metadataGeneration.<key>.instruction
 ```
 
 Each key is optional. Setting a key replaces Paseo's default style for that metadata type instead of appending to it, while functional output requirements still apply.
+
+Pull request instructions can also choose draft versus ready-to-review creation and request a search for related open issues. Paseo shows the generated title, body, readiness state, and any issue candidates before creation. You choose whether to reference each issue or close it when the PR merges; nothing is linked or closed by the search alone. If the model cannot process configured instructions, PR creation stops instead of silently ignoring the policy. An older host without PR preview support keeps the previous create flow, but cannot apply issue-discovery instructions; update that host to use this workflow.
