@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
 import {
+  startAgentRun,
   AgentModeUnavailableError,
   sendPreparedPromptToAgent,
   waitForAgentRunStartWithTimeout,
@@ -46,6 +47,7 @@ class SlowStartAgentSession implements AgentSession {
   readonly provider = "codex" as const;
   readonly capabilities = RUN_START_TEST_CAPABILITIES;
   readonly id = randomUUID();
+  cancelTurn = false;
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
   private releaseStartTurn!: () => void;
   private readonly released = new Promise<void>((resolve) => {
@@ -73,7 +75,16 @@ class SlowStartAgentSession implements AgentSession {
     const turnId = "turn-1";
     setTimeout(() => {
       this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
-      this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      if (this.cancelTurn) {
+        this.pushEvent({
+          type: "turn_canceled",
+          provider: this.provider,
+          turnId,
+          reason: "interrupted",
+        });
+      } else {
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }
     }, 0);
     return { turnId };
   }
@@ -197,6 +208,47 @@ async function createRunStartScenario(startDelayMs: number | null): Promise<{
   };
 }
 
+test("a dispatched prompt reports its canceled turn even after the agent goes idle", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-prompt-canceled-"));
+  const client = new SlowStartAgentClient(0);
+  const logger = createTestLogger();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    client.sessions[0]!.cancelTurn = true;
+    const result = await startAgentRun(manager, agent.id, "run and cancel", logger);
+    if (result.disposition !== "turn_started") throw new Error("Expected a started turn");
+    await result.started;
+    await expect(result.finished).resolves.toBe("cancelled");
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+  } finally {
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a prompt with out-of-band dispatch disabled starts a normal turn", async () => {
+  const scenario = await createRunStartScenario(0);
+  const outOfBand = vi.spyOn(scenario.agentManager, "tryRunOutOfBand").mockResolvedValue(true);
+  try {
+    const result = await startAgentRun(
+      scenario.agentManager,
+      scenario.agentId,
+      "Run the host instruction",
+      createTestLogger(),
+      { idleOnly: true, allowOutOfBand: false },
+    );
+    if (result.disposition !== "turn_started") throw new Error("Expected a normal turn");
+    await expect(result.finished).resolves.toBe("completed");
+    expect(outOfBand).not.toHaveBeenCalled();
+  } finally {
+    outOfBand.mockRestore();
+    await scenario.cleanup();
+  }
+});
+
 test("waiting for a run start outlasts the slowest provider startup budget", async () => {
   // A provider is still allowed to be starting here, so the outer wait must not abort it.
   const scenario = await createRunStartScenario(SLOWEST_PROVIDER_STARTUP_BUDGET_MS + 5_000);
@@ -301,6 +353,43 @@ test("a provider's refusal of an unlisted session mode reaches delivery as Agent
         logger,
       }),
     ).rejects.toBeInstanceOf(AgentModeUnavailableError);
+  } finally {
+    await agentManager.closeAgent(snapshot.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("Stop during dispatch preparation prevents receipt admission and provider start", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-preparation-"));
+  const logger = createTestLogger();
+  const client = new StrictModeClient();
+  const agentManager = new AgentManager({ clients: { codex: client }, logger });
+  const agentStorage = new AgentStorage(join(workdir, "agents"), logger);
+  const snapshot = await agentManager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    const session: AgentSession = client.sessions[0]!;
+    const start = vi.spyOn(session, "startTurn");
+    const beforeDispatch = vi.fn(async () => {});
+    session.prepareForDispatch = async () => {
+      await agentManager.cancelAgentRun(snapshot.id);
+    };
+    await expect(
+      sendPreparedPromptToAgent({
+        agentManager,
+        agentStorage,
+        agentId: snapshot.id,
+        prompt: "hello",
+        beforeDispatch,
+        logger,
+      }),
+    ).rejects.toMatchObject({
+      deliveryOutcome: "not_submitted",
+      message: "Stopped while preparing the message.",
+    });
+    expect(beforeDispatch).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
   } finally {
     await agentManager.closeAgent(snapshot.id);
     rmSync(workdir, { recursive: true, force: true });

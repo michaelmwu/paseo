@@ -294,6 +294,43 @@ describe("ownership of a directory saved twice", () => {
   );
 });
 
+test("scoped sessions can only launch and reuse authorized workspace targets and cannot manage logins", async () => {
+  const cwd = await makeTempRoot("paseo-launch-scope-");
+  const resolver = makeTestResolver(
+    new SessionAuthorization(["workspace.read"], { workspaceIds: ["a"] }),
+    {
+      listWorkspaces: async () => ["a", "b"].map((id) => ({ id, cwd, projectId: "p" })),
+    },
+  );
+  await resolver.refresh();
+  for (const workspaceId of ["a", "b"]) {
+    const result = await checkInboundScope(
+      { type: "workspace.launch.list.request", workspaceId, requestId: "r" },
+      resolver,
+    );
+    expect(result.allowed).toBe(workspaceId === "a");
+  }
+  expect(
+    (
+      await checkInboundScope(
+        { type: "provider.login.cancel.request", loginId: "x", requestId: "r" },
+        resolver,
+      )
+    ).allowed,
+  ).toBe(false);
+  expect(await resolver.allowsScheduleTarget({ type: "new-agent", cwd, workspaceId: "b" })).toBe(
+    false,
+  );
+  expect(
+    resolver.allowsScheduleTargetSync({
+      type: "new-agent",
+      cwd,
+      workspaceId: "a",
+      agentId: "unknown",
+    }),
+  ).toBe(false);
+});
+
 describe("filterOutboundScope worktree lists", () => {
   test("drops linked worktrees outside allowed pathPrefixes", async () => {
     const root = await makeTempRoot("paseo-wt-scope-");

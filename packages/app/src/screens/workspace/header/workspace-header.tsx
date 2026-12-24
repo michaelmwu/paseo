@@ -67,7 +67,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
       <Fragment key={workspace.key}>
         {actionsInBar ? null : <HostRefusalHeaderButton serverId={serverId} />}
         <PluginHeaderButtons serverId={serverId} workspaceId={workspaceId} />
-        {scripts.scripts.length > 0 ? <WorkspaceScriptsButton {...scripts} hideLabels /> : null}
+        <WorkspaceScriptsButton {...scripts} hideLabels />
         {workspaceDirectory ? (
           <>
             <WorkspaceOpenInEditorButton

@@ -1058,7 +1058,7 @@ interface SendMessageContext {
   exitFullscreen: () => void;
 }
 
-function sendMessageImpl(ctx: SendMessageContext): void {
+function sendMessageImpl(ctx: SendMessageContext, sendNow?: true): void {
   const trimmed = ctx.value.trim();
   if (
     !trimmed &&
@@ -1074,6 +1074,7 @@ function sendMessageImpl(ctx: SendMessageContext): void {
     attachments: ctx.attachments,
     cwd: ctx.cwd,
     forceSend: ctx.isAgentRunning || undefined,
+    ...(sendNow ? { sendNow } : {}),
   });
 }
 
@@ -1795,32 +1796,38 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       voiceServerId,
     ]);
 
-    const handleSendMessage = useCallback(() => {
-      const liveValue = textInputRef.current?.getText() ?? valueRef.current;
-      if (!preserveTextOnSubmit) {
-        updateLiveTextPresence("");
-      }
-      sendMessageImpl({
-        value: liveValue,
-        attachments,
-        hasExternalContent,
+    const handleSendMessage = useCallback(
+      (sendNow?: true) => {
+        const liveValue = textInputRef.current?.getText() ?? valueRef.current;
+        if (!preserveTextOnSubmit) {
+          updateLiveTextPresence("");
+        }
+        sendMessageImpl(
+          {
+            value: liveValue,
+            attachments,
+            hasExternalContent,
+            allowEmptySubmit,
+            isAgentRunning,
+            cwd,
+            onSubmit,
+            exitFullscreen,
+          },
+          sendNow,
+        );
+      },
+      [
         allowEmptySubmit,
+        attachments,
         cwd,
-        isAgentRunning,
         onSubmit,
+        isAgentRunning,
+        hasExternalContent,
+        preserveTextOnSubmit,
+        updateLiveTextPresence,
         exitFullscreen,
-      });
-    }, [
-      allowEmptySubmit,
-      attachments,
-      cwd,
-      onSubmit,
-      isAgentRunning,
-      hasExternalContent,
-      preserveTextOnSubmit,
-      updateLiveTextPresence,
-      exitFullscreen,
-    ]);
+      ],
+    );
 
     const handleQueueMessage = useCallback(
       () =>

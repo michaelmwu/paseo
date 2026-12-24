@@ -1054,7 +1054,7 @@ test("preserves bypass capability across query restarts triggered by thinking ch
 });
 
 test("plan approval exposes a resume-bypass action and can return to bypassPermissions", async () => {
-  const queryMock = createBaseQueryMock(vi.fn(async () => ({ done: true, value: undefined })));
+  const queryMock = createPendingQueryMock();
   sdkQueryFactory.mockImplementation(() => queryMock);
 
   const session = await createSession();
@@ -1348,6 +1348,48 @@ test("a background subagent's frames never open a turn while the main session is
 
   await session.close();
 });
+
+test.each([
+  { status: "rejected", isUsingOverage: false, eligible: true },
+  { status: "allowed_warning", isUsingOverage: false, eligible: false },
+  { status: "rejected", isUsingOverage: true, eligible: false },
+])(
+  "only a hard rejected Claude turn includes a reset ($status, overage=$isUsingOverage)",
+  async ({ status, isUsingOverage, eligible }) => {
+    sdkQueryFactory.mockImplementation(() => createPendingQueryMock());
+    const session = await createSession();
+    const internal = asInternals(session);
+    const queryMock = createPendingQueryMock();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const resetsAt = Math.ceil(Date.now() / 1000) + 3600;
+
+    await session.startTurn("Continue the task");
+    await internal.routeSdkMessageFromPump(claudeTurnInit(), queryMock);
+    await internal.routeSdkMessageFromPump(
+      {
+        ...rateLimitEvent,
+        rate_limit_info: { status, isUsingOverage, resetsAt },
+      },
+      queryMock,
+    );
+    await internal.routeSdkMessageFromPump(
+      {
+        ...successResult(),
+        is_error: true,
+        result: "You've hit your session limit",
+      },
+      queryMock,
+    );
+
+    const failure = events.find((event) => event.type === "turn_failed");
+    expect(failure).toBeDefined();
+    expect(failure?.quotaResetAt).toBe(
+      eligible ? new Date(resetsAt * 1000).toISOString() : undefined,
+    );
+    await session.close();
+  },
+);
 
 test("a rate-limit event reports the account's usage, and a turn's result reports nothing", async () => {
   const session = await createSession();

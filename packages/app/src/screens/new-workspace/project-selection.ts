@@ -27,6 +27,7 @@ export interface ProjectSelectionContext {
   contextKey: string;
   manualContextKey: string;
   selectedServerId: string;
+  restoredProjectId?: string | null;
   initialProject: HostProjectListItem | null;
   initialProjectSource: InitialProjectSelectionSource;
   projects: HostProjectListItem[];
@@ -50,15 +51,42 @@ export function createManualProjectSelectionContextKey(input: {
   return input.routeProjectViewKey ?? "";
 }
 
-export function createProjectSelection({
-  contextKey,
-  initialProject,
-}: ProjectSelectionContext): ProjectSelection {
-  return {
-    contextKey,
-    project: initialProject,
-    source: "initial",
-  };
+export function createProjectSelection(context: ProjectSelectionContext): ProjectSelection {
+  if (context.restoredProjectId) {
+    const project = context.projects.find((candidate) =>
+      candidate.hosts.some(
+        (host) =>
+          host.serverId === context.selectedServerId &&
+          host.projectId === context.restoredProjectId,
+      ),
+    );
+    if (project)
+      return {
+        contextKey: context.manualContextKey,
+        project,
+        originProject: project,
+        source: "manual",
+      };
+    // Catalog hydration must not initialize setup against a stale route target.
+    return { contextKey: context.contextKey, project: null, source: "initial" };
+  }
+  return { contextKey: context.contextKey, project: context.initialProject, source: "initial" };
+}
+
+function sharesHostProjectPlacement(
+  left: HostProjectListItem | null | undefined,
+  right: HostProjectListItem | null | undefined,
+): boolean {
+  return Boolean(
+    left?.hosts.some(
+      (leftHost) =>
+        Boolean(leftHost.projectId) &&
+        right?.hosts.some(
+          (rightHost) =>
+            rightHost.serverId === leftHost.serverId && rightHost.projectId === leftHost.projectId,
+        ),
+    ),
+  );
 }
 
 export function resolveInitialProjectSelectionSource(input: {
@@ -71,19 +99,13 @@ export function resolveInitialProjectSelectionSource(input: {
   }
   if (
     input.routeProject?.viewKey === input.initialProject.viewKey ||
-    input.routeProject?.hosts.some((routeHost) =>
-      input.initialProject?.hosts.some(
-        (host) =>
-          host.serverId === routeHost.serverId &&
-          Boolean(host.projectId) &&
-          host.projectId === routeHost.projectId,
-      ),
-    )
+    sharesHostProjectPlacement(input.routeProject, input.initialProject)
   ) {
     return "route";
   }
   if (
     input.lastActiveProject?.viewKey === input.initialProject.viewKey ||
+    sharesHostProjectPlacement(input.lastActiveProject, input.initialProject) ||
     (input.lastActiveProject?.projectKey !== null &&
       input.lastActiveProject?.projectKey !== undefined &&
       input.lastActiveProject.projectKey === input.initialProject.projectKey)

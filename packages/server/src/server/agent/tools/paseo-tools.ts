@@ -1,3 +1,9 @@
+import { HostInstructionOutboxStatusSchema } from "../../host-instructions/outbox.js";
+import type { HostInstructionsRuntime } from "../../host-instructions/runtime.js";
+import {
+  HostInstructionTargetsSchema,
+  HostActivitySummariesSchema,
+} from "../../host-instructions/tool-output-schemas.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
 import { registerPluginTools } from "./plugin-tools.js";
@@ -95,6 +101,7 @@ import {
 import {
   ScheduleRunSchema,
   ScheduleSummarySchema,
+  ScheduleSessionPolicySchema,
   StoredScheduleSchema,
   type ScheduleCadence,
   type UpdateScheduleInput,
@@ -170,6 +177,10 @@ export interface PaseoToolHostDependencies {
   agentSubscriptions?: () => AgentSubscriptions;
   serverId?: string;
   hosts?: () => ToolHosts;
+  hostInstructions?: Pick<
+    HostInstructionsRuntime,
+    "listDestinations" | "listActivitySummaries" | "submit" | "reply"
+  > & { outbox: Pick<HostInstructionsRuntime["outbox"], "status" | "cancel"> };
   agentManager: AgentManager;
   agentStorage: AgentStorage;
   terminalManager?: TerminalManager | null;
@@ -508,7 +519,24 @@ function resolveScheduleUpdateProviderAndModel(params: {
   };
 }
 
+const schedulePolicyInput = ScheduleSessionPolicySchema.optional().describe(
+  "fresh starts a new workspace each run. shared-workspace starts a new agent each run. shared-agent reuses both. Shared targets stay active.",
+);
+const scheduleWorkspaceInput = z
+  .string()
+  .trim()
+  .min(1)
+  .describe(
+    "Active workspace ID under the project root specified by cwd. Requires a shared policy.",
+  );
+const scheduleAgentInput = z
+  .guid()
+  .describe("Active agent in workspaceId. Requires shared-agent. Uses the agent's own settings.");
+
 interface ScheduleUpdateToolInput {
+  sessionPolicy?: z.infer<typeof ScheduleSessionPolicySchema>;
+  workspaceId?: string | null;
+  agentId?: string | null;
   id: string;
   every?: string;
   cron?: string;
@@ -657,6 +685,9 @@ function buildScheduleUpdateInput(
     model: input.model,
   });
   const newAgentConfig = {
+    ...(input.sessionPolicy !== undefined ? { sessionPolicy: input.sessionPolicy } : {}),
+    ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
+    ...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
     ...(providerModelPatch.provider !== undefined ? { provider: providerModelPatch.provider } : {}),
     ...(providerModelPatch.model !== undefined ? { model: providerModelPatch.model } : {}),
     ...(input.mode !== undefined ? { modeId: input.mode } : {}),
@@ -751,6 +782,13 @@ export function createPaseoAgentToolManifest(
   return { tools: createToolCatalog(options, "agent").tools };
 }
 
+function resolveToolCallerContext({
+  callerAgentId,
+  resolveCallerContext,
+}: PaseoToolHostDependencies) {
+  return callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
+}
+
 function createToolCatalog(
   options: PaseoToolHostDependencies,
   scope: "agent" | "top-level",
@@ -765,12 +803,11 @@ function createToolCatalog(
     daemonConfigStore,
     callerAgentId,
     resolveSpeakHandler,
-    resolveCallerContext,
     logger,
   } = options;
   const childLogger = logger.child({ module: "agent", component: "paseo-tool-catalog" });
   const agentProjector = new AgentProjector({ agentManager, providerSnapshotManager });
-  const callerContext = callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
+  const callerContext = resolveToolCallerContext(options);
   const callerPolicy = createAgentCallerPolicy({
     callerAgentId,
     serverId: options.serverId,
@@ -1663,17 +1700,173 @@ function createToolCatalog(
     });
   }
 
+  const instructions = options.hostInstructions;
+  if (instructions) {
+    registerTool(
+      "list_instruction_targets",
+      {
+        title: "List instruction targets",
+        description:
+          "List conversations on hosts that have granted this daemon permission to send instructions. Pass a returned nextPages entry as input to continue listing that host. For separately granted read-only status, use list_host_activity_summaries.",
+        outputSchema: HostInstructionTargetsSchema,
+        inputSchema: {
+          serverId: z.string().min(1).max(256).optional().describe("Limit results to this host."),
+          afterAgentId: z
+            .string()
+            .min(1)
+            .max(256)
+            .optional()
+            .describe("Continue this host's list from a nextPages entry. Requires serverId."),
+        },
+      },
+      async (filters) => ({
+        content: [],
+        structuredContent: ensureValidJson(await instructions.listDestinations(filters)),
+      }),
+    );
+    registerTool(
+      "list_host_activity_summaries",
+      {
+        title: "List host activity summaries",
+        description:
+          "Discover separately granted read-only activity summaries, or read changed agent status for one receiver and workspace. Continue with nextCursor, or use the final checkpoint as since on the next poll. Unknown coverage means no page was available.",
+        outputSchema: HostActivitySummariesSchema,
+        inputSchema: {
+          serverId: z.string().min(1).max(256).optional(),
+          workspaceId: z.string().min(1).max(256).optional(),
+          since: z
+            .number()
+            .int()
+            .min(0)
+            .max(8_640_000_000_000_000)
+            .optional()
+            .describe("Previous checkpoint in Unix milliseconds."),
+          cursor: z
+            .string()
+            .min(1)
+            .max(4096)
+            .optional()
+            .describe(
+              "Previous nextCursor for this receiver and workspace. Omit since when continuing.",
+            ),
+        },
+      },
+      async (filters) => ({
+        content: [],
+        structuredContent: ensureValidJson(await instructions.listActivitySummaries(filters)),
+      }),
+    );
+    registerTool(
+      "send_host_instruction",
+      {
+        title: "Send host instruction",
+        description:
+          "Send a queued instruction to a granted conversation. The receiving host may require approval.",
+        outputSchema: HostInstructionOutboxStatusSchema,
+        inputSchema: {
+          serverId: z.string().min(1),
+          agentId: z.string().min(1),
+          workspaceId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              "Workspace of the target from list_instruction_targets. Supply it to queue when the receiving host is offline.",
+            ),
+          prompt: z.string().min(1).max(32768),
+        },
+      },
+      async ({ serverId, agentId, prompt, workspaceId }) => ({
+        content: [],
+        structuredContent: ensureValidJson(
+          await instructions.submit({ destinationId: serverId, agentId, prompt, workspaceId }),
+        ),
+      }),
+    );
+    registerTool(
+      "get_host_instruction_status",
+      {
+        title: "Get host instruction status",
+        description:
+          "Check whether a previously submitted host instruction was approved and delivered.",
+        outputSchema: HostInstructionOutboxStatusSchema,
+        inputSchema: { id: z.uuid() },
+      },
+      async ({ id }) => ({
+        content: [],
+        structuredContent: ensureValidJson(await instructions.outbox.status(id)),
+      }),
+    );
+    registerTool(
+      "cancel_host_instruction",
+      {
+        title: "Cancel host instruction",
+        description:
+          "Cancel an instruction that has not started. Cancellation may be pending while the receiving host is offline.",
+        outputSchema: HostInstructionOutboxStatusSchema,
+        inputSchema: { id: z.uuid() },
+      },
+      async ({ id }) => ({
+        content: [],
+        structuredContent: ensureValidJson(await instructions.outbox.cancel(id)),
+      }),
+    );
+    if (scope === "agent") {
+      registerTool(
+        "reply_host_instruction",
+        {
+          title: "Reply to host instruction",
+          description:
+            "Send an explicit text reply from this conversation to the source of its running host instruction.",
+          outputSchema: { id: z.uuid() },
+          inputSchema: {
+            id: z.uuid(),
+            sourceId: z.string().min(1).max(256),
+            text: z.string().min(1).max(32768),
+          },
+        },
+        async ({ id, sourceId, text }) => {
+          if (!callerAgentId) {
+            throw new PaseoToolInputError(
+              "reply_host_instruction requires an agent-scoped session",
+            );
+          }
+          return {
+            content: [],
+            structuredContent: ensureValidJson(
+              await instructions.reply(callerAgentId, sourceId, id, text),
+            ),
+          };
+        },
+      );
+    }
+  }
+
   registerTool(
     "list_hosts",
     {
       title: "List hosts",
       description: "Discover this host and registered destination hosts for fleet tools.",
       inputSchema: {},
-      outputSchema: HostDirectorySchema.shape,
+      outputSchema: {
+        ...HostDirectorySchema.shape,
+        activitySummaryHint: z.string().optional(),
+        instructionHint: z.string().optional(),
+      },
     },
     async () => ({
       content: [],
-      structuredContent: ensureValidJson(await hostResolver.directory()),
+      structuredContent: ensureValidJson({
+        ...(await hostResolver.directory()),
+        ...(tools.has("list_host_activity_summaries") && {
+          activitySummaryHint:
+            "Call list_host_activity_summaries to find separately shared read-only activity summaries.",
+        }),
+        ...(tools.has("list_instruction_targets") && {
+          instructionHint:
+            "For cross-host instructions, call list_instruction_targets to find shared conversations, including those on hosts absent from this list.",
+        }),
+      }),
     }),
   );
 
@@ -3555,7 +3748,7 @@ function createToolCatalog(
     "create_schedule",
     {
       title: "Create schedule",
-      description: "Create a recurring schedule that starts a new agent on a cron cadence.",
+      description: "Create a recurring cron schedule with fresh or reused workspaces and agents.",
       inputSchema: z
         .object({
           prompt: z.string().trim().min(1, "prompt is required"),
@@ -3572,6 +3765,9 @@ function createToolCatalog(
           ),
           cwd: z.string().optional(),
           isolation: z.enum(["local", "worktree"]).optional(),
+          sessionPolicy: schedulePolicyInput,
+          workspaceId: scheduleWorkspaceInput.optional(),
+          agentId: scheduleAgentInput.optional(),
           archiveOnFinish: z
             .boolean()
             .optional()
@@ -3592,6 +3788,9 @@ function createToolCatalog(
       provider,
       cwd,
       isolation,
+      sessionPolicy,
+      workspaceId,
+      agentId,
       archiveOnFinish,
       maxRuns,
       expiresIn,
@@ -3601,13 +3800,22 @@ function createToolCatalog(
       }
 
       const expiresAt = buildScheduleExpiry(expiresIn);
+      const target = resolveNewAgentScheduleTarget({ provider, cwd, isolation, archiveOnFinish });
       const schedule = await scheduleService.createOrReplace({
         prompt: prompt.trim(),
         cadence: buildCronScheduleCadence({
           cron,
           ...(timezone !== undefined ? { timezone } : {}),
         }),
-        target: resolveNewAgentScheduleTarget({ provider, cwd, isolation, archiveOnFinish }),
+        target: {
+          ...target,
+          config: {
+            ...target.config,
+            ...(sessionPolicy ? { sessionPolicy } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(agentId ? { agentId } : {}),
+          },
+        },
         ...(name?.trim() ? { name: name.trim() } : {}),
         ...(maxRuns === undefined ? {} : { maxRuns }),
         ...(expiresAt === undefined ? {} : { expiresAt }),
@@ -3927,6 +4135,15 @@ function createToolCatalog(
             .optional()
             .describe("New mode for new-agent target (null to clear)."),
           cwd: z.string().trim().min(1).optional().describe("New cwd for new-agent target."),
+          sessionPolicy: schedulePolicyInput,
+          workspaceId: scheduleWorkspaceInput
+            .nullable()
+            .optional()
+            .describe("Active workspace ID, or null to clear. Set cwd to its project root."),
+          agentId: scheduleAgentInput
+            .nullable()
+            .optional()
+            .describe("Agent in workspaceId, or null to clear. Requires shared-agent."),
           archiveOnFinish: z
             .boolean()
             .optional()

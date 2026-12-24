@@ -11,6 +11,7 @@ import {
   waitForScrollableChat,
 } from "../support/helpers/agent-bottom-anchor";
 import { gotoAppShell } from "../support/helpers/app";
+import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
 import {
   createMockIdleAgent,
   expectWorkspaceTabVisible,
@@ -879,20 +880,32 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
     const agent = await seedMockAgentWorkspace({
       repoPrefix: "composer-dismiss-error-",
       title: "Dismiss send error",
-      featureValues: { mockPromptRejections: 2 },
     });
     try {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
+      // A provider error is an uncertain delivery, not a dismissible local failure.
+      await page.evaluate(() => {
+        const write = Storage.prototype.setItem;
+        let attempts = 0;
+        Storage.prototype.setItem = function (key, value) {
+          if (key.startsWith("paseo-message-outbox-item-v1:")) {
+            attempts++;
+            if (attempts === 2) Storage.prototype.setItem = write;
+            throw new Error("Synthetic outbox write failure " + attempts);
+          }
+          write.call(this, key, value);
+        };
+      });
       await fillComposerDraft(page, "Rejected twice, then accepted.");
 
       await sendComposerWithButton(page);
-      await expect(composerError(page)).toContainText("Requested mock prompt rejection");
+      await expect(composerError(page)).toContainText("Synthetic outbox write failure 1");
       await dismissComposerError(page);
       await expectComposerText(page, "Rejected twice, then accepted.");
 
       await sendComposerWithButton(page);
-      await expect(composerError(page)).toContainText("Requested mock prompt rejection");
+      await expect(composerError(page)).toContainText("Synthetic outbox write failure 2");
       await dismissComposerError(page);
 
       await sendComposerWithButton(page);
@@ -903,12 +916,13 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
     }
   });
 
-  test("fullscreen submit rejection retains the editable draft and supports retry", async ({
+  test("fullscreen submission checks uncertain delivery without sending again", async ({
     page,
   }) => {
+    const gate = await installDaemonWebSocketGate(page);
     const agent = await seedMockAgentWorkspace({
-      repoPrefix: "composer-fullscreen-retry-",
-      title: "Fullscreen retry",
+      repoPrefix: "composer-fullscreen-uncertain-",
+      title: "Fullscreen delivery",
       featureValues: { mockPromptRejections: 1 },
     });
     const draft = "First line\nSecond line\nThird line";
@@ -920,20 +934,62 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
       await enterComposerFullscreen(page);
       await sendComposerWithButton(page);
       await expectWorkspaceHeaderVisible(page);
-      await expect(page.getByRole("alert")).toHaveText("Requested mock prompt rejection");
 
+      const check = page.getByRole("button", { name: "Check delivery status", exact: true });
+      await expect(check).toBeVisible();
+      const lookupType = "agent.message.get_delivery_status.request";
+      const checksBefore = gate.getClientRequestCount(lookupType);
+      await check.click();
+      await expect.poll(() => gate.getClientRequestCount(lookupType)).toBe(checksBefore + 1);
+      const sends = gate.getClientRequests("send_agent_message_request");
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toMatchObject({ text: draft, agentId: agent.agentId });
+      expect(gate.getClientRequests(lookupType).at(-1)).toMatchObject({
+        messageId: sends[0]?.messageId,
+        text: draft,
+      });
+      await expect(check).toBeVisible();
+      await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(
+        0,
+      );
+    } finally {
+      gate.restore();
+      await agent.cleanup();
+    }
+  });
+
+  test("fullscreen submission retries a definite failure with the original message", async ({
+    page,
+  }) => {
+    const gate = await gateNextAgentMessage(page);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "composer-fullscreen-retry-",
+      title: "Fullscreen retry",
+    });
+    const draft = "First line\nSecond line\nThird line";
+    try {
+      await resizeComposerViewport(page, "portrait");
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await writeCompactDraft(page, draft);
       await enterComposerFullscreen(page);
-      const frame = page.getByTestId("composer-fullscreen");
-      await expect(frame.getByRole("alert")).toBeInViewport();
-      await expectComposerText(page, draft);
-      await expectComposerEditable(page);
-      const sendButton = page.getByRole("button", { name: "Send message", exact: true });
-      await expect(sendButton).toBeEnabled();
-      await expect(sendButton).toBeInViewport();
-
       await sendComposerWithButton(page);
-      await expectComposerText(page, "");
+      const original = await gate.waitForRequest();
+      gate.reject({ outcome: "not_submitted" });
       await expectWorkspaceHeaderVisible(page);
+
+      const retry = page.getByRole("button", { name: "Retry delivery", exact: true });
+      await expect(retry).toBeVisible();
+      await retry.click();
+      const retried = await gate.waitForRequest(2);
+      expect(original.messageId).toBeTruthy();
+      expect(retried).toMatchObject({ messageId: original.messageId, text: draft });
+      gate.accept(1);
+      await expect(retry).toHaveCount(0);
+      await expect(page.getByTestId("user-message").filter({ hasText: "Third line" })).toHaveCount(
+        1,
+      );
+      expect(gate.requestCount()).toBe(2);
     } finally {
       await agent.cleanup();
     }

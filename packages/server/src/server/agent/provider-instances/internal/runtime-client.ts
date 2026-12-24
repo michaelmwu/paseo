@@ -82,6 +82,8 @@ const MEMBER_PHASE: { [K in keyof AgentClient]-?: MemberPhase<K> } = {
   catalogRefresh: "static",
   supportsLaunchWrap: "static",
   installation: "static",
+  readsHistoryWithoutSideEffects: "static",
+  login: "static",
   nativeSessionStoreKey: "static",
   declareConfiguredModels: "static",
   resolveConfiguredModel: "static",
@@ -200,6 +202,15 @@ export function createInstanceRuntimeClient(options: InstanceRuntimeClientOption
   }
 
   const members: Record<string, unknown> = {
+    get login() {
+      if (!staticClient.login) return undefined;
+      return {
+        async resolve() {
+          const client = await resolvedClient();
+          return client.login ? client.login.resolve() : null;
+        },
+      };
+    },
     get installation() {
       return installation();
     },

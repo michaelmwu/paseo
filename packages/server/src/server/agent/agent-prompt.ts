@@ -1,4 +1,6 @@
+import { requireProfileApplied } from "./providers/codex-resume-profile.js";
 import { resolveAgentTitle } from "./agent-projections.js";
+import { MessageDeliveryError } from "../message-receipts/outcome.js";
 import {
   prepareAuthoredMessage,
   type AgentMessageDelivery,
@@ -49,6 +51,7 @@ export class AgentModeUnavailableError extends Error {}
 export class AgentTurnStartRejectedError extends Error {}
 
 export interface StartAgentRunOptions {
+  allowOutOfBand?: boolean;
   idleOnly?: boolean;
   /** Skip plugin-reload lifecycle checks when caller already holds the agent lifecycle lock. */
   skipPluginReload?: boolean;
@@ -57,7 +60,7 @@ export interface StartAgentRunOptions {
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
   replaceRunning?: boolean;
   activeTurnBehavior?: ActiveTurnBehavior;
-  runOptions?: AgentRunOptions;
+  runOptions?: AgentPromptSubmissionOptions;
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
@@ -107,8 +110,10 @@ function toSubmissionOptions(
 export type PromptDispatchDisposition = AgentMessageDisposition;
 
 /** A dispatched prompt. A started turn carries its sender's start outcome. */
+export type PromptTurnOutcome = "completed" | "failed" | "cancelled" | "outcome_unknown";
+
 export type PromptDispatchResult =
-  | { disposition: "turn_started"; started: Promise<void> }
+  | { disposition: "turn_started"; started: Promise<void>; finished: Promise<PromptTurnOutcome> }
   | { disposition: Exclude<PromptDispatchDisposition, "turn_started"> };
 
 /**
@@ -211,12 +216,32 @@ async function startOrReplaceRun(
   return { iterator, replaced };
 }
 
-async function drainAgentRunIterator(
+export async function drainAgentRunIterator(
   iterator: AsyncGenerator<import("./agent-sdk-types.js").AgentStreamEvent>,
-): Promise<void> {
-  for await (const _ of iterator) {
-    // Events are broadcast via AgentManager subscribers.
+): Promise<PromptTurnOutcome> {
+  let outcome: PromptTurnOutcome = "outcome_unknown";
+  for await (const event of iterator) {
+    if (event.type === "turn_completed") outcome = "completed";
+    if (event.type === "turn_failed") outcome = "failed";
+    if (event.type === "turn_canceled") outcome = "cancelled";
   }
+  return outcome;
+}
+
+function tryPromptOutOfBand(
+  agentManager: AgentRunController,
+  agentId: string,
+  prompt: AgentPromptInput,
+  options: StartAgentRunOptions | undefined,
+  admit: (() => void) | undefined,
+): Promise<boolean> {
+  if (options?.allowOutOfBand === false) return Promise.resolve(false);
+  return agentManager.tryRunOutOfBand(
+    agentId,
+    prompt,
+    toSubmissionOptions(options?.runOptions, options ?? {}),
+    admit,
+  );
 }
 
 async function startAgentRunWithPluginRecovery(
@@ -280,14 +305,7 @@ export async function startAgentRun(
         if (!admit()) throw new Error("Queued agent message was withdrawn");
       }
     : undefined;
-  if (
-    await agentManager.tryRunOutOfBand(
-      agentId,
-      prompt,
-      toSubmissionOptions(options?.runOptions, options ?? {}),
-      admitCommand,
-    )
-  ) {
+  if (await tryPromptOutOfBand(agentManager, agentId, prompt, options, admitCommand)) {
     options?.onDispatch?.("out_of_band");
     return { disposition: "out_of_band" };
   }
@@ -344,10 +362,11 @@ async function startAgentRunInner(
     "agent.session.start_stream.iterator_returned",
   );
   options?.onDispatch?.("turn_started");
-  void (async () => {
+  const finished = (async (): Promise<PromptTurnOutcome> => {
     try {
+      let outcome: PromptTurnOutcome;
       try {
-        await drainAgentRunIterator(iterator);
+        outcome = await drainAgentRunIterator(iterator);
       } catch (error) {
         if (!isStaleProviderSessionError(error)) throw error;
         logger.info(
@@ -356,7 +375,7 @@ async function startAgentRunInner(
         );
         await agentManager.reloadAgentSession(agentId);
         const retry = await startOrReplaceRun(agentManager, agentId, prompt, options, promptStart);
-        await drainAgentRunIterator(retry.iterator);
+        outcome = await drainAgentRunIterator(retry.iterator);
       }
       logger.trace(
         {
@@ -366,6 +385,7 @@ async function startAgentRunInner(
         },
         "agent.session.iterator.drained",
       );
+      return outcome;
     } catch (error) {
       logger.trace(
         {
@@ -377,11 +397,12 @@ async function startAgentRunInner(
         "agent.session.iterator.error",
       );
       logger.error({ err: error, agentId }, "Agent stream failed");
+      return "outcome_unknown";
     } finally {
       promptStart.end();
     }
   })();
-  return { disposition: "turn_started", started: promptStart.started };
+  return { disposition: "turn_started", started: promptStart.started, finished };
 }
 
 /**
@@ -403,6 +424,9 @@ export async function unarchiveAgentState(
 
 export interface SendPromptToAgentParams {
   idleOnly?: boolean;
+  allowOutOfBand?: boolean;
+  /** Queued provider switches must wait until idle even if a passive turn accepts steers. */
+  allowDeferredSteer?: boolean;
   admit?: StartAgentRunOptions["admit"];
   /** Awaited after the agent is loaded and its mode is set, before the prompt is handed to a run. */
   beforeDispatch?: () => Promise<void>;
@@ -425,7 +449,7 @@ export interface SendPromptToAgentParams {
   activeTurnBehavior?: ActiveTurnBehavior;
   /** Override whether an active turn that cannot steer may be interrupted/replaced. */
   replaceRunning?: boolean;
-  runOptions?: AgentRunOptions;
+  runOptions?: AgentPromptSubmissionOptions;
   /** Optional mode to set on the agent before the run starts. */
   sessionMode?: string;
   /**
@@ -434,6 +458,8 @@ export interface SendPromptToAgentParams {
    * schedule fires, notify-on-finish).
    */
   unarchive?: boolean;
+  /** Reject an archived target so any messages joined to this prompt return to the queue. */
+  rejectArchived?: boolean;
   /** See {@link StartAgentRunOptions.clearPendingPermissions}. */
   clearPendingPermissions?: boolean;
   logger: Logger;
@@ -468,7 +494,7 @@ export interface StartCreatedAgentInitialPromptParams {
   author?: UserMessageAuthor;
   /** Initiating caller context for lifecycle hooks. */
   caller?: DaemonCaller;
-  runOptions?: AgentRunOptions;
+  runOptions?: AgentPromptSubmissionOptions;
   logger: Logger;
 }
 
@@ -551,7 +577,7 @@ async function resolvePromptSource(
   manager: Pick<AgentManager, "getAgent">,
   storage: AgentStorage,
 ): Promise<AgentPromptSource | undefined> {
-  if (!source || source.kind === "change-request-update" || source.title) return source;
+  if (!source || !("agentId" in source) || source.title) return source;
   const title = await resolveLocalSenderTitle(source.agentId, manager, storage);
   return title ? { ...source, title } : source;
 }
@@ -613,11 +639,49 @@ export async function sendPromptToAgent(
         caller: identity?.caller,
         sessionMode: joined.sessionMode,
         unarchive: joined.unarchive,
-        runOptions: joined.messageId
-          ? { ...send.runOptions, clientMessageId: joined.messageId }
-          : send.runOptions,
+        runOptions:
+          joined.messageId || resumesTurn
+            ? {
+                ...send.runOptions,
+                ...(resumesTurn && { resumesTurn }),
+                ...(joined.messageId && { clientMessageId: joined.messageId }),
+              }
+            : send.runOptions,
       }),
   );
+}
+
+async function applyRequestedSessionMode(
+  params: Omit<SendPromptToAgentParams, "source" | "messageId">,
+) {
+  if (params.sessionMode) {
+    try {
+      await params.agentManager.applyAgentConfig(params.agentId, { modeId: params.sessionMode });
+    } catch (error) {
+      // The provider refused the mode. If the session does not list it, no retry can succeed.
+      params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
+      if (params.beforeDispatch)
+        throw new MessageDeliveryError({ outcome: "not_submitted", cause: error });
+      throw error;
+    }
+  }
+}
+
+async function prepareReceiptDispatch(
+  agent: Awaited<ReturnType<typeof ensureAgentLoaded>>,
+  params: Pick<SendPromptToAgentParams, "agentId" | "beforeDispatch" | "agentManager">,
+) {
+  if (!params.beforeDispatch) return;
+  if (
+    agent.session?.prepareForDispatch &&
+    !(await params.agentManager.prepareSessionForDispatch(agent.session))
+  ) {
+    throw new MessageDeliveryError({
+      outcome: "not_submitted",
+      message: "Stopped while preparing the message.",
+    });
+  }
+  requireProfileApplied(params.agentId);
 }
 
 /** Dispatch daemon-prepared context without reclassifying it as human input. */
@@ -630,7 +694,12 @@ export async function sendPreparedPromptToAgent(
   let archivedAtToRestore: string | null = null;
   if (record?.archivedAt) {
     if (!unarchive) {
-      return { disposition: "turn_started", started: Promise.resolve() };
+      if (params.rejectArchived) throw new Error(`Agent ${params.agentId} is archived`);
+      return {
+        disposition: "turn_started",
+        started: Promise.resolve(),
+        finished: Promise.resolve("outcome_unknown"),
+      };
     }
     if (await unarchiveAgentState(params.agentStorage, params.agentManager, params.agentId)) {
       archivedAtToRestore = record.archivedAt;
@@ -638,13 +707,14 @@ export async function sendPreparedPromptToAgent(
   }
 
   try {
-    await ensureAgentLoaded(params.agentId, {
+    const loaded = await ensureAgentLoaded(params.agentId, {
       agentManager: params.agentManager,
       agentStorage: params.agentStorage,
       purpose: "interactive",
       caller: params.caller,
       logger: params.logger,
     });
+    await prepareReceiptDispatch(loaded, params);
   } catch (error) {
     // A send that could not load the agent leaves it where it was: still archived.
     // Concurrent sends share this load, so none of them holds a live session.
@@ -654,26 +724,21 @@ export async function sendPreparedPromptToAgent(
     throw error;
   }
 
-  if (params.idleOnly && params.agentManager.hasInFlightRun(params.agentId)) {
+  const isRunning = () => params.agentManager.hasInFlightRun(params.agentId);
+  if (params.idleOnly && isRunning() && !canEnterDeferredTurn(params)) {
     throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
   }
-  if (params.sessionMode) {
-    try {
-      await params.agentManager.applyAgentConfig(params.agentId, { modeId: params.sessionMode });
-    } catch (error) {
-      // The provider refused the mode. If the session does not list it, no retry can succeed.
-      params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
-      throw error;
-    }
-  }
+  await applyRequestedSessionMode(params);
 
   await params.beforeDispatch?.();
+  if (params.idleOnly && isRunning()) return await steerDeferredTurn(params);
   if (!params.idleOnly && params.admit?.() === false) {
     throw new Error("Queued agent message was withdrawn");
   }
   return await startAgentRun(params.agentManager, params.agentId, params.prompt, params.logger, {
     replaceRunning: params.replaceRunning ?? !params.idleOnly,
     idleOnly: params.idleOnly,
+    allowOutOfBand: params.allowOutOfBand,
     admit: params.admit,
     onDispatch: params.onDispatch,
     activeTurnBehavior: params.activeTurnBehavior,
@@ -684,6 +749,39 @@ export async function sendPreparedPromptToAgent(
     authorsByMessageId: params.authorsByMessageId,
     caller: params.caller,
   });
+}
+
+/**
+ * A mode change waits for idle: a provider can refuse it while any prompt is active, and the queue
+ * treats that refusal as final.
+ */
+function canEnterDeferredTurn(
+  params: Omit<SendPromptToAgentParams, "source" | "messageId">,
+): boolean {
+  return (
+    params.allowDeferredSteer !== false &&
+    !params.sessionMode &&
+    params.agentManager.canSteerDeferredTurn(params.agentId)
+  );
+}
+
+async function steerDeferredTurn(
+  params: Omit<SendPromptToAgentParams, "source" | "messageId">,
+): Promise<PromptDispatchResult> {
+  const { agentManager, agentId, prompt } = params;
+  if (canEnterDeferredTurn(params)) {
+    const result = await agentManager.steerAgentRun(
+      agentId,
+      prompt,
+      toSubmissionOptions(params.runOptions, params),
+      { admit: params.admit },
+    );
+    if (result.status === "accepted") {
+      params.onDispatch?.("steered");
+      return { disposition: "steered" };
+    }
+  }
+  throw new AgentTurnBusyError(`Agent ${agentId} is running`);
 }
 
 export async function startCreatedAgentInitialPrompt(
