@@ -46,6 +46,11 @@ const { autoUpdaterMock, getAllWindowsMock, desktopSettingsMock } = vi.hoisted((
   };
 });
 
+const { hasUpdateFeed } = vi.hoisted(() => ({ hasUpdateFeed: vi.fn(() => true) }));
+vi.mock("node:fs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:fs")>()),
+  existsSync: hasUpdateFeed,
+}));
 vi.mock("electron", () => ({
   app: {
     // No userData path: update pacing has no state file here, so it paces nothing.
@@ -89,6 +94,16 @@ import {
 } from "./auto-updater";
 
 describe("checkForAppUpdate", () => {
+  it("keeps local builds without an update feed off upstream", async () => {
+    hasUpdateFeed.mockReturnValueOnce(false);
+    const result = await checkForAppUpdate({
+      currentVersion: "1.2.3",
+      releaseChannel: "stable",
+      intent: "manual",
+    });
+    expect(result.hasUpdate).toBe(false);
+    expect(autoUpdaterMock.checkForUpdates).not.toHaveBeenCalled();
+  });
   it("treats an unpublished channel manifest as an unavailable update", async () => {
     const error = Object.assign(new Error("Cannot find latest-mac.yml"), {
       code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND",

@@ -8,6 +8,7 @@ import {
 } from "./codex/test-utils/fake-app-server.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { RewindNotAppliedError, type AgentStreamEvent } from "../agent-sdk-types.js";
+import { respondToAgentPermission } from "../permission-response.js";
 import { AgentManager } from "../agent-manager.js";
 
 const questionItem = {
@@ -19,7 +20,7 @@ const questionItem = {
   questions: [{ title: "Which color?", options: ["Blue", "Green"] }],
 };
 
-async function setup(metadata?: Record<string, unknown>, rejectSteer = false) {
+async function setup(metadata?: Record<string, unknown>, rejectSteer = false, planMode = false) {
   const appServer = createFakeCodexAppServer({
     "turn/interrupt": () => ({}),
     "turn/steer": () => {
@@ -29,7 +30,13 @@ async function setup(metadata?: Record<string, unknown>, rejectSteer = false) {
     "thread/read": () => ({ thread: { id: "thread-1", turns: [] } }),
   });
   const session = new CodexAppServerAgentSession(
-    { provider: "codex", cwd: tmpdir(), model: "gpt-5.4", modeId: "full-access" },
+    {
+      provider: "codex",
+      cwd: tmpdir(),
+      model: "gpt-5.4",
+      modeId: "full-access",
+      providerOptions: { plan_mode: planMode },
+    },
     metadata ? { sessionId: "thread-1", metadata } : null,
     createTestLogger(),
     async () => appServer.child,
@@ -74,6 +81,121 @@ async function setup(metadata?: Record<string, unknown>, rejectSteer = false) {
 }
 
 const answer = { behavior: "allow" as const, updatedInput: { answers: { "Question 1": "Green" } } };
+
+test.each(["interrupt", "close"] as const)(
+  "settles the suspended proposal on %s before start",
+  async (action) => {
+    const { session, appServer, ask, finish, events } = await setup(undefined, false, true);
+    try {
+      await ask();
+      appServer.child.stdout.write(
+        JSON.stringify({
+          method: "turn/plan/updated",
+          params: { threadId: "thread-1", plan: [{ step: "Paint", status: "pending" }] },
+        }) + "\n",
+      );
+      await finish();
+      const proposal = session.getPendingPermissions().find((request) => request.kind === "plan")!;
+      await session.respondToPermission("permission-async-question-1", answer);
+      const rows = () =>
+        events.flatMap((e) =>
+          e.type === "timeline" && e.item.type === "tool_call" && e.item.callId === proposal.id
+            ? [e.item.status]
+            : [],
+        );
+      expect(rows().at(-1)).toBe("running");
+      await session[action]();
+      expect(rows().at(-1)).toBe("completed");
+      expect(session.getPendingPermissions()).toEqual([]);
+    } finally {
+      await session.close();
+    }
+  },
+);
+test.each(["unchanged", "revised", "interrupted"] as const)(
+  "answering an async question suspends plan approval without rejecting it (%s)",
+  async (outcome) => {
+    const { session, appServer, events, ask, finish } = await setup(undefined, false, true);
+    const { manager, agent } = await manage(session);
+    function propose(step: string) {
+      appServer.child.stdout.write(
+        JSON.stringify({
+          method: "turn/plan/updated",
+          params: { threadId: "thread-1", plan: [{ step, status: "pending" }] },
+        }) + "\n",
+      );
+    }
+    try {
+      await ask();
+      propose("Paint the wall");
+      await finish();
+      const plan = session.getPendingPermissions().find((request) => request.kind === "plan");
+      expect(plan?.input).toEqual({ plan: "- Paint the wall" });
+      await manager.flush();
+      await respondToAgentPermission({
+        agentManager: manager,
+        agentId: agent.id,
+        requestId: "permission-async-question-1",
+        response: answer,
+        logger: createTestLogger(),
+      });
+      await manager.flush();
+      expect(manager.getAgent(agent.id)?.pendingPermissions.size).toBe(0);
+      const planRows = () =>
+        events.flatMap((event) =>
+          event.type === "timeline" &&
+          event.item.type === "tool_call" &&
+          event.item.callId === plan!.id
+            ? [event.item]
+            : [],
+        );
+      expect(planRows().at(-1)).toMatchObject({ name: "plan", status: "running" });
+      expect(session.getPendingPermissions()).toEqual([]);
+      await expect(session.respondToPermission(plan!.id, { behavior: "allow" })).rejects.toThrow(
+        /No pending/,
+      );
+      const started = waitForNextEvent(session, "turn_started");
+      appServer.startsTurn({ threadId: "thread-1", turnId: "answer-turn" });
+      await started;
+      if (outcome === "revised") propose("Paint the wall green");
+      await finish(outcome === "interrupted" ? "interrupted" : "completed");
+      expect(events).not.toContainEqual(
+        expect.objectContaining({
+          type: "timeline",
+          item: expect.objectContaining({
+            callId: plan!.id,
+            metadata: expect.objectContaining({ approved: false }),
+          }),
+        }),
+      );
+      await manager.flush();
+      expect(planRows().at(-1)).toMatchObject(
+        outcome === "unchanged"
+          ? { name: "plan_approval", status: "running" }
+          : { name: "plan", status: "completed" },
+      );
+      const pending = Array.from(manager.getAgent(agent.id)!.pendingPermissions.values());
+      if (outcome === "interrupted") {
+        expect(pending).toEqual([]);
+      } else {
+        expect(pending).toMatchObject([
+          {
+            kind: "plan",
+            input: { plan: outcome === "revised" ? "- Paint the wall green" : "- Paint the wall" },
+          },
+        ]);
+        const implementation = await session.respondToPermission(pending[0]!.id, {
+          behavior: "allow",
+        });
+        expect(implementation?.followUpPrompt).toContain(
+          outcome === "revised" ? "Paint the wall green" : "Paint the wall",
+        );
+      }
+    } finally {
+      await manager.closeAgent(agent.id);
+    }
+  },
+);
 
 async function setupRewind(fail = false) {
   const records = [
@@ -131,7 +253,7 @@ test("rewind removes only questions outside the remaining history, including aft
     metadata = session.describePersistence()!.metadata;
     expect(metadata.asyncQuestions).toEqual(
       records.slice(0, 2).map((record) => ({
-        resolution: record.resolution,
+        resolution: record.resolution ? "answered" : undefined,
         item: {
           type: "agentMessage",
           id: record.item.id,
@@ -262,7 +384,7 @@ test("manager snapshots capture pending and answered question state before the t
           delivery: "async",
           questions: questionItem.questions,
         },
-        resolution: ["Green"],
+        resolution: "answered",
       },
     ]);
   } finally {
@@ -369,6 +491,86 @@ test.each(["0", "Question 1"])(
     }
   },
 );
+
+test("shows an async question, keeps streaming, and delivers its answer without interrupting", async () => {
+  const { session, appServer, events, ask, say } = await setup();
+  try {
+    await ask();
+    const [permission] = session.getPendingPermissions();
+    expect(permission).toMatchObject({
+      kind: "question",
+      input: {
+        questions: [
+          {
+            header: "Question 1",
+            question: "Which color?",
+            isOther: true,
+            options: [{ label: "Blue" }, { label: "Green" }],
+          },
+        ],
+      },
+    });
+    await say("I am still inspecting the project.");
+    expect(
+      events.some(
+        (event) =>
+          event.type === "timeline" &&
+          event.item.type === "assistant_message" &&
+          event.item.text.includes("still inspecting"),
+      ),
+    ).toBe(true);
+    const privateAnswer = {
+      behavior: "allow" as const,
+      updatedInput: { answers: { "Question 1": "private-answer" } },
+    };
+    await session.respondToPermission(permission.id, privateAnswer);
+    expect(session.getPendingPermissions()).toEqual([]);
+    expect(session.describePersistence()?.metadata?.asyncQuestions).toEqual([
+      {
+        item: {
+          type: "agentMessage",
+          id: questionItem.id,
+          delivery: "async",
+          questions: questionItem.questions,
+        },
+        resolution: "answered",
+      },
+    ]);
+    expect(
+      events.findLast(
+        (event) =>
+          event.type === "timeline" &&
+          event.item.type === "tool_call" &&
+          event.item.callId === questionItem.id,
+      ),
+    ).toMatchObject({
+      item: { detail: { text: "Which color?\nBlue, Green\n\nAnswered in chat" } },
+    });
+    expect(appServer.requests().filter((request) => request.method === "turn/steer")).toMatchObject(
+      [
+        {
+          params: {
+            expectedTurnId: "native-turn",
+            clientUserMessageId: expect.any(String),
+            input: [
+              { type: "text", text: expect.stringContaining("Which color?\nprivate-answer") },
+            ],
+          },
+        },
+      ],
+    );
+    expect(appServer.requests().filter((request) => request.method === "turn/interrupt")).toEqual(
+      [],
+    );
+    expect(
+      events.some(
+        (event) => event.type === "permission_resolved" && event.requestId === permission.id,
+      ),
+    ).toBe(true);
+  } finally {
+    await session.close();
+  }
+});
 
 test("keeps a failed answer pending for retry", async () => {
   const { session, ask } = await setup(undefined, true);
@@ -592,6 +794,40 @@ test("keeps a late async answer containing an enabled Codex skill token literal 
       }),
     );
     appServer.assertNoErrors();
+  } finally {
+    await session.close();
+  }
+});
+test("an autonomous proposal retains one timeline key through an answer", async () => {
+  const { session, appServer, ask, finish, events } = await setup(undefined, false, true);
+  try {
+    await finish();
+    const started = waitForNextEvent(session, "turn_started");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "native-turn" });
+    await started;
+    await ask();
+    appServer.child.stdout.write(
+      JSON.stringify({
+        method: "turn/plan/updated",
+        params: { threadId: "thread-1", plan: [{ step: "Paint", status: "pending" }] },
+      }) + "\n",
+    );
+    await finish();
+    const proposal = session.getPendingPermissions().find((request) => request.kind === "plan")!;
+    await session.respondToPermission("permission-async-question-1", answer);
+    await session.startTurn("Green");
+    const next = waitForNextEvent(session, "turn_started");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "answer-turn" });
+    await next;
+    await finish();
+    const keys = events.flatMap((e) =>
+      e.type === "timeline" && e.item.type === "tool_call" && e.item.callId === proposal.id
+        ? [e.turnId]
+        : [],
+    );
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
   } finally {
     await session.close();
   }
