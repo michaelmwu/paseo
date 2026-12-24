@@ -1107,6 +1107,7 @@ function useCrossHostWorkspaceProject(input: {
   isConnected: boolean;
   handleSelectHost: (id: string) => void;
   clearPickerSelectionForTargetChange: (previous: string, next: string) => void;
+  prefersNoProject: boolean;
 }) {
   const {
     selectedProject,
@@ -1119,6 +1120,7 @@ function useCrossHostWorkspaceProject(input: {
     isConnected,
     handleSelectHost,
     clearPickerSelectionForTargetChange,
+    prefersNoProject,
   } = input;
   const [retainedProject, setRetainedProject] = useState<typeof selectedProject>(null);
   const retainedOption = retainedProject
@@ -1159,7 +1161,8 @@ function useCrossHostWorkspaceProject(input: {
     (id: string) => {
       if (id !== selectedServerId) {
         setAddedTarget(null);
-        setRetainedProject(unavailableProject ?? selectedProject);
+        // A fallback on a host without projectless workspaces is not a project choice.
+        setRetainedProject(prefersNoProject ? null : (unavailableProject ?? selectedProject));
         clearPickerSelectionForTargetChange(selectedServerId, id);
       }
       handleSelectHost(id);
@@ -1167,6 +1170,7 @@ function useCrossHostWorkspaceProject(input: {
     [
       clearPickerSelectionForTargetChange,
       handleSelectHost,
+      prefersNoProject,
       selectedProject,
       selectedServerId,
       unavailableProject,
@@ -1395,6 +1399,7 @@ function NewWorkspaceScreenReady({
   }, [draftKey, selectedServerId, projects]);
   const {
     choice: projectChoice,
+    prefersNoProject,
     selectedProject,
     selectedSourceDirectory,
     projectPickerOptions,
@@ -1618,6 +1623,7 @@ function NewWorkspaceScreenReady({
     handleSelectHost,
     clearPickerSelectionForTargetChange,
     isSubmissionInFlight,
+    prefersNoProject,
   });
   const { retainedSelectionPending, unavailableProject } = crossHost;
   const handleSelectProjectOption = useCallback(
