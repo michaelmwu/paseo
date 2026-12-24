@@ -1,3 +1,4 @@
+import { pluginInference } from "./inference.js";
 import { PluginAgentTools } from "./agent-tools.js";
 import { PluginHookHandlers } from "./lifecycle/index.js";
 import { evaluateBundle } from "./bundle-evaluator.js";
@@ -990,7 +991,7 @@ export function createPluginWorker(options: {
       .parseAsync(message.input)
       .then((input) => {
         if (!paseo) throw new Error("Plugin Paseo API is unavailable");
-        return registered.handler(input, { paseo });
+        return registered.handler(input, { paseo, inference: pluginInference(paseo) });
       })
       .then((output: unknown) => {
         assertPluginWireValue(output, "output");

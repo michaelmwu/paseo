@@ -40,7 +40,7 @@ test.describe("Starting a workspace with no project", () => {
     project = null;
   });
 
-  test("starts from an empty Home, the No project '+', Ctrl+N and the Project picker", async ({
+  test("starts from an empty Home, the No project '+', Cmd or Ctrl+N and the Project picker", async ({
     page,
   }) => {
     const first =
@@ -63,7 +63,7 @@ test.describe("Starting a workspace with no project", () => {
       await expectNewWorkspaceWithNoProject(page);
     });
 
-    await test.step("Ctrl+N from a workspace with no project opens New workspace with No project", async () => {
+    await test.step("Cmd or Ctrl+N from a workspace with no project opens New workspace with No project", async () => {
       await openWorkspaceFromSidebar(page, first);
       await startWorkspaceWithShortcut(page);
       await expect(page).toHaveURL(/noProject=1/);
@@ -126,6 +126,9 @@ test.describe("Starting a workspace with no project", () => {
       await test.step("Switching from No project to the older host selects its project", async () => {
         await selectNewWorkspaceHost(page, "This host");
         await expectNewWorkspaceWithNoProject(page);
+        await expect(
+          page.getByText("Update the host to start a workspace with no project."),
+        ).toHaveCount(0);
         await selectNewWorkspaceHost(page, "Older host");
         await expectNewWorkspaceProject(page, seeded.projectDisplayName);
         const options = await openProjectPicker(page);

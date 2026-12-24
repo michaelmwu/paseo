@@ -70,6 +70,9 @@ export function serializePaseoToolOutputSchema(
   }
   return {
     type: "object",
-    ...z.toJSONSchema(z.object(tool.outputSchema), { target: "draft-2020-12", io: "output" }),
+    ...z.toJSONSchema(
+      tool.outputSchema instanceof z.ZodType ? tool.outputSchema : z.object(tool.outputSchema),
+      { target: "draft-2020-12", io: "output" },
+    ),
   };
 }

@@ -193,6 +193,23 @@ describe("createWorkspaceAgentInBackground", () => {
       }),
     ).toBe("next-creation");
   });
+  it("consumes text staged before submission without clearing another draft", async () => {
+    const store = useDraftStore.getState();
+    const otherKey = "other-workspace-draft";
+    store.stageDraftText({ draftKey: DRAFT_KEY, text: "Submitted before the next paint" });
+    store.saveDraftInput({
+      draftKey: otherKey,
+      draft: { text: "Keep this other draft", attachments: [] },
+    });
+    try {
+      await captureCleanup()();
+      expect(store.getDraftInput(DRAFT_KEY)).toBeUndefined();
+      expect(store.getDraftInput(otherKey)?.text).toBe("Keep this other draft");
+    } finally {
+      store.clearDraftInput({ draftKey: otherKey, lifecycle: "abandoned" });
+    }
+  });
+
   it("keeps text typed while workspace creation was pending that has not been published yet", async () => {
     const clearConsumedDraft = captureCleanup();
     useDraftStore.getState().stageDraftText({ draftKey: DRAFT_KEY, text: "Keep this newer draft" });

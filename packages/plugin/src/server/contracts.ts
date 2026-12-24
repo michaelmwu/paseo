@@ -10,6 +10,8 @@ import type { TunnelProviderRegistration } from "./tunnel.js";
 import type { WorktreeManagerRegistration } from "./worktree.js";
 
 export interface PluginHandlerContext {
+  /** Optional on older hosts and unavailable to restricted callers. */
+  readonly inference?: import("./inference.js").PluginInference;
   paseo: PaseoApi;
 }
 

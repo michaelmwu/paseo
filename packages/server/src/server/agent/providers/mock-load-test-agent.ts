@@ -46,6 +46,8 @@ const MOCK_LOAD_TEST_COMMAND: AgentSlashCommand = {
 };
 export const MOCK_LOAD_TEST_HANDLED_COMMAND = `/${MOCK_LOAD_TEST_COMMAND.name} ${MOCK_LOAD_TEST_COMMAND.argumentHint}`;
 const MOCK_LOAD_TEST_MODE_ID = "load-test";
+const HOLD_QUEUE_TEST_TURN = "Hold the synthetic queue test turn.";
+const FINISH_QUEUE_TEST_TURN = "Finish the synthetic queue test turn.";
 const MOCK_LOAD_TEST_DURATION_MS = 5 * 60 * 1000;
 const MOCK_LOAD_TEST_INTERVAL_MS = 40;
 
@@ -1014,6 +1016,8 @@ export class MockLoadTestAgentSession implements AgentSession {
             turn.timer = setTimeout(() => this.emitSettledAssistantTurn(turn, "Done."), 1500);
           }, 1000);
         }, 1000);
+      } else if (promptToText(prompt) === HOLD_QUEUE_TEST_TURN) {
+        this.emitTurnStarted(turn);
       } else if (heldToolCallMs !== null) {
         this.scheduleHeldToolCallTurn(turn, heldToolCallMs);
       } else if (backgroundShellMs !== null) {
@@ -1219,15 +1223,23 @@ export class MockLoadTestAgentSession implements AgentSession {
   }
 
   async steerActiveTurn(
-    _prompt: AgentPromptInput,
+    prompt: AgentPromptInput,
     options: SteerActiveTurnOptions,
   ): Promise<SteerResult> {
-    if (this.activeTurn?.turnId !== options.expectedTurnId) {
+    const turn = this.activeTurn;
+    if (!turn || turn.turnId !== options.expectedTurnId) {
       return { status: "unavailable" };
     }
     if (this.remainingSteerFailures > 0) {
       this.remainingSteerFailures -= 1;
       throw new Error("Requested mock steer transport failure");
+    }
+    if (
+      promptToText(turn.prompt) === HOLD_QUEUE_TEST_TURN &&
+      promptToText(prompt) === FINISH_QUEUE_TEST_TURN
+    ) {
+      this.clearTurnTimer(turn);
+      this.scheduleSettledAssistantTurn(turn, "Synthetic queue test turn completed.");
     }
     return { status: "accepted" };
   }
