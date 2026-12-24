@@ -147,6 +147,27 @@ describe("draft options model", () => {
     expect(ownDraftOptions(model.getState())).toEqual({ token_budget: 5 });
   });
 
+  it("hydrates a late seed only for its provider and preserves draft edits", () => {
+    const model = openDraftOptions({ provider: "codex" });
+    model.setOption("web_search", false);
+    model.hydrateSeed("claude", { fast_mode: true });
+    expect(ownDraftOptions(model.getState())).toEqual({ web_search: false });
+
+    model.hydrateSeed("codex", { service_tier: "fast", web_search: true });
+    model.hydrateSeed("codex", { service_tier: "default" });
+    expect(ownDraftOptions(model.getState())).toEqual({
+      service_tier: "fast",
+      web_search: false,
+    });
+  });
+
+  it("does not overwrite a profile with a late seed", () => {
+    const model = openDraftOptions({ provider: "codex" });
+    model.applyProfile({ provider: "codex", options: { service_tier: "fast" } });
+    model.hydrateSeed("codex", { service_tier: "default" });
+    expect(ownDraftOptions(model.getState())).toEqual({ service_tier: "fast" });
+  });
+
   it("keeps a draft's seed when the first provider is chosen", () => {
     const model = openDraftOptions({ provider: null, seed: { web_search: true } });
 

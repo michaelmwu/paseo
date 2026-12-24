@@ -856,16 +856,20 @@ test.describe("Composer queue", () => {
   test("Send now with queue send behavior steers instead of interrupting", async ({ page }) => {
     const prompt = "Fold this into the running turn.";
     await configureComposerQueueSend(page);
+    const gate = await installDaemonWebSocketGate(page);
     const agent = await seedAgentWithOpenTurn({ repoPrefix: "queue-steer-", title: "Queue steer" });
     try {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
-      await queueMessage(page, prompt);
+      await fillComposerDraft(page, prompt);
+      await page.getByRole("button", { name: "Queue message", exact: true }).click();
+      await expect(queuedRow(page, prompt)).toBeVisible();
 
       await sendQueuedMessageNow(page, prompt);
       await expectDeliveredOnce(page, prompt);
-      const fetched = await agent.client.fetchAgent({ agentId: agent.agentId });
-      expect(fetched?.agent.pendingPermissions).toHaveLength(1);
+      expect(gate.getClientRequests("agent.queue.promote.request")).toMatchObject([
+        { activeTurnBehavior: "steer" },
+      ]);
     } finally {
       await agent.cleanup();
     }

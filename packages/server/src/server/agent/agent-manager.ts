@@ -8036,6 +8036,9 @@ export class AgentManager {
 
   /** Stop the running turn. Nothing replaces it, so `onStop` listeners hear about it first. */
   cancelAgentRun(agentId: string): Promise<AgentRunCancellationResult> {
+    const session = this.agents.get(agentId)?.session;
+    if (session)
+      this.stoppedPreparations.set(session, (this.stoppedPreparations.get(session) ?? 0) + 1);
     return this.cancelRun(agentId, "stop");
   }
 
@@ -8144,6 +8147,16 @@ export class AgentManager {
     return this.providerSwitchReservations.has(agent.id)
       ? { status: "refused" }
       : { status: "not_running" };
+  }
+
+  // A reconnect precedes foreground run ownership. A Stop during that wait
+  // must invalidate every send waiting on the same session.
+  private readonly stoppedPreparations = new WeakMap<AgentSession, number>();
+
+  async prepareSessionForDispatch(session: AgentSession): Promise<boolean> {
+    const generation = this.stoppedPreparations.get(session);
+    await session.prepareForDispatch?.();
+    return generation === this.stoppedPreparations.get(session);
   }
 
   private async cancelAgentRunNow({

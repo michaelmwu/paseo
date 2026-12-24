@@ -53,6 +53,14 @@ function ExplorerFrameBase({
       onReady: () => setPreviewReadyFor(persistenceKey),
     });
   }, [overlay, previewReady, persistenceKey, getIsSwitchActive, subscribeSwitchActivity]);
+  const [openedDockFor, setOpenedDockFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!overlay && dockOpen && isWorkspaceActive) setOpenedDockFor(persistenceKey);
+  }, [dockOpen, isWorkspaceActive, overlay, persistenceKey]);
+  // A closed dock should not mount its saved tab strip during a cold workspace restore.
+  const mountContent = overlay
+    ? shouldMountExplorerContent({ defer: isNative, requested, previewReady })
+    : (dockOpen && isWorkspaceActive) || openedDockFor === persistenceKey;
   const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
   const resizeEnabled = isWorkspaceActive && dockOpen;
   const { gesture, gestureRef } = useCloseFileExplorerGesture(isWorkspaceActive && overlay);
@@ -114,13 +122,7 @@ function ExplorerFrameBase({
             resizeHandleTestID="workspace-explorer-sidebar-resize-handle"
             divider={dockOpen}
           >
-            <View style={contentStyle}>
-              {shouldMountExplorerContent({
-                defer: isNative && overlay,
-                requested,
-                previewReady,
-              }) && children}
-            </View>
+            <View style={contentStyle}>{mountContent && children}</View>
           </ResizableDockFrame>
         </MobilePanelOverlay>
       </FileExplorerCloseGestureContext>

@@ -102,7 +102,8 @@ export function useReconcileWorkspaceTabs(
         return false;
       }
       const pending = pendingByDraftId[tab.target.draftId];
-      return pending?.serverId === serverId && pending.lifecycle === "active";
+      // Keep the local tab through the asynchronous checkpoint before it is retargeted.
+      return pending?.serverId === serverId && pending.lifecycle !== "abandoned";
     });
 
     const before = useWorkspaceLayoutStore.getState().layoutByWorkspace[key];

@@ -532,6 +532,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     matchesObservedMode: inner.matchesObservedMode?.bind(inner),
     usageSession: inner.usageSession?.bind(inner),
     run: (prompt, options) => inner.run(prompt, options),
+    prepareForDispatch: inner.prepareForDispatch?.bind(inner),
     startTurn: (prompt, options) => inner.startTurn(prompt, options),
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);

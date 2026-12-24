@@ -35,6 +35,7 @@ import {
 } from "./activity-summary.js";
 import { HostInstructionInbox, HostInstructionSchema, type InboxRequest } from "./inbox.js";
 import { HostInstructionOutbox, HostInstructionReceiptSchema } from "./outbox.js";
+import { HostInstructionConversationTarget as ConversationTarget } from "./tool-output-schemas.js";
 import {
   InstructionFileWriter,
   InstructionPersistenceError,
@@ -55,13 +56,6 @@ type ManagementResult = Omit<
   "requestId"
 >;
 
-const ConversationTarget = z.object({
-  agentId: z.string(),
-  workspaceId: z.string(),
-  workspaceName: z.string().optional(),
-  title: z.string().optional(),
-});
-type ConversationTarget = z.infer<typeof ConversationTarget>;
 const ListRequest = z.object({
   action: z.literal("list"),
   afterAgentId: z.string().min(1).max(256).optional(),

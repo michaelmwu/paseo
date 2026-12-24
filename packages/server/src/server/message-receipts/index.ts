@@ -1,3 +1,4 @@
+import { MissingCodexProfile } from "../agent/providers/codex-resume-profile.js";
 import { MessageDeliveryError } from "./outcome.js";
 import { createHash } from "node:crypto";
 import type { Logger } from "pino";
@@ -11,6 +12,7 @@ export { messageReceiptsSchema } from "./receipts-table.js";
 const PRUNE_BATCH_SIZE = 5000;
 
 interface SendMessageInput {
+  requireFailedReceipt?: boolean;
   agentId: string;
   messageId: string;
   request: unknown;
@@ -166,19 +168,35 @@ export class MessageReceipts {
     return { status: "unknown" as const };
   }
 
-  private isDelivered(key: string, fingerprint: string): boolean {
+  private isDelivered(key: string, fingerprint: string, requireFailedReceipt = false): boolean {
     const existing = this.table.get(key);
+    if (!existing && requireFailedReceipt) {
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "Permission recovery requires a failed delivery receipt.",
+      });
+    }
     if (!existing) return false;
     if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
     if (existing.state === "completed") return true;
-    if (existing.state === "not_submitted") return false;
+    if (existing.state === "not_submitted") {
+      if (
+        requireFailedReceipt &&
+        this.table.getMeta("recovery:" + key) !== "choose_codex_permissions"
+      )
+        throw new MessageDeliveryError({
+          outcome: "not_submitted",
+          message: "This receipt did not fail because of a missing Codex profile.",
+        });
+      return false;
+    }
     // A provider may have accepted the message before its receipt was committed.
     throw new Error("agent_request_outcome_unknown");
   }
 
   private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
     const fingerprint = digest(input.request);
-    if (this.isDelivered(key, fingerprint)) return;
+    if (this.isDelivered(key, fingerprint, input.requireFailedReceipt)) return;
     const receipt = { fingerprint, agentId: input.agentId };
     let dispatched = false;
     let outcome: "queued" | void;
@@ -193,7 +211,11 @@ export class MessageReceipts {
         error instanceof MessageDeliveryError &&
         error.deliveryOutcome === "not_submitted"
       ) {
-        this.table.save(key, { ...receipt, state: "not_submitted" });
+        this.table.save(
+          key,
+          { ...receipt, state: "not_submitted" },
+          error instanceof MissingCodexProfile ? "choose_codex_permissions" : undefined,
+        );
       }
       throw error;
     }

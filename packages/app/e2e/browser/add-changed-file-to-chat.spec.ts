@@ -91,10 +91,13 @@ test("keeps a file added from Changes when an earlier send fails", async ({ page
 
     gate.accept();
     await expect(
-      page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
+      page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+        exact: true,
+      }),
     ).toBeVisible();
     await expectFollowUpAttachment(page);
     await expectComposerText(page, "");
+    expect(gate.requestCount()).toBe(1);
   } finally {
     await workspace.cleanup();
   }

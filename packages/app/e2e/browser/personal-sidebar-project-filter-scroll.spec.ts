@@ -74,6 +74,21 @@ async function requireBox(locator: Locator): Promise<{ y: number; height: number
   return box;
 }
 
+async function expectAtTopOfVisibleRows(scroll: Locator, row: Locator): Promise<void> {
+  const heading = scroll.getByRole("button", { name: "Workspaces", exact: true });
+  await expect(async () => {
+    const visibleTop = await heading.evaluate((button) => {
+      let ancestor = button.parentElement;
+      while (ancestor && getComputedStyle(ancestor).position !== "sticky") {
+        ancestor = ancestor.parentElement;
+      }
+      if (!ancestor) throw new Error("Expected the Workspaces header to be sticky");
+      return ancestor.getBoundingClientRect().bottom;
+    });
+    expect(Math.abs((await requireBox(row)).y - visibleTop)).toBeLessThanOrEqual(1);
+  }).toPass({ timeout: 10_000 });
+}
+
 async function expectInsideFlyout(flyout: Locator, row: Locator): Promise<void> {
   const surface = await requireBox(flyout);
   const box = await requireBox(row);
@@ -115,10 +130,7 @@ test("a workspace jump opens its project and scrolls the row into the sidebar", 
     await expect(panel.getByText("Navigation target", { exact: true })).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(header).toHaveAttribute("aria-expanded", "true");
-    await expect(async () => {
-      const row = await requireBox(sidebarRow(page, subject.workspaceId));
-      expect(Math.abs(row.y - (await requireBox(scroll)).y)).toBeLessThanOrEqual(1);
-    }).toPass({ timeout: 10000 });
+    await expectAtTopOfVisibleRows(scroll, sidebarRow(page, subject.workspaceId));
 
     await header.click();
     await expect(header).toHaveAttribute("aria-expanded", "false");
@@ -289,10 +301,7 @@ test("Cmd-K reveals a workspace from a folded offscreen No project group", async
     const row = sidebarRow(page, subject.workspaceId);
     await expect(row).toBeVisible({ timeout: 10_000 });
     await expectNoProjectGroupExpanded(page, true);
-    await expect(async () => {
-      const target = await requireBox(row);
-      expect(Math.abs(target.y - (await requireBox(scroll)).y)).toBeLessThanOrEqual(1);
-    }).toPass({ timeout: 10_000 });
+    await expectAtTopOfVisibleRows(scroll, row);
     const screenshot = testInfo.outputPath("sidebar-jump-no-project.png");
     await scroll.screenshot({ path: screenshot, animations: "disabled" });
     await testInfo.attach("Sidebar jump to a workspace without a project", {

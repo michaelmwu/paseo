@@ -1,3 +1,4 @@
+import { hostInstructionsFixture, INSTRUCTION_ID } from "./host-instructions.fixture.js";
 import {
   Client as McpClientV2,
   InMemoryTransport as InMemoryTransportV2,
@@ -688,11 +689,18 @@ function createConformanceDeps(options?: {
     browserToolsEnabled: true,
     browserToolsBroker,
     callerAgentId: CALLER_AGENT_ID,
+    hostInstructions: hostInstructionsFixture,
     logger: createTestLogger(),
   };
 }
 
 const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
+  list_instruction_targets: {},
+  list_host_activity_summaries: {},
+  send_host_instruction: { serverId: "receiver", agentId: "agent", prompt: "Smoke check" },
+  get_host_instruction_status: { id: INSTRUCTION_ID },
+  cancel_host_instruction: { id: INSTRUCTION_ID },
+  reply_host_instruction: { id: INSTRUCTION_ID, sourceId: "sender", text: "Ready" },
   speak: { text: "Hello world" },
   browser_list_hosts: {},
   browser_list_tabs: {},
@@ -844,6 +852,12 @@ describe("Paseo built-in tool output schema conformance", () => {
       if (name === "rename_workspace") {
         expect(result.structuredContent).toMatchObject({ title: "Renamed WS" });
       }
+      if (name === "list_hosts") {
+        expect(result.structuredContent).toMatchObject({
+          activitySummaryHint: expect.any(String),
+          instructionHint: expect.any(String),
+        });
+      }
       if (name === "browser_list_hosts") {
         expect(result.structuredContent).toMatchObject({
           browserHosts: [
@@ -894,6 +908,18 @@ describe("Paseo built-in tool output schema conformance", () => {
       }
 
       assertOutputSchemaConforms(name, tool!, result.structuredContent);
+    },
+  );
+
+  test.each(["workspace", "unshared", "offline"])(
+    "validates the activity summary response for %s",
+    async (workspaceId) => {
+      const catalog = createPaseoToolCatalog(createConformanceDeps());
+      const name = "list_host_activity_summaries";
+      const tool = catalog.getTool(name)!;
+      const result = await catalog.executeTool(name, { serverId: "receiver", workspaceId });
+      expect(result.isError).not.toBe(true);
+      assertOutputSchemaConforms(name, tool, result.structuredContent);
     },
   );
 

@@ -4517,6 +4517,7 @@ describe("session checkout status handling", () => {
     expect(workspaceGitService.getGitSnapshot).toHaveBeenCalledWith("/tmp/service-worktree", {
       force: true,
       reason: "checkout-status-catchup",
+      resolveSshForgeWeb: true,
     });
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
     expect(checkoutGitMocks.getCheckoutStatus).not.toHaveBeenCalled();
@@ -5474,6 +5475,7 @@ describe("session workspace script handling", () => {
       workspaceGitService,
       workspaceRegistry,
       terminalManager: {
+        getTerminals: vi.fn(() => []),
         subscribeTerminalsChanged: vi.fn(() => () => {}),
         subscribeTerminalWorkspaceContributionChanged: vi.fn(() => () => {}),
       },
