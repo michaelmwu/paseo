@@ -1054,7 +1054,7 @@ test("preserves bypass capability across query restarts triggered by thinking ch
 });
 
 test("plan approval exposes a resume-bypass action and can return to bypassPermissions", async () => {
-  const queryMock = createBaseQueryMock(vi.fn(async () => ({ done: true, value: undefined })));
+  const queryMock = createPendingQueryMock();
   sdkQueryFactory.mockImplementation(() => queryMock);
 
   const session = await createSession();
