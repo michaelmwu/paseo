@@ -1,5 +1,67 @@
 # Personal Linux Paseo v0.22.5-nightly.20261223.4
 
+## Personal Linux refresh · 2026-12-25 JST
+
+Staged only. The highest of 270 upstream SemVer tags is still v0.22.5-nightly.20261223.4 at `a104cda3a9c2cc3885dcc842a060137929333e52`. No tag movement or supersession. Preserve the previous audit, exclusions, and companion pins below. This section takes precedence over earlier artifact paths and verification.
+
+### Ordered carry ledger
+
+1. Start with fork [#134](https://github.com/michaelmwu/paseo/pull/134) `c40dede612d41f67991d69941c0bcfd21e22b546`. It already contains the Linux equivalents of #14578 (#129 plus #133) and #12811 grouped search (#122). No second application.
+2. From common base `6b85c816751c670ac802fc8f1d461030de414bac`, use the **net diff** through `09ed308502cd1ed5fbf2d2d0742af1bb7fce5c7e`, [#13730](https://github.com/getpaseo/paseo/pull/13730) — list attention and connected hosts. Carry `ls --attention`, `ls --all-hosts` and `permit ls --all-hosts`. Keep Linux's existing host actions, per-host credentials, capabilities, relay, drain and write-start semantics when splitting the transport. Do not import old inbox history.
+3. From that same base, use the **net diff** through `f1099fbf8ffc6069f4f8cbf7802d7db3873065ae`, [#14548](https://github.com/getpaseo/paseo/pull/14548) — discover and query trusted plugin reads. Carry `plugin reads`, `plugin read`, `describePluginReads` and `queryPluginRead`. No plugin activation, RPC authority or MCP permission expansion.
+4. Fork [#133](https://github.com/michaelmwu/paseo/pull/133) follow-ups only, after `10e75ab819f6fc540294e798912569c889054da5` through `692cee29ddfb19a61073c1963cac8ca85fdb7a36`. Keep the tagged input serializer and dismissible composer error, scoping the error to the selected host. Preserve No project across fallback, flush immediately typed drafts before handoff, keep empty-chat hints visible and declare existing host tool output shapes. Retain the newer fixture coverage. The older test expected a raw rejection and resubmission after an ambiguous response; test local write rejection, unknown delivery and confirmed non-delivery separately.
+
+```text
+9c65353b72269c07f541171edbe3399b623bbafc Supply terminal enumeration in the workspace script test
+53e62be1852f8ea5b182733604fb349688497238 Match the Chinese schedules guide section order
+7d0671874ad104f3c9f3bb4471c4fbb7040963d1 Derive terminal upgrade fixture versions from the runtime
+fd8d728ea61ef35488479f6acde584fdce5ca485 Match checkout status fixtures to forge URL resolution
+c3cdc6556b67c32604538da7887ff2715a826413 Stub the unbound HTTP address in websocket server tests
+7b680291a97998d228b38c2eb8a92d3c9178ab03 Align startup recovery and terminal list test expectations
+1d04fe57c14f6cd5dd04b2f12b4b5b7fc6b94bef Verify snapshot ownership against serialized storage records
+0b5a1c14ef73f5e18c4855d7dfd476ec252d9737 Verify typed Codex exit during unconfirmed plan start
+259750fbc338ebec4b33e61e4c66de89983dbe96 Declare host instruction tool output schemas
+fcfa5a5d5940a690472fede30f729f9535c8e84c Test Stable preference on installed Nightly builds
+354b9ba625f5e8c5c4f4021f06c6e79a04dbb21b Preserve No project when returning to a capable host
+31e6aa4557a5522c3f2f786afc65343f0bcdc7e2 Keep workspace creation errors scoped to their host
+83cbcf68d8f5e63c861d643adb7252a815756478 Keep mocked Claude queries open during plan approval
+725424695c557002451ecebae0a4b386fd8d4a66 Cover adding a project after switching to an empty host
+4e07a4d106fa0074676208c1119e97efccfbcc0b Consume drafts typed immediately before workspace submission
+dac9595ed86b84eea80c65111e2236699dc805fe Match daemon fixtures to startup recovery and nightly updates
+4fff6fb32f4ab2be7dad88484f0ee1cf11e6382f Keep the empty chat prompt visible above the composer
+a38128a08e0236ba9597e014d81ea603c558c687 Exercise composer queues with a running mock turn
+3a81a1d67f78425a58b72f93b42148a725086042 Inject draft retirement failure for the selected project
+e6808db9844fc756b36648f20f1284328469d939 Align sidebar jump tests below the sticky header
+93904bc61cc4fce7605fd01e12817f0961e83d96 Verify recovery against durable message and workspace identities
+3d82daa37869845557c055e2af8b7bf296488861 Verify follow-up drafts during uncertain delivery
+857cdeba73b6adf6116203d142a77fe27f25e7a3 Verify fullscreen delivery checks and safe retry
+09237a397421bd2dfaa4e5ebf6d761832ab26681 Verify locating uncertain messages across clients
+692cee29ddfb19a61073c1963cac8ca85fdb7a36 Verify hidden messages and uncertain steering safely
+```
+
+Integrated commits: `46cebc323d84d88ceddd78ffaa033fcd5008c3a2` (CLI and lean client), then `a161d53bcae8f8e32d3e1fca88fac709f5074dce` (#133 and fixture integration), source tree `c31ab902535fc086f96254fc257bd8f3c06c8e48`. The following commit is evidence only.
+
+### Current artifacts
+
+Root: `/home/michaelmwu/dev/paseo-personal-v0.22.5-nightly.20261223.4-cli-1225`. Directory hashes use the sorted, repository-relative SHA-256 procedure below.
+
+- `packages/server/dist` — `3338e141aef2ebc3f258f4c3214cfc2d04c8a763799030a48d594cee0c69e971`
+- `packages/cli/dist` — `42957a030104900cc2e1986eedf2c8c8137a580e56b009cb81c06eac936284f8`
+- `packages/app/dist` — `a2f546f9702316fea11f4cb88ef947fbce131bc3ee79ee48bc7aea476510ba46`
+- `packages/client/dist` — `f42397e17c2ea33344715e89d86d6b1d05a7057644d130dc3367c31208e617e2`
+- `package-lock.json` — `7775c55c9cb44ff3485ee12f12d0b1e1ee3a8d520555691e88b13c6a08309496`
+- `scripts/replace-local-patched-daemon.sh` — `37489450d716ea5232cda4f4b73fffff837b3e3dd109fbb932d817e59d2bab89`
+
+### Verification on this composition
+
+- Linux x64, locked npm ci and repository postinstall; daemon, CLI, client, built-ins, audio, Expo browser export and web size check. Workspace typecheck, format and lint.
+- 265 focused Vitest passes: CLI 97, routed client 15, draft/project 32, server 119 (tool outputs, Codex async plans and protected relay), browser virtualizer 2. The standalone terminal-worker upgrade script passed with tsx; Vitest did not register the standalone script as a suite.
+- 13 distinct Chromium cases on the export: host switching and clone menu, returning from an older host, empty-host project creation, local save dismissal, follow-up drafts, ambiguous steering, delivery checks, message location, fullscreen, and original-ID image retry. Initial stale assertions failed; corrected fixtures passed. [Synthetic screenshots](docs/qa-evidence/linux-0225-cli-1225/).
+- CLI help for ls, permit ls, plugin reads and plugin read. The built lean exports described a fixture catalog, refreshed it on query, returned fixture data and refused a mismatched server ID. No real plugin used.
+- Disposable loopback daemon on 127.0.0.1:34707 with Node 22.20.0, relay off. Correct daemon version, reachable, both all-host list commands returned empty arrays. Clean shutdown and temporary profile removal. `./scripts/replace-local-patched-daemon.sh --check --config-listen` passed. No service changes, web deployment, system installation, Mac or Linux Electron packaging. No claim about hosted CI.
+
+## Previous Linux checkpoint · 2026-12-24
+
 Scheduled run `55009b4d-3a6b-4947-818f-8ed5dd55af6f`, 2026-12-24 JST. Linux x64, `personal/linux-v0.22.5-nightly.20261223.4`. Staging only. Keep the running daemon, installs, systemd, web deployment, companion plugins and macOS unchanged.
 
 ## Provenance
