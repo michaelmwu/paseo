@@ -1872,7 +1872,8 @@ for (const action of ["branch-off", "checkout"] as const) {
     });
     const delay = await delayBrowserWorkspaceCreatedResponse(page);
     try {
-      await gotoAppShell(page);
+      await gotoWorkspace(page, routedProject.workspaceId);
+      const backgroundUrl = page.url();
       await waitForSidebarHydration(page);
       await openNewWorkspaceComposer(page, routedProject);
       await selectNewWorkspaceProject(page, project);
@@ -1885,7 +1886,7 @@ for (const action of ["branch-off", "checkout"] as const) {
       await page.getByRole("button", { name: "Create", exact: true }).click();
       await delay.waitForCreateRequest();
       await page.goBack();
-      await expect(page).not.toHaveURL(/\/new(?:\?.*)?$/);
+      await expect(page).toHaveURL(backgroundUrl);
       await startup.fail();
       delay.release();
       await expect(
