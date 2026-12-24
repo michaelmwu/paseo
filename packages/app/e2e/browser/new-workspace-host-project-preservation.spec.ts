@@ -238,7 +238,11 @@ test.describe("New workspace host project preservation", () => {
       });
     const addToHost = page.getByTestId(/^sidebar-project-menu-add-to-host-/);
     await expect(addToHost.locator("svg")).toBeVisible({ timeout: 10000 });
-    await page.screenshot({ path: testInfo.outputPath("add-to-host-menu.png") });
+    await expect.poll(() => addToHost.evaluate(isFullyVisible)).toBe(true);
+    await page.screenshot({
+      path: testInfo.outputPath("add-to-host-menu.png"),
+      mask: [page.getByRole("button", { name: /^Usage:/ })],
+    });
     await addToHost.click();
     await expect(page.getByTestId("add-project-flow-input")).toHaveValue(
       "synthetic-team/context-project",
@@ -296,3 +300,10 @@ test.describe("New workspace host project preservation", () => {
     await expectNewWorkspaceProjectSelected(page, SHARED_PROJECT_NAME);
   });
 });
+
+function isFullyVisible(item: Element): boolean {
+  for (let el: Element | null = item; el; el = el.parentElement) {
+    if (Number(getComputedStyle(el).opacity) < 0.99) return false;
+  }
+  return true;
+}

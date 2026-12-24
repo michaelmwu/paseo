@@ -3,9 +3,18 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { devNull } from "node:os";
+import { beforeEach, expect, it, vi } from "vitest";
 import { capturePrCheckoutState, createPullRequest, getCurrentBranch } from "./checkout-git.js";
 import { createGitHubService } from "../services/github-service.js";
+
+// A user's push.autoSetupRemote can give the untracked fixture an upstream.
+beforeEach(() => {
+  vi.stubEnv("GIT_CONFIG_GLOBAL", devNull);
+  return () => {
+    vi.unstubAllEnvs();
+  };
+});
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
@@ -202,7 +211,7 @@ it("rejects PR preparation while an interactive rebase is paused at an edit", as
     writeFileSync(join(repo, "two.txt"), "two\n");
     git(repo, "add", ".");
     git(repo, "commit", "-m", "Second change");
-    git(repo, "-c", "sequence.editor=sed -i '1s/^pick /edit /'", "rebase", "-i", "main");
+    git(repo, "-c", "sequence.editor=sed -i.bak '1s/^pick /edit /'", "rebase", "-i", "main");
     expect(await getCurrentBranch(repo)).toBe("feature");
     expect(git(repo, "rev-parse", "HEAD")).not.toBe(git(repo, "rev-parse", "feature"));
     await expect(capturePrCheckoutState(repo, "main")).rejects.toThrow(
