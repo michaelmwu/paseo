@@ -1,4 +1,5 @@
 import { withDirectoryPlugin } from "../support/helpers/plugin-timeline";
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test as baseTest } from "../support/fixtures";
 import {
@@ -295,7 +296,7 @@ async function submitMessageThatWillBeRejected(page: Page, prompt: string): Prom
 
 async function expectRejectedSubmissionRestored(
   page: Page,
-  input: { prompt: string; errorMessage: string; preservesActiveTurn?: boolean },
+  input: { prompt: string; errorMessage: string },
 ): Promise<void> {
   await expect(page.getByRole("alert").filter({ hasText: input.errorMessage })).toBeVisible({
     timeout: 30_000,
@@ -303,10 +304,6 @@ async function expectRejectedSubmissionRestored(
   await expectComposerText(page, input.prompt);
   await expectComposerEditable(page);
   await expectAttachmentPill(page, "composer-image-attachment-pill");
-  if (input.preservesActiveTurn) {
-    await expect(page.getByTestId("turn-working-indicator")).toBeVisible();
-    return;
-  }
   await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
   await expect(page.getByTestId("turn-working-indicator")).toHaveCount(0);
 }
@@ -1346,15 +1343,27 @@ test.describe("Agent message submission", () => {
         return () => {};
       }`,
       run: async () => {
+        await openAgentRoute(page, rejectionScenario.agent);
+        await approveClientPluginsInUi(page, ["hide-submitted-message"]);
+        await expectWorkspaceTabVisible(page, rejectionScenario.agent.agentId);
         await submitMessageThatWillBeRejected(page, prompt);
-        await expectRejectedSubmissionRestored(page, { prompt, ...rejectionScenario });
+        await expect(
+          page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+            exact: true,
+          }),
+        ).toBeVisible();
         await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
         await page.getByRole("button", { name: "Find message", exact: true }).click();
         await expect(
-          page.getByRole("alert").filter({ hasText: "Delivery is still unconfirmed" }),
+          page.getByText(
+            "Could not find this message in the available history. Delivery is still unconfirmed.",
+            {
+              exact: true,
+            },
+          ),
         ).toBeVisible();
         await expect(page.getByTestId("user-message-highlight")).toHaveCount(0);
-        await expectComposerText(page, prompt);
+        await expectComposerText(page, "");
       },
     });
   });
@@ -1443,7 +1452,7 @@ test.describe("Agent message submission", () => {
     }
   });
 
-  test("restores an ambiguous Steer failure without retrying or interrupting", async ({
+  test("retains an ambiguous Steer submission without retrying or interrupting", async ({
     page,
   }, testInfo) => {
     test.setTimeout(120_000);
@@ -1464,12 +1473,16 @@ test.describe("Agent message submission", () => {
       const cancelsBefore = gate.getClientRequestCount("cancel_agent_request");
 
       await submitMessageThatWillBeRejected(page, prompt);
-      await expectRejectedSubmissionRestored(page, {
-        prompt,
-        errorMessage: "Requested mock steer transport failure",
-        preservesActiveTurn: true,
-      });
-      await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
+      await expect(
+        page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expectAgentReadyToInterrupt(page);
+      await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(
+        0,
+      );
+      await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(1);
 
       expect(gate.getClientRequestCount("send_agent_message_request")).toBe(sendsBefore + 1);
       expect(gate.getClientRequestCount("cancel_agent_request")).toBe(cancelsBefore);
