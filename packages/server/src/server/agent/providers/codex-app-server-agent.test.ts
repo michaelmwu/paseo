@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { CodexAppServerExitError } from "./codex/app-server-transport.js";
 import { CodexInstructionSnapshot } from "./codex/instruction-snapshot.js";
 
 import type {
@@ -8127,7 +8128,7 @@ process.stdin.on("data", (chunk) => {
             signal: new AbortController().signal,
           },
         }),
-      ).rejects.toThrow(/Codex app-server exited/);
+      ).rejects.toThrow(CodexAppServerExitError);
 
       await appServer.waitForRequest("turn/start");
       appServer.disconnect();

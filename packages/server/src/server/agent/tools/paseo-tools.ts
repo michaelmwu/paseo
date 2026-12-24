@@ -1,4 +1,9 @@
+import { HostInstructionOutboxStatusSchema } from "../../host-instructions/outbox.js";
 import type { HostInstructionsRuntime } from "../../host-instructions/runtime.js";
+import {
+  HostInstructionTargetsSchema,
+  HostActivitySummariesSchema,
+} from "../../host-instructions/tool-output-schemas.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
 import { registerPluginTools } from "./plugin-tools.js";
@@ -172,7 +177,10 @@ export interface PaseoToolHostDependencies {
   agentSubscriptions?: () => AgentSubscriptions;
   serverId?: string;
   hosts?: () => ToolHosts;
-  hostInstructions?: HostInstructionsRuntime;
+  hostInstructions?: Pick<
+    HostInstructionsRuntime,
+    "listDestinations" | "listActivitySummaries" | "submit" | "reply"
+  > & { outbox: Pick<HostInstructionsRuntime["outbox"], "status" | "cancel"> };
   agentManager: AgentManager;
   agentStorage: AgentStorage;
   terminalManager?: TerminalManager | null;
@@ -1700,6 +1708,7 @@ function createToolCatalog(
         title: "List instruction targets",
         description:
           "List conversations on hosts that have granted this daemon permission to send instructions. Pass a returned nextPages entry as input to continue listing that host. For separately granted read-only status, use list_host_activity_summaries.",
+        outputSchema: HostInstructionTargetsSchema,
         inputSchema: {
           serverId: z.string().min(1).max(256).optional().describe("Limit results to this host."),
           afterAgentId: z
@@ -1721,6 +1730,7 @@ function createToolCatalog(
         title: "List host activity summaries",
         description:
           "Discover separately granted read-only activity summaries, or read changed agent status for one receiver and workspace. Continue with nextCursor, or use the final checkpoint as since on the next poll. Unknown coverage means no page was available.",
+        outputSchema: HostActivitySummariesSchema,
         inputSchema: {
           serverId: z.string().min(1).max(256).optional(),
           workspaceId: z.string().min(1).max(256).optional(),
@@ -1752,6 +1762,7 @@ function createToolCatalog(
         title: "Send host instruction",
         description:
           "Send a queued instruction to a granted conversation. The receiving host may require approval.",
+        outputSchema: HostInstructionOutboxStatusSchema,
         inputSchema: {
           serverId: z.string().min(1),
           agentId: z.string().min(1),
@@ -1778,6 +1789,7 @@ function createToolCatalog(
         title: "Get host instruction status",
         description:
           "Check whether a previously submitted host instruction was approved and delivered.",
+        outputSchema: HostInstructionOutboxStatusSchema,
         inputSchema: { id: z.uuid() },
       },
       async ({ id }) => ({
@@ -1791,6 +1803,7 @@ function createToolCatalog(
         title: "Cancel host instruction",
         description:
           "Cancel an instruction that has not started. Cancellation may be pending while the receiving host is offline.",
+        outputSchema: HostInstructionOutboxStatusSchema,
         inputSchema: { id: z.uuid() },
       },
       async ({ id }) => ({
@@ -1805,6 +1818,7 @@ function createToolCatalog(
           title: "Reply to host instruction",
           description:
             "Send an explicit text reply from this conversation to the source of its running host instruction.",
+          outputSchema: { id: z.uuid() },
           inputSchema: {
             id: z.uuid(),
             sourceId: z.string().min(1).max(256),
@@ -1834,7 +1848,11 @@ function createToolCatalog(
       title: "List hosts",
       description: "Discover this host and registered destination hosts for fleet tools.",
       inputSchema: {},
-      outputSchema: HostDirectorySchema.shape,
+      outputSchema: {
+        ...HostDirectorySchema.shape,
+        activitySummaryHint: z.string().optional(),
+        instructionHint: z.string().optional(),
+      },
     },
     async () => ({
       content: [],

@@ -51,6 +51,8 @@ interface NewWorkspaceProjectPickerInput {
 
 interface NewWorkspaceProjectPickerState {
   choice: NewWorkspaceProjectChoice;
+  /** The draft opted out of a project even when the current host needs a fallback. */
+  prefersNoProject: boolean;
   /** The chosen project, or null when the choice is not a project. */
   selectedProject: HostProjectListItem | null;
   selectedSourceDirectory: string | null;
@@ -76,19 +78,6 @@ function computeProjectOptionData(
   });
   const options = noProjectOption ? [noProjectOption, ...projectOptions] : projectOptions;
   return { options, projectByOptionId };
-}
-
-/**
- * Before the user picks, a workspace starts with no project when the route asks for it or the host
- * has no project to offer. Otherwise the project default stands.
- */
-function startsWithNoProject(input: {
-  noProject: NoProjectInput;
-  selectableProjectCount: number;
-}): boolean {
-  const { noProject } = input;
-  if (noProject.requested) return true;
-  return noProject.projectsLoaded && input.selectableProjectCount === 0;
 }
 
 function resolveWorkspaceIdFromProjectWorkspaceKey(input: {
@@ -204,11 +193,12 @@ export function useNewWorkspaceProjectPicker({
 
   const activeSelection = reconcileProjectSelection(projectSelection, selectionContext);
   const resolvedProject = resolveProjectSelection(activeSelection, selectionContext);
+  const userSelectedProject = activeSelection.source === "manual";
+  const prefersNoProject = pickedNoProject || (!userSelectedProject && noProject.requested);
   const isNoProject =
     noProject.supported &&
-    (pickedNoProject ||
-      (activeSelection.source !== "manual" &&
-        startsWithNoProject({ noProject, selectableProjectCount: selectableProjects.length })));
+    (prefersNoProject ||
+      (!userSelectedProject && noProject.projectsLoaded && selectableProjects.length === 0));
   const choice = useMemo<NewWorkspaceProjectChoice>(() => {
     if (isNoProject) return { kind: "no-project" };
     if (resolvedProject) return { kind: "project", project: resolvedProject };
@@ -262,6 +252,7 @@ export function useNewWorkspaceProjectPicker({
 
   return {
     choice,
+    prefersNoProject,
     selectedProject,
     selectedSourceDirectory: selectedProject
       ? getHostProjectSourceDirectory(selectedProject, selectedServerId)

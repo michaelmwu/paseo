@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isNightlyVersion } from "@getpaseo/protocol/release-track";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { readDaemonInstance, stopDaemonInstance } from "../daemon-instance.js";
@@ -559,11 +560,13 @@ describe("terminals across daemon restarts", { timeout: 240_000 }, () => {
     // version, `install -g` does nothing, and anything else fails so real npm never runs.
     const fakeBin = createTempDirSync("tw-npm-", { cleanup: "manual" });
     extraDirs.push(fakeBin);
+    const version = resolveDaemonVersion(import.meta.url);
+    const updateSpec = isNightlyVersion(version) ? "@getpaseo/cli@nightly" : "@getpaseo/cli@latest";
     const listing = JSON.stringify({
       path: path.join(fakeBin, "global"),
       dependencies: {
         "@getpaseo/cli": {
-          version: resolveDaemonVersion(import.meta.url),
+          version,
           path: SERVER_ROOT,
         },
       },
@@ -575,7 +578,7 @@ describe("terminals across daemon restarts", { timeout: 240_000 }, () => {
 const has = (...tokens) => tokens.every((token) => args.includes(token));
 if (has("-g", "ls", "@getpaseo/cli", "--json", "--depth=0", "--long")) {
   process.stdout.write(${JSON.stringify(listing)} + "\\n");
-} else if (args[0] === "install" && has("-g", "@getpaseo/cli@latest")) {
+} else if (args[0] === "install" && has("-g", ${JSON.stringify(updateSpec)})) {
   // The installed version is already the running one: nothing to do.
 } else {
   process.stderr.write("unexpected npm call: " + args.join(" ") + "\\n");
@@ -594,7 +597,7 @@ if (has("-g", "ls", "@getpaseo/cli", "--json", "--depth=0", "--long")) {
     const daemonPid = await daemonWorkerPid(client);
 
     const update = await client.updateDaemon();
-    expect(update).toMatchObject({ success: true });
+    expect(update, update.error ?? undefined).toMatchObject({ success: true });
     await client.close();
     client = await waitForReplacement(harness, daemonPid);
     await expectKept(client, terminal, "MARKER-UPDATE", "update");
