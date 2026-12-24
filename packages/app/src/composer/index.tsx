@@ -752,6 +752,8 @@ interface ComposerProps {
   /** When true, waits for pasted forge links to resolve before enabling submit. */
   waitForForgeAutoAttachOnSubmit?: boolean;
   submitBehavior?: "clear" | "preserve-and-lock";
+  /** The pending prompt already owns the submitted content in the timeline. */
+  hideDraftWhileSubmitting?: boolean;
   /** When true, blurs the input immediately when submitting. */
   blurOnSubmit?: boolean;
   textSource: ComposerTextSource;
@@ -809,6 +811,7 @@ interface ComposerProps {
 }
 
 const StableMessageInput = memo(MessageInput);
+const hiddenDraftText: TextReplacement = { kind: "initial", key: "pending-draft", text: "" };
 
 interface ComposerAutocompleteHandle {
   onKeyPress: (event: ComposerKeyPressEvent) => boolean;
@@ -1093,6 +1096,7 @@ function ComposerContentImpl({
   isSubmitBlocked = false,
   waitForForgeAutoAttachOnSubmit = false,
   submitBehavior = "clear",
+  hideDraftWhileSubmitting = false,
   blurOnSubmit = false,
   textSource,
   onChangeText,
@@ -1352,6 +1356,7 @@ function ComposerContentImpl({
     ? installedPluginClientSlashCommands
     : NO_PLUGIN_CLIENT_SLASH_COMMANDS;
   const isComposerLocked = resolveIsComposerLocked(submitBehavior, isSubmitLoading);
+  const hideSubmittedDraft = hideDraftWhileSubmitting && isComposerLocked;
   // Re-renders only when the draft gains or loses a `/` that could be a command.
   const draftHasCommandCandidate = useSyncExternalStore(
     textSource.subscribe,
@@ -2466,35 +2471,35 @@ function ComposerContentImpl({
     [isFullscreen],
   );
 
-  const attachmentTray = useMemo(
-    () =>
-      renderAttachmentTray({
-        serverId,
-        selectedAttachments,
-        pendingFiles,
-        isComposerLocked,
-        handleOpenAttachment,
-        handleRemoveAttachment,
-        labels: {
-          openImage: t("composer.attachments.openImage"),
-          removeImage: t("composer.attachments.removeImage"),
-          removeFile: t("composer.attachments.removeFile"),
-          openGithub: (kind: string, numberLabel: string) =>
-            t("composer.attachments.openGithub", { kind, number: numberLabel }),
-          removeGithub: (kind: string, numberLabel: string) =>
-            t("composer.attachments.removeGithub", { kind, number: numberLabel }),
-        },
-      }),
-    [
-      handleOpenAttachment,
-      handleRemoveAttachment,
-      isComposerLocked,
+  const attachmentTray = useMemo(() => {
+    if (hideSubmittedDraft) return null;
+    return renderAttachmentTray({
       serverId,
       selectedAttachments,
       pendingFiles,
-      t,
-    ],
-  );
+      isComposerLocked,
+      handleOpenAttachment,
+      handleRemoveAttachment,
+      labels: {
+        openImage: t("composer.attachments.openImage"),
+        removeImage: t("composer.attachments.removeImage"),
+        removeFile: t("composer.attachments.removeFile"),
+        openGithub: (kind: string, numberLabel: string) =>
+          t("composer.attachments.openGithub", { kind, number: numberLabel }),
+        removeGithub: (kind: string, numberLabel: string) =>
+          t("composer.attachments.removeGithub", { kind, number: numberLabel }),
+      },
+    });
+  }, [
+    handleOpenAttachment,
+    handleRemoveAttachment,
+    hideSubmittedDraft,
+    isComposerLocked,
+    serverId,
+    selectedAttachments,
+    pendingFiles,
+    t,
+  ]);
 
   const revealOutboxMessage = useCallback(
     async (id: string) => {
@@ -2686,10 +2691,11 @@ function ComposerContentImpl({
   const messageInputNode = (
     <RenderProfile id="MessageInput">
       <StableMessageInput
+        key={hideSubmittedDraft ? "pending-draft" : "editable-draft"}
         ref={messageInputRef}
         editingSession={editingSession}
         submissionError={sendErrorNode}
-        value={textSource.getSnapshot()}
+        value={hideSubmittedDraft ? "" : textSource.getSnapshot()}
         onChangeText={setUserInput}
         onSubmit={handleSubmit}
         hasExternalContent={hasExternalContent}
@@ -2700,7 +2706,7 @@ function ComposerContentImpl({
         isSubmitDisabled={isSubmitDisabled}
         isSubmitLoading={isSubmitLoadingVisible}
         preserveTextOnSubmit={submitBehavior === "preserve-and-lock"}
-        attachments={selectedAttachments}
+        attachments={hideSubmittedDraft ? [] : selectedAttachments}
         cwd={cwd}
         attachmentMenuItems={attachmentMenuItems}
         onAttachButtonRef={handleAttachButtonRef}
@@ -2731,7 +2737,7 @@ function ComposerContentImpl({
         attachmentSlot={attachmentTray}
         inputMode={inputMode}
         readOnly={readOnly}
-        textReplacement={textReplacement}
+        textReplacement={hideSubmittedDraft ? hiddenDraftText : textReplacement}
         submitLabel={submitLabel}
         tokenize={tokenize}
       />
