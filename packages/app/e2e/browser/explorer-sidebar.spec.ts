@@ -1054,6 +1054,7 @@ test.describe("explorer pane tab placement", () => {
     await seedCorruptedWorkspaceLayout(page, workspace.workspaceId);
     await page.reload();
     await expectNewLauncher(page);
+    await expect(page.getByTestId("workspace-explorer-sidebar")).toHaveCount(0);
     await gotoWorkspace(page, otherWorkspace.workspaceId);
     await expect(draftTabChip(page)).toHaveCount(1);
   });
