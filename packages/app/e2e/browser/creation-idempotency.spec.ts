@@ -212,20 +212,28 @@ test("an uncertain background agent cannot lose its identity through a terminal 
     ).toHaveLength(0);
     await startup.release();
     await expectWorkspaceOpensWithTerminalTab(page);
-    await creation.returnToWorkspaceForm();
-    await selectLaunchOption(page, "chat");
-    await creation.submitPrompt("Reconcile the original uncertain start", "Create");
-    await creation.expectPromptVisible("Reconcile the original uncertain start");
+    const workspace = created[0]!;
+    await expect(page).toHaveURL(new RegExp(workspace.id));
     expect(
-      (await client.fetchAgents()).entries.filter(
-        (entry) => entry.agent.workspaceId === created[0]!.id,
-      ),
+      (
+        await client.listTerminals(workspace.workspaceDirectory, undefined, {
+          workspaceId: workspace.id,
+        })
+      ).terminals,
     ).toHaveLength(1);
+    const originalAgents = async () =>
+      (await client.fetchAgents()).entries.filter(
+        (entry) => entry.agent.workspaceId === workspace.id,
+      );
+    await expect.poll(originalAgents).toHaveLength(1);
+    const [original] = await originalAgents();
+    await openAgentRoute(page, { workspaceId: workspace.id, agentId: original!.agent.id });
+    await creation.expectPromptVisible("Reconcile the original uncertain start");
     expect(
       (await client.fetchWorkspaces()).entries
         .filter((entry) => !before.has(entry.id))
         .map((entry) => entry.id),
-    ).toEqual([created[0]!.id]);
+    ).toEqual([workspace.id]);
   } finally {
     delay.release();
     await startup.release();

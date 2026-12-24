@@ -1629,7 +1629,9 @@ test.describe("Agent message submission", () => {
     await replaySteeredSleepTurnInBrowser(page, testInfo, "codex");
   });
 
-  test("restores the draft when queueing loses the connection", async ({ page }, testInfo) => {
+  test("keeps the original queued submission when the connection drops", async ({
+    page,
+  }, testInfo) => {
     test.setTimeout(120_000);
     const gate = await gateNextAgentMessage(page);
     const agent = await startRunningMockAgent(page, {
@@ -1637,13 +1639,29 @@ test.describe("Agent message submission", () => {
       model: "one-minute-stream",
       prompt: "Keep the agent running while a message queues.",
     });
-    const prompt = "Keep this draft if queueing fails.";
+    const prompt = "Keep this message if queueing loses the connection.";
     try {
       await fillComposerDraft(page, prompt);
       await sendDraftToQueue(page);
-      await gate.waitForRequest();
+      const request = await gate.waitForRequest();
+      expect(request).toMatchObject({ text: prompt, activeTurnBehavior: "queue" });
+      expect(request.messageId).toBeTruthy();
+      const storageKey =
+        "paseo-message-outbox-item-v1:" + encodeURIComponent(String(request.messageId));
+      const saved = () =>
+        page.evaluate((key) => {
+          const value = localStorage.getItem(key);
+          return value === null ? null : JSON.parse(value);
+        }, storageKey);
       await gate.disconnect();
-      await expectFailedSubmissionRestored(page, prompt);
+      await expect.poll(saved).toMatchObject({
+        id: request.messageId,
+        text: prompt,
+        status: "needs_review",
+      });
+      await expectComposerText(page, "");
+      await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
+      expect(gate.requestCount()).toBe(1);
     } finally {
       await agent.cleanup();
     }
