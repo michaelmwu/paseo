@@ -15,8 +15,8 @@ export interface AgentWithOpenTurn extends MockAgentWorkspace {
 }
 
 /**
- * A mock agent whose first turn stays open on a plan approval. The turn ends when the test
- * answers it, so nothing here depends on how long a stream runs.
+ * A mock agent with a running turn and no pending permission. The test explicitly finishes
+ * the turn through the mock provider so queue coverage does not depend on stream timing.
  */
 export async function seedAgentWithOpenTurn(input: {
   repoPrefix: string;
@@ -24,16 +24,24 @@ export async function seedAgentWithOpenTurn(input: {
 }): Promise<AgentWithOpenTurn> {
   const agent = await seedMockAgentWorkspace({
     ...input,
-    initialPrompt: "Emit synthetic plan approval.",
+    initialPrompt: "Hold the synthetic queue test turn.",
   });
-  await agent.client.waitForFinish(agent.agentId, 30_000);
+  try {
+    await agent.client.waitForAgentUpsert(
+      agent.agentId,
+      (snapshot) => snapshot.status === "running",
+      15_000,
+    );
+  } catch (error) {
+    await agent.cleanup();
+    throw error;
+  }
   return {
     ...agent,
     async finishTurn() {
-      const fetched = await agent.client.fetchAgent({ agentId: agent.agentId });
-      const request = fetched?.agent.pendingPermissions[0];
-      if (!request) throw new Error("The agent has no open turn to finish");
-      await agent.client.respondToPermission(agent.agentId, request.id, { behavior: "allow" });
+      await agent.client.sendAgentMessage(agent.agentId, "Finish the synthetic queue test turn.", {
+        activeTurnBehavior: "steer",
+      });
     },
   };
 }
