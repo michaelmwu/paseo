@@ -131,6 +131,9 @@ test.describe("Starting a workspace with no project", () => {
       await test.step("Switching from No project to the older host selects its project", async () => {
         await selectNewWorkspaceHost(page, "This host");
         await expectNewWorkspaceWithNoProject(page);
+        await expect(
+          page.getByText("Update the host to start a workspace with no project."),
+        ).toHaveCount(0);
         await selectNewWorkspaceHost(page, "Older host");
         await expectNewWorkspaceProject(page, seeded.projectDisplayName);
         const options = await openProjectPicker(page);

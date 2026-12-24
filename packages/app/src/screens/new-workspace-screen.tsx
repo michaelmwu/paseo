@@ -1246,6 +1246,18 @@ function UnavailableWorkspaceProject({
   );
 }
 
+interface WorkspaceCreationError {
+  serverId: string;
+  message: string;
+}
+
+function creationErrorForHost(
+  error: WorkspaceCreationError | null,
+  serverId: string,
+): string | null {
+  return error?.serverId === serverId ? error.message : null;
+}
+
 function NewWorkspaceScreenReady({
   serverId,
   sourceDirectory: sourceDirectoryProp,
@@ -1294,7 +1306,8 @@ function NewWorkspaceScreenReady({
   const [creationIdentity, setCreationIdentity] = useState(() => ({
     worktreeSlug: createNameId(),
   }));
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [creationError, setCreationError] = useState<WorkspaceCreationError | null>(null);
+  const errorMessage = creationErrorForHost(creationError, selectedServerId);
   const [creationResult, setCreationResult] = useState<
     (WorkspaceCreationResult & { retirementOwner?: WorkspaceRetirementOwner }) | { workspace: null }
   >({ workspace: null });
@@ -1894,7 +1907,7 @@ function NewWorkspaceScreenReady({
           clearDraft: (lifecycle) => clearChatDraft(lifecycle, { preserveCreation: true }),
           draftContextScopeKey,
         });
-        setErrorMessage(null);
+        setCreationError(null);
         await workspaceDraftSetups.checkpoint({ draftId });
         await composerState?.persistFormPreferences();
         await updateFormPreferences({ launchTarget });
@@ -1967,7 +1980,7 @@ function NewWorkspaceScreenReady({
       } catch (error) {
         const message = toErrorMessage(error);
         setPendingAction(null);
-        setErrorMessage(message);
+        setCreationError({ serverId: selectedServerId, message });
         if (!isStillOnCreateScreen()) {
           toast.error(message);
         }
@@ -1996,7 +2009,7 @@ function NewWorkspaceScreenReady({
 
   const handleSubmitTerminalLaunch = useCallback(async () => {
     try {
-      setErrorMessage(null);
+      setCreationError(null);
       await updateFormPreferences({ launchTarget });
       setPendingAction("terminal");
       let outcome: SubmitOutcome = "background";
@@ -2088,7 +2101,7 @@ function NewWorkspaceScreenReady({
     } catch (error) {
       const message = toErrorMessage(error);
       setPendingAction(null);
-      setErrorMessage(message);
+      setCreationError({ serverId: selectedServerId, message });
       if (!isStillOnCreateScreen()) {
         toast.error(message);
       }
