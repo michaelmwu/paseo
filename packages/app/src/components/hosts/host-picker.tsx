@@ -71,11 +71,13 @@ const MANAGE_HOSTS_HANG = iconButtonChromeHang("large");
 export interface HostPickerHost {
   serverId: string;
   label: string;
+  hint?: string;
 }
 
 export interface HostPickerOptionProps {
   serverId: string;
   label: string;
+  hint?: string;
   appearance: HostAppearance;
   selected?: boolean;
   active: boolean;
@@ -86,6 +88,7 @@ export interface HostPickerOptionProps {
 export function HostPickerOption({
   serverId,
   label,
+  hint,
   appearance,
   selected,
   active,
@@ -133,7 +136,11 @@ export function HostPickerOption({
               {label}
             </Text>
           </View>
-          <HostConnectionLine serverId={serverId} />
+          {hint ? (
+            <Text style={styles.hostNameMuted}>{hint}</Text>
+          ) : (
+            <HostConnectionLine serverId={serverId} />
+          )}
         </View>
         <View style={styles.hostTrailing}>
           <HostLatencyLabel serverId={serverId} />
@@ -436,6 +443,7 @@ export function HostPicker({
         <HostPickerOption
           serverId={option.id}
           label={option.label}
+          hint={orderedHosts.find((host) => host.serverId === option.id)?.hint}
           appearance={appearance}
           selected={selected}
           active={active}
@@ -450,7 +458,7 @@ export function HostPicker({
       firstActionOptionId,
       hostOptionTestID,
       manageHostsAction,
-      orderedHosts.length,
+      orderedHosts,
     ],
   );
 

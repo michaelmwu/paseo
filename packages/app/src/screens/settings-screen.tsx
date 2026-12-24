@@ -1379,12 +1379,14 @@ function useSettingsBeforeLeaveGuard() {
     };
   }, []);
 
-  useEffect(() => {
-    return registerRouteLeaveGuard({
-      isDirty: () => Boolean(beforeLeaveRef.current?.isDirty()),
-      confirmDiscard: async () => (await beforeLeaveRef.current?.confirmDiscard()) ?? true,
-    });
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      return registerRouteLeaveGuard({
+        isDirty: () => Boolean(beforeLeaveRef.current?.isDirty()),
+        confirmDiscard: async () => (await beforeLeaveRef.current?.confirmDiscard()) ?? true,
+      });
+    }, []),
+  );
 
   usePreventRemove(preventRemove, ({ data }) => {
     const guard = beforeLeaveRef.current;

@@ -122,7 +122,8 @@ export function createHostChannelTransport(
         return origin.isRelayed;
       },
       maxFrameBytes: MAX_HOST_CHANNEL_FRAME_BYTES,
-      send(data) {
+      ownsWriteStart: true,
+      send(data, onWriteStart) {
         if (closed || !routeId)
           throw Object.assign(new Error(`Host ${serverId} is offline`), {
             code: "host_offline",
@@ -131,6 +132,7 @@ export function createHostChannelTransport(
         return origin.sendHostFrame(
           routeId,
           typeof data === "string" || data instanceof Uint8Array ? data : new Uint8Array(data),
+          onWriteStart,
         );
       },
       close: () => close(),

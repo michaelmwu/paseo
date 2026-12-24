@@ -105,6 +105,7 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
         onExitFocusMode={isFocusModeEnabled ? toggleFocusMode : undefined}
         workspace={workspace}
         scripts={scripts}
+        launches={scripts}
         showCreateBrowserTab={showCreateBrowserTab}
         createTerminalDisabled={createTerminalDisabled}
         canReopenClosedTab={canReopenClosedTab}
