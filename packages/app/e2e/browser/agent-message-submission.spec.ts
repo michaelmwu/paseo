@@ -402,10 +402,9 @@ async function queueMessage(page: Page, prompt: string): Promise<void> {
   await sendDraftToQueue(page);
 }
 
-async function expectFailedSubmissionRestored(page: Page, prompt: string): Promise<void> {
-  await expectComposerText(page, prompt);
-  await expectComposerEditable(page);
-  await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
+function readSavedOutboxItem(page: Page, messageId: string) {
+  const key = "paseo-message-outbox-item-v1:" + encodeURIComponent(messageId);
+  return page.evaluate((itemKey) => JSON.parse(localStorage.getItem(itemKey) ?? "null"), key);
 }
 
 async function expectInterruptedTurnOrderAfterReconnect(
@@ -1696,13 +1695,14 @@ test.describe("Agent message submission", () => {
     }
   });
 
-  test("does not accept a failed submission from an unrelated running turn", async ({
+  test("keeps an uncertain submission when an unrelated turn starts", async ({
     page,
     unrelatedRunningScenario,
   }) => {
-    const prompt = "Restore this unsent prompt.";
+    const prompt = "Keep this uncertain prompt.";
     await submitMessageThatWillBeRejected(page, prompt);
-    await unrelatedRunningScenario.gate.waitForRequest();
+    const { messageId } = await unrelatedRunningScenario.gate.waitForRequest();
+    expect(messageId).toBeTruthy();
     await unrelatedRunningScenario.agent.client.sendAgentMessage(
       unrelatedRunningScenario.agent.agentId,
       "Start an unrelated turn.",
@@ -1711,14 +1711,23 @@ test.describe("Agent message submission", () => {
       page.getByTestId("user-message").filter({ hasText: "Start an unrelated turn." }),
     ).toBeVisible();
     await unrelatedRunningScenario.gate.disconnect();
-    await expectFailedSubmissionRestored(page, prompt);
-    const viewMessage = page.getByRole("button", { name: "Find message", exact: true });
-    await viewMessage.click();
-    await expect(page.getByTestId("view-submitted-message-error")).toHaveText(
-      "Could not refresh the conversation. Delivery is still unconfirmed. Reconnect and try finding the message again.",
-    );
-    await expect(page.getByTestId("user-message-highlight")).toHaveCount(0);
-    await expect(viewMessage).toBeEnabled();
+
+    await expect
+      .poll(() => readSavedOutboxItem(page, String(messageId)))
+      .toMatchObject({
+        id: messageId,
+        text: prompt,
+        images: [expect.objectContaining({ id: expect.any(String) })],
+        status: "needs_review",
+      });
+    await expect(
+      page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Find message", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry delivery", exact: true })).toHaveCount(0);
+    expect(unrelatedRunningScenario.gate.requestCount()).toBe(1);
   });
 
   test("keeps a submitted prompt before its response when canonical history arrives", async ({
