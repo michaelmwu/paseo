@@ -1419,9 +1419,12 @@ test.describe("Agent message submission", () => {
       await fillComposerDraft(page, "Keep this follow-up.");
       gate.accept();
       await expect(
-        page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
+        page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+          exact: true,
+        }),
       ).toBeVisible();
       await expectComposerText(page, "Keep this follow-up.");
+      expect(gate.requestCount()).toBe(1);
     } finally {
       await agent.cleanup();
     }
