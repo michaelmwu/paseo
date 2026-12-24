@@ -295,7 +295,7 @@ test("successful empty workspace creation retires its draft identity after a ret
   page,
 }, testInfo) => {
   await creation.openWorkspaceForm("local");
-  const sourceOwnerKey = JSON.stringify([getServerId(), "new-workspace"]);
+  const sourceOwnerKey = JSON.stringify([getServerId(), creation.workspaceDraftKey]);
   await page.evaluate((ownerKey) => {
     const write = Storage.prototype.setItem;
     const warn = console.warn;
