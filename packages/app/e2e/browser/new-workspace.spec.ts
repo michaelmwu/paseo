@@ -285,8 +285,11 @@ test.describe("New workspace flow", () => {
 
       await page.getByTestId("host-picker-trigger").click();
       await page.getByTestId(`new-workspace-host-picker-option-${emptyServerId}`).click();
-      await expect(projectTrigger).toContainText("Choose project");
-      await projectTrigger.click();
+      await expect(projectTrigger).toContainText(path.basename(repo.path));
+      const unavailableProject = page.getByTestId("new-workspace-project-unavailable");
+      await expect(unavailableProject).toContainText("isn’t on Empty host yet");
+      await page.screenshot({ path: test.info().outputPath("empty-host.png") });
+      await unavailableProject.getByRole("button", { name: "Choose another project" }).click();
 
       const addProject = page.getByTestId("new-workspace-project-picker-add-project");
       await expect(addProject).toContainText("Add project");

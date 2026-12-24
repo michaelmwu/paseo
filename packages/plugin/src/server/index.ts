@@ -1,3 +1,4 @@
+export type { PluginInference, InferenceAttempt, InferenceResult } from "./inference.js";
 export type {
   UsageSourceRegistration,
   UsageReport,
