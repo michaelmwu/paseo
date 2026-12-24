@@ -1359,43 +1359,56 @@ test.describe("Agent message submission", () => {
     });
   });
 
-  test("finds a cached failed message offline without losing the draft", async ({
+  test("finds a cached uncertain message offline without losing the saved submission", async ({
     page,
     rejectionScenario,
   }) => {
-    const prompt = "Keep this failed draft while locating it offline.";
+    const prompt = "Keep this saved submission while locating it offline.";
+    await expectWorkspaceTabVisible(page, rejectionScenario.agent.agentId);
     await submitMessageThatWillBeRejected(page, prompt);
-    await expectRejectedSubmissionRestored(page, { prompt, ...rejectionScenario });
+    const status = page.getByText(
+      "Delivery is unconfirmed. Check status before taking another action.",
+      { exact: true },
+    );
+    await expect(status).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
-    await page.getByRole("button", { name: "Find message", exact: true }).click();
-    await expect(page.getByTestId("user-message-highlight")).toContainText(prompt);
-    await expectComposerText(page, prompt);
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    try {
+      await page.getByRole("button", { name: "Find message", exact: true }).click();
+      await expect(page.getByTestId("user-message-highlight")).toContainText(prompt);
+      await expect(status).toBeVisible();
+      await expectComposerText(page, "");
+    } finally {
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    }
   });
 
-  test("keeps a failed message location after a later queued send succeeds", async ({
+  test("keeps an uncertain message location after a later queued send succeeds", async ({
     page,
     rejectionScenario,
   }) => {
-    const failedPrompt = "Locate this earlier rejected message.";
+    const failedPrompt = "Locate this earlier uncertain message.";
     const queuedPrompt = "This later queued message succeeds.";
     await submitMessageThatWillBeRejected(page, failedPrompt);
-    await expectRejectedSubmissionRestored(page, { prompt: failedPrompt, ...rejectionScenario });
-    await rejectionScenario.agent.client.sendAgentMessage(
-      rejectionScenario.agent.agentId,
-      "Keep an unrelated turn active.",
+    const status = page.getByText(
+      "Delivery is unconfirmed. Check status before taking another action.",
+      { exact: true },
     );
-    await expect(
-      page.getByTestId("user-message").filter({ hasText: "Keep an unrelated turn active." }),
-    ).toBeVisible();
-    await queueMessage(page, queuedPrompt);
-    await page.getByRole("button", { name: "Send queued message now" }).click();
+    await expect(status).toBeVisible();
+    // A second client can advance the host queue while this browser retains its uncertain item.
+    const { client, agentId } = rejectionScenario.agent;
+    await client.sendAgentMessage(agentId, "Hold the synthetic queue test turn.");
+    await expectAgentReadyToInterrupt(page);
+    const queued = await client.sendAgentMessage(agentId, queuedPrompt, {
+      activeTurnBehavior: "queue",
+    });
+    expect(queued).toMatchObject({ deliveryStatus: "queued" });
+    await client.sendAgentMessage(agentId, "Finish the synthetic queue test turn.", {
+      activeTurnBehavior: "steer",
+    });
     await expect(
       page.getByTestId("user-message").filter({ hasText: queuedPrompt }),
     ).toHaveAttribute("aria-busy", "false");
-    await expect(
-      page.getByRole("alert").filter({ hasText: rejectionScenario.errorMessage }),
-    ).toBeVisible();
+    await expect(status).toBeVisible();
     await page.getByRole("button", { name: "Find message", exact: true }).click();
     const highlighted = page.getByTestId("user-message-highlight");
     await expect(highlighted).toHaveCount(1);
