@@ -799,7 +799,8 @@ function seedDiscoveryFixture(): {
     cwd: wsAlphaDir,
     workspaceId: "wks_alpha",
     title: "Zeta91 Lead",
-    lastStatus: "running",
+    // Persist its post-recovery status so daemon startup leaves the sort timestamp intact.
+    lastStatus: "closed",
     updatedAt: "2026-06-01T10:00:00.000Z",
     lastActivityAt: "2026-06-01T10:00:00.000Z",
   });
