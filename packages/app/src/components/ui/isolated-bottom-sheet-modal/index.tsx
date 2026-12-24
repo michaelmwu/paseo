@@ -34,6 +34,7 @@ import { SheetBackdrop } from "./sheet-backdrop";
 // open index and never reports it, and the visibility tracker only holds Android Back once it has
 // heard that index. The preset sets both, so a caller's own value for either cannot undo it.
 const NO_MOTION = { animateOnMount: true, animationConfigs: { duration: 0 } } as const;
+const ALWAYS_CAN_CLOSE = () => true;
 
 type GorhomBottomSheetModalMethods = ElementRef<typeof GorhomBottomSheetModal>;
 
@@ -229,6 +230,7 @@ export function useIsolatedBottomSheetVisibility({
   onClose,
   onBack,
   handlesBack = true,
+  canClose = ALWAYS_CAN_CLOSE,
 }: {
   visible: boolean;
   isEnabled?: boolean;
@@ -237,11 +239,15 @@ export function useIsolatedBottomSheetVisibility({
   onClose: () => void;
   /** Offered Android Back before it closes the sheet; returns true when it handled the press. */
   onBack?: () => boolean;
+  /** Return false to prevent user-driven dismissal while the owner has a pending operation. */
+  canClose?: () => boolean;
 }) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
+  const canCloseRef = useRef(canClose);
+  canCloseRef.current = canClose;
 
   const tracker = useMemo(
     () =>
@@ -249,6 +255,7 @@ export function useIsolatedBottomSheetVisibility({
         onClose: () => onCloseRef.current(),
         backPress: systemBackPress,
         onBack: () => onBackRef.current?.() ?? false,
+        canClose: () => canCloseRef.current(),
       }),
     [],
   );

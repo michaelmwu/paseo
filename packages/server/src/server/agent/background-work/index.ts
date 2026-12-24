@@ -12,6 +12,7 @@ export interface AgentBackgroundWorkInput {
 
 export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
   startedAt: string;
+  changeRequestUrl?: string;
   stopToken?: string;
 }
 
@@ -25,6 +26,7 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
   kind: string;
   description: string | null;
   startedAt: string;
+  changeRequestUrl?: string;
   countsAsRunning?: boolean;
   stop: () => Promise<void>;
 }
@@ -101,6 +103,7 @@ export class AgentBackgroundWorkStore {
       kind,
       description,
       startedAt,
+      changeRequestUrl,
       countsAsRunning = true,
       stop,
     } = input;
@@ -112,6 +115,7 @@ export class AgentBackgroundWorkStore {
       kind,
       description,
       startedAt,
+      ...(changeRequestUrl ? { changeRequestUrl } : {}),
       canStop: true,
       stopToken: previous?.item.stopToken ?? randomUUID(),
     };
@@ -192,6 +196,7 @@ function sameItems(
         item.kind === other.kind &&
         item.description === other.description &&
         item.command === other.command &&
+        item.changeRequestUrl === other.changeRequestUrl &&
         item.canStop === other.canStop &&
         item.stopToken === other.stopToken &&
         item.startedAt === other.startedAt

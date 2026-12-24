@@ -258,7 +258,8 @@ describe("OpenCode v2 session lifecycle", () => {
     const events: AgentStreamEvent[] = [];
     session.subscribe((event) => events.push(event));
     try {
-      await session.startTurn("fast execution");
+      const starting = session.startTurn("fast execution");
+      await expect.poll(() => typeof accept).toBe("function");
       const reads = harness.activeReads;
       harness.push({ id: "reconnect", created: 3, type: "server.connected", data: {} });
       await expect.poll(() => harness.activeReads).toBeGreaterThan(reads);
@@ -266,6 +267,7 @@ describe("OpenCode v2 session lifecycle", () => {
       harness.startExecution();
       harness.finishExecution();
       accept();
+      await starting;
       await expect.poll(() => terminalEvents(events)).toHaveLength(1);
       expect(terminalEvents(events)[0]).toMatchObject({ type: "turn_completed" });
     } finally {
@@ -1211,11 +1213,13 @@ describe("OpenCode v2 session lifecycle", () => {
     });
     const session = await client.createSession({ provider: "opencode", cwd: "/tmp/project" });
     try {
-      await session.startTurn("first");
+      const starting = session.startTurn("first");
+      await expect.poll(() => typeof accept).toBe("function");
       const stopping = session.interrupt();
       await Promise.resolve();
       expect(interruptions).toBe(0);
       accept();
+      await starting;
       await stopping;
       expect(interruptions).toBe(1);
     } finally {
