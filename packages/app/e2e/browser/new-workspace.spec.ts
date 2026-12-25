@@ -284,8 +284,10 @@ test.describe("New workspace flow", () => {
 
       await page.getByTestId("host-picker-trigger").click();
       await page.getByTestId(`new-workspace-host-picker-option-${emptyServerId}`).click();
-      await expect(projectTrigger).toContainText("Choose project");
-      await projectTrigger.click();
+      await expect(projectTrigger).toContainText(path.basename(repo.path));
+      const unavailableProject = page.getByTestId("new-workspace-project-unavailable");
+      await expect(unavailableProject).toContainText("isn’t on Empty host yet");
+      await unavailableProject.getByRole("button", { name: "Choose another project" }).click();
 
       const addProject = page.getByTestId("new-workspace-project-picker-add-project");
       await expect(addProject).toContainText("Add project");
@@ -819,7 +821,7 @@ test.describe("New workspace flow", () => {
 
     test("branches off the repository default when the checkout is on a feature branch", async ({
       page,
-    }) => {
+    }, testInfo) => {
       const tempRepo = await createTempGitRepo("ref-default-feature-", {
         withRemote: true,
         branches: ["main", "feature/unrelated"],
@@ -832,6 +834,7 @@ test.describe("New workspace flow", () => {
 
         const openedProject = await openWorktreeComposerForRepo(page, tempRepo.path);
         await expectPickerSelected(page, "main");
+        await page.screenshot({ path: testInfo.outputPath("linux-fresh-default-main.png") });
         const created = await createWorktreeAndRead(page, openedProject);
 
         expect(created.branchInfo.hasAncestor(originHead)).toBe(true);

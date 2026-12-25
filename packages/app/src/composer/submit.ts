@@ -1,6 +1,7 @@
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
+import { ComposerMessageSubmissionError } from "@/composer/submission/error";
 import { i18n } from "@/i18n/i18next";
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
@@ -55,7 +56,7 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   setUserInput: (text: string) => void;
   setAttachments: (attachments: TAttachment[]) => void;
   getDraftRevision: () => number;
-  setSendError: (message: string | null) => void;
+  setSendError: (message: string | null, clientMessageId?: string) => void;
   setIsProcessing: (isProcessing: boolean) => void;
   onSubmitError?: (error: unknown) => void;
   failedToSendMessage?: string;
@@ -103,7 +104,7 @@ export async function submitAgentInput<TAttachment>(
     try {
       const deliver = shouldQueue ? input.queueMessage : input.submitMessage;
       await deliver({ message: trimmedMessage, attachments });
-      if (!shouldClearOnSubmit || input.getDraftRevision() === submittedRevision) {
+      if (shouldClearOnSubmit && input.getDraftRevision() === submittedRevision) {
         input.clearDraft("sent");
       }
       input.setIsProcessing(false);
@@ -115,7 +116,12 @@ export async function submitAgentInput<TAttachment>(
         input.setAttachments(attachments);
       }
       if (!(error instanceof SubmitErrorShownByCaller)) {
-        input.setSendError(describeSendError(error, input.failedToSendMessage));
+        const message = describeSendError(error, input.failedToSendMessage);
+        if (error instanceof ComposerMessageSubmissionError) {
+          input.setSendError(message, error.clientMessageId);
+        } else {
+          input.setSendError(message);
+        }
       }
       input.setIsProcessing(false);
       return "failed";

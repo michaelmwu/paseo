@@ -360,6 +360,7 @@ test("indexes a new agent's prompts only once the agent exists", async ({ page }
     await creation.submitPrompt("Start an agent with an outline.");
     await creation.expectPromptVisible();
 
+    await creation.expectAgentCount(1);
     const agentIds = await creation.agentIds();
     expect(agentIds).toHaveLength(1);
     await promptIndex.waitForRequestFor(agentIds[0]!);

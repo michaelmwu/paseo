@@ -57,12 +57,17 @@ paseo run --output-schema schema.json "extract release notes"
 | --------------------- | -------------------------------------------------------------- |
 | `-a, --all`           | 包含已归档和后台 Agent，并增加 `BACKGROUND` 与 `ARCHIVED` 列。 |
 | `-g, --global`        | 列出所有目录与工作区中的 Agent。                               |
+| `--attention`         | 只列出有待处理请求或未读结果的 Agent。                         |
+| `--all-hosts`         | 查询当前主机和在线已连接主机上的所有目录。                     |
 | `--background`        | 包含后台 Agent 以及后台工作区中的 Agent。                      |
 | `--label <key=value>` | 按精确标签键值对筛选（可重复使用）。                           |
 | `--thinking <id>`     | 按思考选项 ID 筛选。                                           |
 
+JSON 中的 `requiresAttention`、`attentionReason` 和 `attentionTimestamp` 反映守护进程的未读状态。`pendingRequestIds` 列出尚未处理的请求。使用 `--all-hosts` 时，每行包含 `serverId`，不可用的主机会报告到标准错误。
+
 ```bash
 paseo ls
+paseo ls --attention --all-hosts --json
 paseo ls -a -g --json
 paseo ls --background --label team=core
 ```
@@ -520,8 +525,11 @@ paseo access revoke cred_123
 | `paseo permit allow <agent> [req_id]` | 批准请求。`--all` 批准 `<agent>` 的全部待处理请求；`--input <json>` 传入修改后的工具输入参数。                        |
 | `paseo permit deny <agent> [req_id]`  | 拒绝请求。`--all` 拒绝 `<agent>` 的全部待处理请求；`--message <msg>` 提供拒绝原因；`--interrupt` 在拒绝后停止 Agent。 |
 
+使用 `--all-hosts` 可包含在线已连接主机。每行带有 `serverId`，省略请求描述。
+
 ```bash
 paseo permit ls
+paseo permit ls --all-hosts --json
 paseo permit allow abc123 --all
 paseo permit deny abc123 req_456 --message "Do not push directly" --interrupt
 ```
@@ -566,19 +574,21 @@ paseo usage inspect claude:default --json
 :::entry[`paseo plugin <init|ls|logs|install|update|reload|enable|disable|require|unrequire|remove>` — 管理插件 {#paseo-plugin}]
 在 daemon 上脚手架创建并管理受信任、非沙盒运行的插件。`install` 的别名为 `add`。
 
-| 子命令                          | 参数与行为                                                                                                                                                                                                               |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `paseo plugin init <directory>` | 创建可类型检查的本地插件模板。`--id <id>` 设置清单 ID（默认目录名）；`--server-only` 仅生成服务端插件，不包含客户端 UI 和 React 依赖。                                                                                   |
-| `paseo plugin ls [id]`          | 列出已配置插件（或按 ID 查看单个插件），不访问远端源。                                                                                                                                                                   |
-| `paseo plugin logs <id>`        | 显示插件最近的 daemon 侧 stdout 与 stderr 日志。                                                                                                                                                                         |
-| `paseo plugin install <source>` | 别名 `add`。信任并从插件仓库（`owner/slug`）、本地目录（`./plugin`）、Git（`git:owner/repo` 或 URL，可加 `:subdir`）或 `npm:` 安装。`--id <id>` 覆盖运行时 ID；`--ref <ref>` 指定 Git 引用；`--path <path>` 指定子目录。 |
-| `paseo plugin update [id]`      | 检查并应用更新。`--all` 检查所有插件；`--check` 仅展示可用更新；`--yes` 跳过确认直接应用；`--ref <ref>` 应用指定 Git 引用；`--version <version>` 应用指定 npm 版本、标签或范围。                                         |
-| `paseo plugin reload <id>`      | 停止并重启插件，排队等待未完成的插件操作。                                                                                                                                                                               |
-| `paseo plugin enable <id>`      | 启用已禁用的插件。                                                                                                                                                                                                       |
-| `paseo plugin disable <id>`     | 禁用插件，但保留配置。                                                                                                                                                                                                   |
-| `paseo plugin require <id>`     | 将插件标记为 daemon 启动和运行所必需。daemon 停止时传入 `--offline` 可直接编辑本地 `config.json`。                                                                                                                       |
-| `paseo plugin unrequire <id>`   | 取消插件的必需标记。本地 daemon 停止时可传入 `--offline`。                                                                                                                                                               |
-| `paseo plugin remove <id>`      | 从 daemon 移除插件配置。                                                                                                                                                                                                 |
+| 子命令                                                  | 参数与行为                                                                                                                                                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `paseo plugin init <directory>`                         | 创建可类型检查的本地插件模板。`--id <id>` 设置清单 ID（默认目录名）；`--server-only` 仅生成服务端插件，不包含客户端 UI 和 React 依赖。                                                                                   |
+| `paseo plugin ls [id]`                                  | 列出已配置插件（或按 ID 查看单个插件），不访问远端源。                                                                                                                                                                   |
+| `paseo plugin reads <plugin>`                           | 列出指定插件发布的[只读查询](/docs/reference/plugins#plugin-reads)。使用 `--json` 获取 JSON Schema 和服务器 ID。                                                                                                         |
+| `paseo plugin read <plugin> <read-id> --server-id <id>` | 在同一主机上重新检查并执行查询。传入 `--stdin` 从标准输入读取 JSON 对象，默认输入为 `{}`。                                                                                                                               |
+| `paseo plugin logs <id>`                                | 显示插件最近的 daemon 侧 stdout 与 stderr 日志。                                                                                                                                                                         |
+| `paseo plugin install <source>`                         | 别名 `add`。信任并从插件仓库（`owner/slug`）、本地目录（`./plugin`）、Git（`git:owner/repo` 或 URL，可加 `:subdir`）或 `npm:` 安装。`--id <id>` 覆盖运行时 ID；`--ref <ref>` 指定 Git 引用；`--path <path>` 指定子目录。 |
+| `paseo plugin update [id]`                              | 检查并应用更新。`--all` 检查所有插件；`--check` 仅展示可用更新；`--yes` 跳过确认直接应用；`--ref <ref>` 应用指定 Git 引用；`--version <version>` 应用指定 npm 版本、标签或范围。                                         |
+| `paseo plugin reload <id>`                              | 停止并重启插件，排队等待未完成的插件操作。                                                                                                                                                                               |
+| `paseo plugin enable <id>`                              | 启用已禁用的插件。                                                                                                                                                                                                       |
+| `paseo plugin disable <id>`                             | 禁用插件，但保留配置。                                                                                                                                                                                                   |
+| `paseo plugin require <id>`                             | 将插件标记为 daemon 启动和运行所必需。daemon 停止时传入 `--offline` 可直接编辑本地 `config.json`。                                                                                                                       |
+| `paseo plugin unrequire <id>`                           | 取消插件的必需标记。本地 daemon 停止时可传入 `--offline`。                                                                                                                                                               |
+| `paseo plugin remove <id>`                              | 从 daemon 移除插件配置。                                                                                                                                                                                                 |
 
 ```bash
 paseo plugin init ./my-plugin --server-only
