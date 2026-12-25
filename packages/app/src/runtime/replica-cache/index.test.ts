@@ -152,6 +152,7 @@ function agent(id = "agent-1"): Agent {
         updatedAt: "2026-07-18T08:01:00.000Z",
         lastUserMessageAt: "2026-07-18T08:01:00.000Z",
         status: "idle",
+        latestTurnChanges: null,
         capabilities: {
           supportsStreaming: true,
           supportsSessionPersistence: true,
@@ -422,6 +423,37 @@ describe("ReplicaCache", () => {
     expect(restored.workspaces.get(workspace.id)?.forgeWeb).toEqual(forgeWeb);
   });
 
+  it("preserves workspace checkout facts across cache reopen", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const baseline = directory({ workspaces: { generation: "g", afterSeq: 8 } });
+    const project = {
+      projectKey: "remote:github.com/acme/paseo",
+      projectName: "paseo",
+      checkout: {
+        cwd: "/repo/paseo",
+        isGit: true as const,
+        currentBranch: "main",
+        remoteUrl: "https://github.com/acme/paseo.git",
+        worktreeRoot: "/repo/paseo",
+        isPaseoOwnedWorktree: false as const,
+        mainRepoRoot: null,
+      },
+    };
+    const workspace = normalizeWorkspaceDescriptor({
+      ...workspacePayload(),
+      gitRuntime: { remoteUrl: "https://github.com/acme/paseo.git" },
+      project,
+    });
+    baseline.workspaces.set(workspace.id, workspace);
+    commitDirectory(writer, SERVER_ID, baseline);
+    await writer.flush();
+
+    const restored = await createCache(storage).readDirectory(SERVER_ID);
+
+    expect(restored.workspaces.get(workspace.id)?.project).toEqual(project);
+  });
+
   it("preserves a waiting workspace status across cache reopen", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
@@ -450,6 +482,51 @@ describe("ReplicaCache", () => {
     await writer.flush();
     const reader = createCache(storage);
     expect((await reader.readDirectory(SERVER_ID)).workspaces.get(workspace.id)).toEqual(workspace);
+    expect((await reader.readWorkspace(SERVER_ID, workspace.id))?.workspace).toEqual(workspace);
+  });
+
+  it("restores a running launch and directory cursor for a workspace without a project", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const baseline = directory({ workspaces: { generation: "g", afterSeq: 8 } });
+    const workspace = normalizeWorkspaceDescriptor({
+      ...workspacePayload(),
+      projectId: null,
+      projectDisplayName: null,
+      projectRootPath: null,
+      projectKind: null,
+      launches: [
+        {
+          launchName: "dev",
+          lifecycle: "running",
+          active: true,
+          portBase: 42000,
+          portEnd: 42000,
+          portCount: 1,
+          composeProjectName: "paseo-dev",
+          endpoints: [
+            {
+              id: "endpoint-1",
+              port: 42000,
+              hostname: "localhost",
+              protocol: "tcp",
+              proxyUrl: null,
+              health: null,
+            },
+          ],
+          exitCode: null,
+          terminalId: "terminal-1",
+        },
+      ],
+    });
+    baseline.workspaces.set(workspace.id, workspace);
+    commitDirectory(writer, SERVER_ID, baseline);
+    await writer.flush();
+
+    const reader = createCache(storage);
+    const restored = await reader.readDirectory(SERVER_ID);
+    expect(restored.checkpoint).toEqual(baseline.checkpoint);
+    expect(restored.workspaces.get(workspace.id)).toEqual(workspace);
     expect((await reader.readWorkspace(SERVER_ID, workspace.id))?.workspace).toEqual(workspace);
   });
 
@@ -510,11 +587,23 @@ describe("ReplicaCache", () => {
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 1, cursors: checkpoint }),
     ],
     [
-      "before the app received workspaces with no project",
+      "before the cross-tab eviction fix",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 2, cursors: checkpoint }),
+    ],
+    [
+      "before launch persistence and workspaces without a project",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 3, cursors: checkpoint }),
     ],
     [
-      "before asleep agents persisted modes, controls, options, and runtimeInfo",
+      "before asleep agent metadata and personal launch facts shared a checkpoint",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 6, cursors: checkpoint }),
+    ],
+    [
+      "before launches and checkout facts were both cached",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 5, cursors: checkpoint }),
+    ],
+    [
+      "by a version 4 writer",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 4, cursors: checkpoint }),
     ],
   ])(
@@ -522,7 +611,7 @@ describe("ReplicaCache", () => {
     async (_era, legacyPayload) => {
       const storage = new MemoryStorage();
       const writer = createCache(storage);
-      const baseline = directory();
+      const baseline = directory({ workspaces: { generation: "g", afterSeq: 8 } });
       writer.replaceDirectoryBaseline(SERVER_ID, baseline);
       writer.commitTimeline(SERVER_ID, "agent-1", timeline());
       await writer.flush();
@@ -1759,26 +1848,53 @@ it("restores agent metadata for plugins when the directory cache reopens", async
   expect(restored.checkpoint).toEqual(baseline.checkpoint);
 });
 
-it("discards the agent cursor when a pre-metadata agent row is restored", async () => {
+it("restores latest-turn changes and the agent cursor when the directory cache reopens", async () => {
   const storage = new MemoryStorage();
   const writer = createCache(storage);
-  const baseline = directory({
-    agents: { generation: "g", afterSeq: 12 },
-    projects: { generation: "g", afterSeq: 4 },
-  });
+  const latestTurnChanges = {
+    turnId: "turn-1",
+    before: "a".repeat(40),
+    after: "b".repeat(40),
+    checkoutRoot: "/repo/paseo",
+  };
+  const baseline = directory();
+  baseline.agents.set("agent-1", { ...agent(), latestTurnChanges });
+  baseline.agents.set("agent-2", { ...agent("agent-2"), latestTurnChanges: undefined });
   commitDirectory(writer, SERVER_ID, baseline);
   await writer.flush();
 
-  const key = `${SERVER_ID}:agent:agent-1`;
-  const row = storage.rows.get(key)!;
-  const legacyPayload = JSON.parse(row.payload) as { snapshot: Record<string, unknown> };
-  delete legacyPayload.snapshot.metadata;
-  storage.rows.set(key, { ...row, payload: JSON.stringify(legacyPayload) });
-
   const restored = await createCache(storage).readDirectory(SERVER_ID);
-  expect(restored.checkpoint).toEqual({ projects: baseline.checkpoint.projects });
-  expect(restored.agents.size).toBe(0);
+  expect(restored.agents.get("agent-1")?.latestTurnChanges).toEqual(latestTurnChanges);
+  expect(restored.agents.get("agent-2")?.latestTurnChanges).toBeNull();
+  expect(restored.checkpoint).toEqual(baseline.checkpoint);
 });
+
+it.each(["metadata", "latestTurnChanges"])(
+  "discards the agent cursor when a cached agent row lacks %s",
+  async (field) => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const baseline = directory({
+      agents: { generation: "g", afterSeq: 12 },
+      projects: { generation: "g", afterSeq: 4 },
+    });
+    commitDirectory(writer, SERVER_ID, baseline);
+    await writer.flush();
+
+    const key = `${SERVER_ID}:agent:agent-1`;
+    const row = storage.rows.get(key)!;
+    const legacyPayload = JSON.parse(row.payload) as { snapshot: Record<string, unknown> };
+    delete legacyPayload.snapshot[field];
+    storage.rows.set(key, { ...row, payload: JSON.stringify(legacyPayload) });
+
+    const restored = await createCache(storage).readDirectory(SERVER_ID);
+    expect(restored.checkpoint).toEqual({ projects: baseline.checkpoint.projects });
+    expect(restored.agents.size).toBe(0);
+    expect((await createCache(storage).readDirectory(SERVER_ID)).checkpoint).toEqual(
+      restored.checkpoint,
+    );
+  },
+);
 
 it("omits supportsActiveTurnSteering on write while still restoring legacy cached rows containing it", async () => {
   const storage = new MemoryStorage();

@@ -14,6 +14,7 @@ import {
   serializePaseoToolInputParameters,
   serializePaseoToolOutputSchema,
 } from "./paseo-tool-serialization.js";
+import { hostInstructionsFixture } from "./host-instructions.fixture.js";
 
 function createMinimalDeps(
   overrides: Partial<PaseoToolHostDependencies> = {},
@@ -312,10 +313,17 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     }
   });
 
+  test("keeps host instruction tools unavailable without the host instruction runtime", () => {
+    const catalog = createPaseoToolCatalog(createMinimalDeps({ callerAgentId: "agent-1" }));
+    expect(catalog.getTool("list_instruction_targets")).toBeUndefined();
+    expect(catalog.getTool("send_host_instruction")).toBeUndefined();
+  });
+
   test("every built-in tool (including list_hosts and browser tools) declares a serializable outputSchema while plugin tools omit it", () => {
     const catalog = createPaseoToolCatalog(
       createMinimalDeps({
         callerAgentId: "agent-1",
+        hostInstructions: hostInstructionsFixture,
         enableVoiceTools: true,
         browserToolsEnabled: true,
         toolsConfig: {

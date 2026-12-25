@@ -1,3 +1,5 @@
+import { MissingCodexProfile } from "../agent/providers/codex-resume-profile.js";
+import { MessageDeliveryError } from "./outcome.js";
 import { createHash } from "node:crypto";
 import type { Logger } from "pino";
 import type { DaemonDatabase } from "../database/index.js";
@@ -10,6 +12,7 @@ export { messageReceiptsSchema } from "./receipts-table.js";
 const PRUNE_BATCH_SIZE = 5000;
 
 interface SendMessageInput {
+  requireFailedReceipt?: boolean;
   agentId: string;
   messageId: string;
   request: unknown;
@@ -85,7 +88,9 @@ export class MessageReceipts {
   /** The receipt of an agent created under `idempotencyKey` before creation had its own store. */
   async findLegacyAgentCreation(idempotencyKey: string): Promise<LegacyAgentCreation | null> {
     await this.lifecycle.ready();
-    return this.table.get(digest(["create", idempotencyKey]));
+    const receipt = this.table.get(digest(["create", idempotencyKey]));
+    if (!receipt || receipt.state === "not_submitted") return null;
+    return { ...receipt, state: receipt.state };
   }
 
   send(input: SendMessageInput): Promise<void> {
@@ -128,22 +133,92 @@ export class MessageReceipts {
     return result;
   }
 
-  private isDelivered(key: string, fingerprint: string): boolean {
+  async getStatus(input: {
+    agentId: string;
+    messageId: string;
+    request: unknown;
+    queuedFingerprint: () => Promise<string | undefined>;
+  }) {
+    await this.lifecycle.ready();
+    const key = receiptKey(input);
+    const fingerprint = fingerprintRequest(input.request);
+    const inspect = () => {
+      const row = this.table.get(key);
+      if (row && row.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
+      return row;
+    };
+    const first = inspect();
+    if (first?.state === "completed") return { status: "accepted" as const };
+    const queued = await input.queuedFingerprint();
+    if (queued !== undefined) {
+      if (queued !== fingerprint) throw new Error("agent_request_key_conflict");
+      return { status: "accepted" as const };
+    }
+    if (this.pending.has(key)) return { status: "in_flight" as const };
+    const last = inspect();
+    if (last?.state === "completed") return { status: "accepted" as const };
+    if (last?.state === "not_submitted")
+      return {
+        status: "rejected" as const,
+        failure: {
+          outcome: "not_submitted" as const,
+          message: "The message did not reach the provider.",
+        },
+      };
+    return { status: "unknown" as const };
+  }
+
+  private isDelivered(key: string, fingerprint: string, requireFailedReceipt = false): boolean {
     const existing = this.table.get(key);
+    if (!existing && requireFailedReceipt) {
+      throw new MessageDeliveryError({
+        outcome: "not_submitted",
+        message: "Permission recovery requires a failed delivery receipt.",
+      });
+    }
     if (!existing) return false;
     if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
     if (existing.state === "completed") return true;
+    if (existing.state === "not_submitted") {
+      if (
+        requireFailedReceipt &&
+        this.table.getMeta("recovery:" + key) !== "choose_codex_permissions"
+      )
+        throw new MessageDeliveryError({
+          outcome: "not_submitted",
+          message: "This receipt did not fail because of a missing Codex profile.",
+        });
+      return false;
+    }
     // A provider may have accepted the message before its receipt was committed.
     throw new Error("agent_request_outcome_unknown");
   }
 
   private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
     const fingerprint = digest(input.request);
-    if (this.isDelivered(key, fingerprint)) return;
+    if (this.isDelivered(key, fingerprint, input.requireFailedReceipt)) return;
     const receipt = { fingerprint, agentId: input.agentId };
-    const outcome = await input.send(async () =>
-      this.table.save(key, { ...receipt, state: "pending" }),
-    );
+    let dispatched = false;
+    let outcome: "queued" | void;
+    try {
+      outcome = await input.send(async () => {
+        this.table.save(key, { ...receipt, state: "pending" });
+        dispatched = true;
+      });
+    } catch (error) {
+      if (
+        !dispatched &&
+        error instanceof MessageDeliveryError &&
+        error.deliveryOutcome === "not_submitted"
+      ) {
+        this.table.save(
+          key,
+          { ...receipt, state: "not_submitted" },
+          error instanceof MissingCodexProfile ? "choose_codex_permissions" : undefined,
+        );
+      }
+      throw error;
+    }
     if (outcome !== "queued") this.table.save(key, { ...receipt, state: "completed" });
   }
 }
