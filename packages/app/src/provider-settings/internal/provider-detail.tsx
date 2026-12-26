@@ -9,6 +9,9 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { ProviderLoginSheet } from "@/provider-login/provider-login-sheet";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
+import { Button } from "@/components/ui/button";
 import {
   readDetailPresence,
   readShownInstallation,
@@ -192,6 +195,50 @@ interface ProviderDetailProps {
   detail: ProviderDetailState;
 }
 
+function ProviderLoginAction({
+  serverId,
+  entry,
+  state,
+}: {
+  serverId: string;
+  entry: ProviderEntry;
+  state: ProviderInstallationRead["state"];
+}) {
+  const { t } = useTranslation();
+  const [visible, setVisible] = useState(false);
+  const open = useCallback(() => setVisible(true), []);
+  const close = useCallback(() => setVisible(false), []);
+  const supported = useHostFeature(serverId, "providerLogin");
+  if (
+    !supported ||
+    state.status !== "ready" ||
+    !state.installation?.canLogin ||
+    state.installation.inspection?.status !== "installed"
+  )
+    return null;
+  return (
+    <SettingsSection title={t("providerLogin.settingsLabel")}>
+      <SettingsCard>
+        <SettingsRow
+          label={t("providerLogin.settingsLabel")}
+          hint={t("providerLogin.settingsHint")}
+        >
+          <Button variant="outline" onPress={open} testID="provider-login-open-sheet">
+            {t("providerLogin.logIn")}
+          </Button>
+        </SettingsRow>
+      </SettingsCard>
+      <ProviderLoginSheet
+        serverId={serverId}
+        provider={entry.provider}
+        label={entry.label ?? entry.provider}
+        visible={visible}
+        onClose={close}
+      />
+    </SettingsSection>
+  );
+}
+
 function AccountDetail({ serverId, detail }: ProviderDetailProps) {
   const { presence, installation } = detail;
   const instances = useHostFeature(serverId, "providerInstances");
@@ -211,6 +258,7 @@ function AccountDetail({ serverId, detail }: ProviderDetailProps) {
       ) : null}
       {instances && entry.signInCommand ? <SignInCommand command={entry.signInCommand} /> : null}
       <ProviderAuthentication serverId={serverId} entry={entry} />
+      <ProviderLoginAction serverId={serverId} entry={entry} state={installation.state} />
       <ProviderInstallationSection
         state={view.installation}
         updates={installation.updates}

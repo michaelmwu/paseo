@@ -222,6 +222,16 @@ export function isUnreconciledLocalUserMessage(message: UserMessageItem): boolea
   );
 }
 
+export function findSubmittedUserMessage(
+  tail: readonly StreamItem[],
+  head: readonly StreamItem[],
+  clientMessageId: string,
+): UserMessageItem | undefined {
+  const matches = (item: StreamItem): item is UserMessageItem =>
+    item.kind === "user_message" && item.clientMessageId === clientMessageId;
+  return tail.find(matches) ?? head.find(matches);
+}
+
 export function appendSubmittedUserMessage(input: {
   tail: StreamItem[];
   head: StreamItem[];
@@ -236,7 +246,7 @@ export function appendSubmittedUserMessage(input: {
     (item) => item.kind === "user_message" && item.clientMessageId === clientMessageId,
   );
   if (alreadyExists) {
-    throw new Error(`Submitted user message already exists: ${clientMessageId}`);
+    return { tail: input.tail, head: input.head };
   }
   const appended: StreamItem[] = input.providerSwitch
     ? [input.providerSwitch, input.message]
@@ -909,6 +919,7 @@ export interface AssistantMessageItem {
   kind: "assistant_message";
   id: string;
   messageId?: string;
+  quotaResetAt?: string;
   turnId?: string;
   timelineCursor?: TimelinePosition;
   text: string;
@@ -1229,6 +1240,7 @@ function appendAssistantMessage(
   timelineCursor?: TimelinePosition,
   turnId?: string,
   history?: HistoryIndex,
+  quotaResetAt?: string,
 ): StreamItem[] {
   const { chunk, hasContent } = normalizeChunk(text);
   if (!chunk) {
@@ -1264,6 +1276,7 @@ function appendAssistantMessage(
     kind: "assistant_message",
     id: entryId,
     ...(messageId ? { messageId } : {}),
+    ...(quotaResetAt ? { quotaResetAt } : {}),
     ...(timelineCursor ? { timelineCursor } : {}),
     text: chunk,
     timestamp,
@@ -1994,6 +2007,7 @@ function reduceTimelineEvent(
         timelineCursor,
         event.turnId,
         index,
+        item.quotaResetAt,
       );
     case "reasoning":
       return appendThought(state, item.text, timestamp, timelineCursor, event.turnId);

@@ -132,6 +132,7 @@ export function DraggableList<T>({
   waitFor,
   onDragBegin: onDragBeginProp,
   nestable = false,
+  retainedIndex,
 }: DraggableListProps<T>) {
   const [isDragging, setIsDragging] = useState(false);
   // Inside a sheet the sheet would otherwise take the vertical move from an armed row.
@@ -223,6 +224,7 @@ export function DraggableList<T>({
         initialNumToRender={scrollEnabled || nestable ? undefined : data.length}
         windowSize={nestable ? NESTED_WINDOW_SIZE : undefined}
         extraData={extraData}
+        paseoRetainedIndex={retainedIndex}
         simultaneousHandlers={simultaneousHandlers}
         dragGestureHostContext={DragHostActiveContext}
         dragGestureRef={attachContentDrag ? dragGestureRef : undefined}

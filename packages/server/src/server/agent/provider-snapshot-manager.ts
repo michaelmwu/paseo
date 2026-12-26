@@ -83,6 +83,7 @@ import {
 import { FirstStatusHold } from "./first-status-hold.js";
 import { LatestReading } from "./latest-reading.js";
 import { ProviderInstallations } from "./provider-installation/provider-installations.js";
+import { ProviderLogins } from "./provider-login/provider-logins.js";
 import {
   ProviderRefreshSchedule,
   systemProviderRefreshTimers,
@@ -397,6 +398,8 @@ export class ProviderSnapshotManager {
   private readonly pluginProviders: PluginAgentClientRegistry;
   /** Installation links and versions; separate from availability and discovery. */
   readonly installations: ProviderInstallations;
+  /** Provider logins run on the host for clients. */
+  readonly logins: ProviderLogins;
   private pluginProvidersSettled = false;
   private readonly catalogCache: ProviderCatalogCache | null;
   private readonly refreshSchedule: ProviderRefreshSchedule | null;
@@ -440,6 +443,13 @@ export class ProviderSnapshotManager {
         return definition ? this.ensureClient(provider, definition) : null;
       },
       refreshProvider: (provider) => this.refreshSettingsSnapshot({ providers: [provider] }),
+    });
+    this.logins = new ProviderLogins({
+      logger: options.logger.child({ module: "provider-logins" }),
+      resolveClient: (provider) => {
+        const definition = this.generation.definitions[provider];
+        return definition ? this.ensureClient(provider, definition) : null;
+      },
     });
     this.refreshSchedule = options.backgroundRefresh
       ? new ProviderRefreshSchedule({
@@ -1499,6 +1509,7 @@ export class ProviderSnapshotManager {
     }
     this.firstStatusHold.drop();
     this.installations.close();
+    this.logins.close();
     for (const state of this.generation.providerStates.values()) state.discoveryLimit.clearQueue();
     this.stopped.abort(new Error("Provider snapshot manager stopped"));
   }

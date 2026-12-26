@@ -46,6 +46,8 @@ export interface DraftOptionsModel {
   /** The provider the draft's form now has. A different one than the model's is a manual choice. */
   observeProvider: (provider: string | null) => void;
   applyProfile: (profile: { provider: string; options: ProviderOptions }) => void;
+  /** Restored options can arrive after the form mounts while its project loads. */
+  hydrateSeed: (provider: string, options: ProviderOptions) => void;
   setRemembered: (remembered: ProviderOptions) => void;
   setOption: (key: string, value: unknown) => void;
   retainResolvedOption: (key: string, requestKey: string) => ProviderOptions | undefined;
@@ -69,6 +71,7 @@ export function openDraftOptions(input: {
     resolved: null,
     drawn: new Set(),
   };
+  let seedInitialized = input.seed !== undefined;
   const listeners = new Set<() => void>();
 
   function publish(update: (current: DraftOptionsState) => DraftOptionsState): void {
@@ -96,7 +99,8 @@ export function openDraftOptions(input: {
       };
     },
     observeProvider,
-    applyProfile: (profile) =>
+    applyProfile: (profile) => {
+      seedInitialized = true;
       publish((current) => ({
         ...current,
         provider: profile.provider,
@@ -104,7 +108,13 @@ export function openDraftOptions(input: {
         edits: {},
         resolved: current.provider === profile.provider ? current.resolved : null,
         drawn: current.provider === profile.provider ? current.drawn : new Set(),
-      })),
+      }));
+    },
+    hydrateSeed: (provider, options) => {
+      if (seedInitialized || provider !== state.provider) return;
+      seedInitialized = true;
+      publish((current) => ({ ...current, seed: options }));
+    },
     setRemembered: (remembered) =>
       publish((current) =>
         shallow(current.remembered, remembered) ? current : { ...current, remembered },

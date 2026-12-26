@@ -1,11 +1,12 @@
 import { sidebarMetrics, SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
 import { useWorkspaceRowPress } from "../../../../../modules/paseo-press-feedback";
-import { memo, useCallback, useMemo, useState, type ReactNode, type Ref } from "react";
+import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { useSidebarRevealRow } from "@/components/sidebar/sidebar-list-scroll";
 import {
   SidebarWorkspaceContextMenu,
   SidebarWorkspaceMenu,
@@ -181,14 +182,18 @@ function SidebarWorkspaceRowBound({
     });
   const handleMarkAsRead = useCallback(() => {
     void clearAttention().catch((error) => {
-      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as read");
+      toast.error(
+        error instanceof Error ? error.message : t("sidebar.workspace.toasts.markAsReadFailed"),
+      );
     });
-  }, [clearAttention, toast]);
+  }, [clearAttention, t, toast]);
   const handleMarkAsUnread = useCallback(() => {
     void markUnread().catch((error) => {
-      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as unread");
+      toast.error(
+        error instanceof Error ? error.message : t("sidebar.workspace.toasts.markAsUnreadFailed"),
+      );
     });
-  }, [markUnread, toast]);
+  }, [markUnread, t, toast]);
 
   return (
     <>
@@ -331,6 +336,10 @@ function SidebarWorkspaceRowInner({
     [isSelectionMode, isBulkSelected, selected],
   );
   const dropdownOpenInFileManagerPath = workspace.workspaceDirectory ?? workspace.projectRootPath;
+  const revealRow = useSidebarRevealRow(
+    `workspace:${workspace.workspaceKey}`,
+    dragHandleProps?.setActivatorNodeRef,
+  );
 
   return (
     <SidebarWorkspaceRowFrame
@@ -375,7 +384,7 @@ function SidebarWorkspaceRowInner({
           <View
             {...dragAttributes}
             {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+            {...revealRow}
             style={styles.workspaceRowContainer}
             {...hoverHandlers}
           >
@@ -400,7 +409,7 @@ function SidebarWorkspaceRowInner({
               archiveShortcutKeys={effectiveArchiveShortcutKeys}
               isPinned={isPinned}
               onTogglePin={onTogglePin}
-              openInFileManagerPath={workspace.workspaceDirectory}
+              openInFileManagerPath={dropdownOpenInFileManagerPath}
               disabled={isArchiving}
               enabled={!isEditingTitle && !isSelectionMode}
               aria-selected={isSelectionMode ? undefined : selected}

@@ -234,6 +234,17 @@ test.describe("Switching between workspaces", () => {
     page,
   }) => {
     test.setTimeout(120_000);
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        "@paseo:keyboard-shortcut-overrides",
+        JSON.stringify({
+          "workspace-history-back-alt-web": null,
+          "workspace-history-forward-alt-web": null,
+          "workspace-navigate-relative-alt-left-web": "Alt+[",
+          "workspace-navigate-relative-alt-right-web": "Alt+]",
+        }),
+      ),
+    );
     const project = await seedWorkspace({
       repoPrefix: "relative-navigation-",
       title: "Workspace 01",

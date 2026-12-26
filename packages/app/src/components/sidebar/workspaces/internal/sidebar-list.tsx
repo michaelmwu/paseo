@@ -3,16 +3,19 @@ import { View } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import {
-  SidebarListScroll,
+  SidebarSectionScroll,
+  SidebarRowRevealContext,
   useSidebarListBottomInsets,
 } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
+import { SidebarProjectLinksProvider } from "@/components/sidebar/sidebar-project-links";
 import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-pin";
 import { registerSidebarVisibleWorkspaceKeysReader } from "@/sidebar-selection";
 import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
 import { useSidebarModelStores, useSidebarVisualSnapshot } from "./model-provider";
+import { useSidebarWorkspaceReveal } from "./sidebar-reveal";
 import { collectVisibleKeys } from "./projection";
-import { SidebarSectionView, type SidebarSectionCallbacks } from "./sidebar-section";
+import { SidebarSectionView, WorkspacesBar, type SidebarSectionCallbacks } from "./sidebar-section";
 import { SidebarWorkspaceSwitchProvider } from "./sidebar-workspace-switch-context";
 import type { Fold, RowOrder, SectionOrder } from "./types";
 
@@ -40,6 +43,7 @@ export function SidebarWorkspaceList({
 }: SidebarWorkspaceListProps) {
   const stores = useSidebarModelStores();
   const { projection, scrollResetVersion } = useSidebarVisualSnapshot();
+  const revealStore = useSidebarWorkspaceReveal(projection, stores.visualStore.getSnapshot);
   const { toasts: toastsEnd } = useSidebarListBottomInsets();
   const toastAreaStyle = useMemo(() => [styles.toastArea, { bottom: toastsEnd }], [toastsEnd]);
   const onToggleWorkspacePin = useSidebarWorkspacePinController();
@@ -98,20 +102,38 @@ export function SidebarWorkspaceList({
     ],
   );
 
+  const workspaces = projection.sections.find((section) => section.key === "section:workspaces");
+  const body = useMemo(
+    () => (workspaces?.header ? { ...workspaces, header: null } : workspaces),
+    [workspaces],
+  );
+  const pins = projection.sections.find((section) => section !== workspaces);
+  const pinnedSection = pins ? (
+    <SidebarSectionView key={pins.key} section={pins} callbacks={callbacks} />
+  ) : null;
+  const header = workspaces?.header ? (
+    <WorkspacesBar section={workspaces} callbacks={callbacks} />
+  ) : null;
   return (
     <SidebarWorkspaceSwitchProvider>
       <View style={styles.container}>
-        <View style={styles.listArea}>
-          <SidebarListScroll
-            leading={leading}
-            testID={projection.scrollTestID}
-            scrollResetKey={scrollResetVersion}
-          >
-            {projection.sections.map((section) => (
-              <SidebarSectionView key={section.key} section={section} callbacks={callbacks} />
-            ))}
-          </SidebarListScroll>
-        </View>
+        <SidebarProjectLinksProvider>
+          <View style={styles.listArea}>
+            <SidebarRowRevealContext.Provider value={revealStore}>
+              <SidebarSectionScroll
+                leading={leading}
+                testID={projection.scrollTestID}
+                scrollResetKey={scrollResetVersion}
+              >
+                {pinnedSection}
+                {header}
+                {body ? (
+                  <SidebarSectionView key={body.key} section={body} callbacks={callbacks} />
+                ) : null}
+              </SidebarSectionScroll>
+            </SidebarRowRevealContext.Provider>
+          </View>
+        </SidebarProjectLinksProvider>
         <View style={toastAreaStyle} pointerEvents="box-none">
           <SidebarToastStage />
         </View>

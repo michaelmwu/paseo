@@ -48,10 +48,15 @@ describe("snapshot mutation ownership boundary", () => {
       title: string | null,
     ): Promise<void> {
       const live = agentManager.getAgent(agentId)!;
-      expect(await agentStorage.get(agentId)).toEqual({
+      const { lifecycleChangedAt, ...persisted } = (await agentStorage.get(agentId))!;
+      const expected = {
         ...toStoredAgentRecord(live, { title, internal: live.internal }),
         resumeOnStartup: false,
-      });
+      };
+      expect(lifecycleChangedAt).toBeGreaterThanOrEqual(Date.parse(persisted.createdAt));
+      expect(lifecycleChangedAt).toBeLessThanOrEqual(Date.now());
+      // JSON persistence omits undefined optional properties from the live projection.
+      expect(persisted).toEqual(JSON.parse(JSON.stringify(expected)));
     }
 
     try {
@@ -120,8 +125,16 @@ describe("snapshot mutation ownership boundary", () => {
       }
 
       const beforeClose = await agentStorage.get(agentId);
+      const closeStartedAt = Date.now();
       writesPerChange.close = await writesDuring(() => agentManager.closeAgent(agentId));
-      expect(await agentStorage.get(agentId)).toEqual({ ...beforeClose, lastStatus: "closed" });
+      const afterClose = (await agentStorage.get(agentId))!;
+      expect(afterClose.lifecycleChangedAt).toBeGreaterThanOrEqual(closeStartedAt);
+      expect(afterClose.lifecycleChangedAt).toBeLessThanOrEqual(Date.now());
+      expect(afterClose).toEqual({
+        ...beforeClose,
+        lastStatus: "closed",
+        lifecycleChangedAt: afterClose.lifecycleChangedAt,
+      });
 
       expect(writesPerChange).toEqual({
         // Registration stores the agent before publishing it and again once its session settles.

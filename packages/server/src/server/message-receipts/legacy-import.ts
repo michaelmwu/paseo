@@ -23,7 +23,16 @@ export function importLegacyReceipts(input: {
     logger,
     suffix: ".json",
     read: ({ name, contents, mtimeMs }) => {
-      const receipt = MessageReceiptSchema.parse(JSON.parse(contents));
+      const parsed: unknown = JSON.parse(contents);
+      const receipt = MessageReceiptSchema.parse(parsed);
+      if (
+        receipt.state === "pending" &&
+        parsed &&
+        typeof parsed === "object" &&
+        "notSubmitted" in parsed &&
+        parsed.notSubmitted === true
+      )
+        receipt.state = "not_submitted";
       if (mtimeMs < cutoffMs && isFinishedReceipt(receipt)) return null;
       return { key: name, receipt, updatedAtMs: Math.trunc(mtimeMs) };
     },
