@@ -6,10 +6,12 @@ import { createServer } from "node:net";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isNightlyVersion } from "@getpaseo/protocol/release-track";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { readDaemonInstance, stopDaemonInstance } from "../daemon-instance.js";
 import { currentBootId } from "../pid-lock.js";
+import { findFreePort } from "../workspace-service-port-allocator.js";
 import { resolveTerminalWorkerSocketPath } from "../../terminal/terminal-worker-socket-path.js";
 import { connectTerminalWorker } from "../../terminal/terminal-worker-client.js";
 import { identifyTerminalWorker } from "../../terminal/terminal-worker-ownership.js";
@@ -417,6 +419,103 @@ describe("terminals across daemon restarts", { timeout: 240_000 }, () => {
     await client.close();
   });
 
+  test("a keep-terminals restart preserves explicit service leases until all owners are archived", async () => {
+    const harness = await startSupervisor();
+    const port = await findFreePort();
+    let client = await connect(harness);
+    const createConfiguredWorkspace = async (
+      name: string,
+      config: Record<string, unknown>,
+    ): Promise<string> => {
+      const directory = path.join(harness.workDir, name);
+      mkdirSync(directory);
+      writeFileSync(path.join(directory, "paseo.json"), JSON.stringify(config));
+      const result = await client.createWorkspace({
+        source: { kind: "directory", path: directory },
+      });
+      if (!result.workspace) throw new Error(result.error ?? "workspace creation failed");
+      return result.workspace.id;
+    };
+
+    try {
+      const serviceConfig = {
+        scripts: {
+          api: {
+            type: "service",
+            port,
+            // Keep the service alive without listening so only the lease excludes this port.
+            command:
+              "node -e \"console.log('Explicit service port: ' + process.env.PASEO_PORT); setInterval(() => {}, 60000)\"",
+          },
+        },
+      };
+      const startOwner = async (name: string) => {
+        const workspaceId = await createConfiguredWorkspace(name, serviceConfig);
+        const started = await client.startWorkspaceScriptWithStatus(workspaceId, "api");
+        expect(started.error).toBeNull();
+        expect(started.script).toMatchObject({ lifecycle: "running", port });
+        const terminalId = started.script?.terminalId;
+        if (!terminalId) throw new Error("service has no terminal");
+        await waitForScreen(client, terminalId, `Explicit service port: ${port}`);
+        return { workspaceId, terminalId };
+      };
+      const first = await startOwner("service-one");
+      const second = await startOwner("service-two");
+      const launchWorkspace = await createConfiguredWorkspace("launch", {
+        worktree: { servicePorts: { range: `${port}-${port}`, blockSize: 1 } },
+        launches: { dev: { command: 'node -e "setInterval(() => {}, 60000)"' } },
+      });
+      const unavailable = {
+        error: `No available workspace port block in configured range ${port}-${port}`,
+      };
+      const startLaunch = () => client.startWorkspaceLaunch(launchWorkspace, "dev");
+      await expect(startLaunch()).resolves.toMatchObject(unavailable);
+
+      const workerPid = (await currentWorkerRecord(harness.home)).pid;
+      const daemonPid = await daemonWorkerPid(client);
+      await client.restartServer("settings_update");
+      await client.close();
+      client = await waitForReplacement(harness, daemonPid);
+      expect((await currentWorkerRecord(harness.home)).pid).toBe(workerPid);
+      await expect(startLaunch()).resolves.toMatchObject(unavailable);
+
+      for (const { workspaceId, terminalId } of [first, second]) {
+        await expect(client.listWorkspaceScripts(workspaceId)).resolves.toMatchObject({
+          error: null,
+          scripts: [{ scriptName: "api", lifecycle: "running", terminalId, port }],
+        });
+      }
+      await expect(
+        client.startWorkspaceScriptWithStatus(first.workspaceId, "api"),
+      ).resolves.toMatchObject({
+        error: "Script 'api' is already running",
+      });
+      await expect(client.archiveWorkspace(first.workspaceId)).resolves.toMatchObject({
+        error: null,
+      });
+      await expect(
+        client.listTerminals(undefined, undefined, { workspaceId: first.workspaceId }),
+      ).resolves.toMatchObject({
+        terminals: [],
+      });
+      await expect(startLaunch()).resolves.toMatchObject(unavailable);
+      await expect(client.archiveWorkspace(second.workspaceId)).resolves.toMatchObject({
+        error: null,
+      });
+      await expect(
+        client.listTerminals(undefined, undefined, { workspaceId: second.workspaceId }),
+      ).resolves.toMatchObject({
+        terminals: [],
+      });
+      await expect(startLaunch()).resolves.toMatchObject({
+        error: null,
+        launch: { lifecycle: "running", portBase: port, portEnd: port },
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
   test("a daemon crash keeps the terminal; the restarted daemon lists it", async () => {
     const harness = await startSupervisor();
     let client = await connect(harness);
@@ -461,11 +560,13 @@ describe("terminals across daemon restarts", { timeout: 240_000 }, () => {
     // version, `install -g` does nothing, and anything else fails so real npm never runs.
     const fakeBin = createTempDirSync("tw-npm-", { cleanup: "manual" });
     extraDirs.push(fakeBin);
+    const version = resolveDaemonVersion(import.meta.url);
+    const updateSpec = isNightlyVersion(version) ? "@getpaseo/cli@nightly" : "@getpaseo/cli@latest";
     const listing = JSON.stringify({
       path: path.join(fakeBin, "global"),
       dependencies: {
         "@getpaseo/cli": {
-          version: resolveDaemonVersion(import.meta.url),
+          version,
           path: SERVER_ROOT,
         },
       },
@@ -477,7 +578,7 @@ describe("terminals across daemon restarts", { timeout: 240_000 }, () => {
 const has = (...tokens) => tokens.every((token) => args.includes(token));
 if (has("-g", "ls", "@getpaseo/cli", "--json", "--depth=0", "--long")) {
   process.stdout.write(${JSON.stringify(listing)} + "\\n");
-} else if (args[0] === "install" && has("-g", "@getpaseo/cli@latest")) {
+} else if (args[0] === "install" && has("-g", ${JSON.stringify(updateSpec)})) {
   // The installed version is already the running one: nothing to do.
 } else {
   process.stderr.write("unexpected npm call: " + args.join(" ") + "\\n");
@@ -496,7 +597,7 @@ if (has("-g", "ls", "@getpaseo/cli", "--json", "--depth=0", "--long")) {
     const daemonPid = await daemonWorkerPid(client);
 
     const update = await client.updateDaemon();
-    expect(update).toMatchObject({ success: true });
+    expect(update, update.error ?? undefined).toMatchObject({ success: true });
     await client.close();
     client = await waitForReplacement(harness, daemonPid);
     await expectKept(client, terminal, "MARKER-UPDATE", "update");

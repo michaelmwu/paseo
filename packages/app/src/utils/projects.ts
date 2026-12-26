@@ -8,6 +8,7 @@ import {
   buildWorkspaceStructure,
   type WorkspaceStructureHostPlacement,
 } from "@/projects/workspace-structure";
+import type { LocalProjectLink } from "@/projects/local-project-links";
 import { selectPrHintFromStatus } from "@/git/pr-hint";
 
 export interface WorkspaceSummary {
@@ -62,6 +63,9 @@ export interface ProjectHost {
 
 export interface BuildProjectsInput {
   hosts: ProjectHost[];
+  localProjectLinks?: Iterable<LocalProjectLink>;
+  hydratedProjectLinkServerIds?: Iterable<string>;
+  unhydratedProjectLinkServerIds?: Iterable<string>;
 }
 
 /** A workspace that belongs to no project, on the host that runs it. */
@@ -128,14 +132,23 @@ interface ProjectGroup {
   hostsByServerId: Map<string, HostGroup>;
 }
 
-function buildHostProjectEntries(hosts: ProjectHost[]): HostProjectListItem[] {
+function buildHostProjectEntries(input: {
+  hosts: ProjectHost[];
+  localProjectLinks?: Iterable<LocalProjectLink>;
+  hydratedProjectLinkServerIds?: Iterable<string>;
+  unhydratedProjectLinkServerIds?: Iterable<string>;
+}): HostProjectListItem[] {
+  const localProjectLinks = Array.from(input.localProjectLinks ?? []);
   return buildWorkspaceStructure({
-    sessions: hosts.map((host) => ({
+    sessions: input.hosts.map((host) => ({
       serverId: host.serverId,
       projects: host.projects,
-      // Workspace membership is attached below in descriptor order.
-      workspaces: [],
+      // Saved links need the workspace Git facts before we attach membership in descriptor order.
+      workspaces: localProjectLinks.length ? host.workspaces : [],
     })),
+    localProjectLinks,
+    hydratedProjectLinkServerIds: input.hydratedProjectLinkServerIds,
+    unhydratedProjectLinkServerIds: input.unhydratedProjectLinkServerIds,
   }).projects;
 }
 
@@ -279,7 +292,7 @@ function addHostProjects(
 export function buildProjects(input: BuildProjectsInput): BuildProjectsResult {
   const groups = new Map<string, ProjectGroup>();
   const placementsByHost = new Map<string, HostProjectPlacement[]>();
-  for (const project of buildHostProjectEntries(input.hosts)) {
+  for (const project of buildHostProjectEntries(input)) {
     for (const placement of project.hosts) {
       let placements = placementsByHost.get(placement.serverId);
       if (!placements) {

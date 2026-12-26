@@ -50,6 +50,7 @@ import {
 } from "@/runtime/host-runtime";
 import { ProviderList, type AddProvider } from "@/provider-settings";
 import { HostUsageSection } from "@/usage";
+import { HostInstructionsSection } from "./host-instructions-section";
 import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
 import { useSessionStore } from "@/stores/session-store";
 import { settingsStyles } from "@/styles/settings";
@@ -274,6 +275,7 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
     <View>
       <HostConnectionError serverId={serverId} />
       <ConnectedDevicesView serverId={serverId} />
+      <HostInstructionsSection host={host} />
     </View>
   );
 }

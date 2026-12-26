@@ -510,7 +510,7 @@ test.describe.serial("Provider switching in chat", () => {
     }
   });
 
-  test("a send error over failed startup settings dismisses back to their actions", async ({
+  test("a send error over failed startup settings stays in the outbox alongside their actions", async ({
     page,
   }) => {
     test.setTimeout(150_000);
@@ -556,11 +556,14 @@ test.describe.serial("Provider switching in chat", () => {
         "Send refused for test",
       );
       await submitMessage(page, "A follow-up the host refuses.");
-      await expect(composerError(page)).toContainText("Send refused for test");
-      await expect(retry).toHaveCount(0);
+      const sendError = page.getByText(/Send refused for test/);
+      await expect(sendError).toBeVisible();
+      await expect(composerError(page)).toContainText("Settings refused for test");
+      await expect(retry).toBeVisible();
       refusedSend.remove();
 
-      await composerErrorDismissButton(page).click();
+      await page.getByRole("button", { name: "Discard saved message" }).click();
+      await expect(sendError).toHaveCount(0);
       await expect(composerError(page)).toContainText("Settings refused for test");
 
       refusedSettings.remove();

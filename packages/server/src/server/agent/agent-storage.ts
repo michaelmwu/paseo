@@ -9,6 +9,7 @@ import {
   AgentMetricSchema,
   AgentOptionControlSchema,
   AgentStatusSchema,
+  AgentTurnChangesSchema,
 } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
 import { importLegacyAgentRecords } from "./agent-storage-legacy.js";
@@ -111,6 +112,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   title: z.string().nullable().optional(),
   labels: z.record(z.string(), z.string()).default({}),
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
+  lifecycleChangedAt: z.number().int().nonnegative().optional(),
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
   lastModeId: z.string().nullable().optional(),
@@ -133,10 +135,15 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   lastAvailableModes: z.array(STORED_AGENT_MODE_SCHEMA).optional().catch(undefined),
   lastCommands: z.array(STORED_AGENT_SLASH_COMMAND_SCHEMA).nullable().optional().catch(undefined),
   persistence: PERSISTENCE_HANDLE_SCHEMA,
+  latestTurnChanges: AgentTurnChangesSchema.optional(),
+  pendingTurnBaseline: z
+    .object({ checkoutRoot: z.string().min(1), commit: AgentTurnChangesSchema.shape.before })
+    .optional(),
   previousSessions: z.array(PERSISTENCE_HANDLE_OBJECT_SCHEMA).optional(),
   sessionMetrics: z.array(AgentMetricSchema).optional(),
   lastError: z.string().nullable().optional(),
   lastSettledTurnId: z.string().nullable().optional(),
+  lastTurnOutcome: z.enum(["completed", "failed", "cancelled"]).optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),
@@ -283,10 +290,11 @@ function mergeStoredAgentSnapshot(
   },
 ): StoredAgentRecord {
   const record = toStoredAgentRecord(agent, resolveSnapshotFields(agent, existing, overrides));
-  preserveSameProviderSessionTruth(record, existing);
-  if (existing && existing.archivedAt !== undefined) {
-    record.archivedAt = existing.archivedAt;
+  if (agent.pendingTurnBaseline === undefined) {
+    record.pendingTurnBaseline = existing?.pendingTurnBaseline;
   }
+  preserveSameProviderSessionTruth(record, existing);
+  record.archivedAt = existing?.archivedAt;
   if (existing?.archivedQueueIds?.length) {
     record.archivedQueueIds = [...existing.archivedQueueIds];
   }
@@ -456,6 +464,10 @@ export class AgentStorage {
     return this.read(table, agentId);
   }
 
+  peekSync(agentId: string): StoredAgentRecord | null {
+    return this.table ? this.read(this.table, agentId) : null;
+  }
+
   async listByProviderSession(
     provider: string | readonly string[],
     providerHandleId: string,
@@ -507,8 +519,8 @@ export class AgentStorage {
     agentId: string,
     mutate: (existing: StoredAgentRecord | null) => StoredAgentRecord | null,
   ): Promise<void> {
-    const previous = this.waitForPendingWrite(agentId);
-    const next = previous.then(async () => {
+    const pendingWrite = this.waitForPendingWrite(agentId);
+    const next = pendingWrite.then(async () => {
       if (this.deleting.has(agentId)) {
         return undefined;
       }
@@ -516,7 +528,20 @@ export class AgentStorage {
       const table = await this.load();
       const existing = this.read(table, agentId);
       const record = mutate(existing);
-      if (record) this.writeRecord(table, record, existing);
+      if (!record) {
+        return undefined;
+      }
+      // Runtime collection preserves sidebar activity. Incremental readers also need the
+      // publication time of status transitions, even across later snapshot rewrites.
+      const lifecycleChangedAt =
+        existing && existing.lastStatus !== record.lastStatus
+          ? Date.now()
+          : (existing?.lifecycleChangedAt ?? record.lifecycleChangedAt);
+      this.writeRecord(
+        table,
+        lifecycleChangedAt === undefined ? record : { ...record, lifecycleChangedAt },
+        existing,
+      );
       return undefined;
     });
 

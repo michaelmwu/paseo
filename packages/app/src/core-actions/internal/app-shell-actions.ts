@@ -8,6 +8,10 @@ import {
   useSubscribeRouteLocation,
   type RouteLocation,
 } from "@/navigation/route-location";
+import {
+  navigateAppVisitHistory,
+  observeAppVisitPathname,
+} from "@/navigation/app-visit-history-navigation";
 import { useSettingsCoversWorkspace } from "@/navigation/settings-presentation/covers-workspace";
 import {
   navigateToLastWorkspace,
@@ -71,7 +75,8 @@ export function useAppShellActions({
   const openProjectPicker = useOpenAddProject();
   const pendingJumpRef = useRef<PendingWorkspaceJump | null>(null);
 
-  useSubscribeRouteLocation(() => {
+  useSubscribeRouteLocation((location) => {
+    observeAppVisitPathname(location.pathname);
     pendingJumpRef.current = null;
   });
 
@@ -114,6 +119,8 @@ export function useAppShellActions({
       navigateToWorkspace(target);
     },
     navigateToLastWorkspace,
+    navigateHistory: (direction) =>
+      navigateAppVisitHistory(direction, getRouteLocation().pathname, readSelectedWorkspace()),
     cycleWorkspaceSwitcher: (delta) => {
       const currentWorkspace = readSelectedWorkspace();
       const releaseModifier = getWorkspaceSwitcherReleaseModifier({

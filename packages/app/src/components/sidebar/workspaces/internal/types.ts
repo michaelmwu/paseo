@@ -56,7 +56,15 @@ export type Mark =
   | { kind: "bucket"; bucket: StatusBucket }
   | { kind: "folder" };
 
-export type ProjectHeaderMenu = Pick<SidebarProjectEntry, "viewKey" | "hosts" | "projectName">;
+export type ProjectHeaderMenu = Pick<
+  SidebarProjectEntry,
+  "viewKey" | "hosts" | "projectName" | "projectKind" | "projectKey"
+> & {
+  repositoryPlacement: Pick<
+    SidebarProjectEntry["workspaces"][number],
+    "serverId" | "workspaceId"
+  > | null;
+};
 
 export interface Header {
   level: "section" | "group";

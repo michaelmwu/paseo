@@ -192,6 +192,80 @@ function applyPreferences(form: ReturnType<typeof open>, preferences: FormPrefer
 }
 
 describe("schedule form model", () => {
+  it("sends session policy only to capable hosts and seeds it on edit", () => {
+    const schedule = scheduleOnHost({
+      serverId: "host-a",
+      serverName: "Host A",
+      cwd: "/repo/a",
+      model: "model-a",
+    });
+    if (schedule.target.type !== "new-agent") throw new Error("Expected new-agent schedule");
+    schedule.target.config.sessionPolicy = "shared-agent";
+    const snapshot: ScheduleFormSnapshot = {
+      mode: "edit",
+      schedule,
+      hosts: HOSTS,
+      defaults: { projectTargets: PROJECT_TARGETS, timezone: "UTC" },
+    };
+    const form = openWithHosts(snapshot);
+    expect(form.getState().submitSessionPolicy).toBeUndefined();
+    form.applyHosts([{ ...HOSTS[0], supportsScheduleSessionReuse: true }, HOSTS[1]]);
+    expect(form.getState().submitSessionPolicy).toBe("shared-agent");
+    form.setSessionPolicy("shared-workspace");
+    expect(form.getState().submitSessionPolicy).toBe("shared-workspace");
+  });
+
+  it("requires scoped selections, hydrates fixed targets and clears stale IDs", () => {
+    const schedule = scheduleOnHost({
+      serverId: "host-a",
+      serverName: "Host A",
+      cwd: "/repo/a",
+      model: "model-a",
+    });
+    if (schedule.target.type !== "new-agent") throw new Error("Expected agent config");
+    Object.assign(schedule.target.config, {
+      workspaceId: "w",
+      agentId: "a",
+      sessionPolicy: "shared-agent",
+    });
+    const project = {
+      ...PROJECT_TARGETS[0]!,
+      workspaces: [
+        {
+          id: "w",
+          value: "w",
+          label: "Review",
+          description: "main",
+          agents: [{ id: "a", value: "a", label: "Report", description: "mock", provider: "mock" }],
+        },
+      ],
+    };
+    const form = openWithHosts({
+      mode: "edit",
+      schedule,
+      hosts: [{ ...HOSTS[0], supportsScheduleSessionReuse: true, supportsExistingTargets: true }],
+      defaults: { projectTargets: [project] },
+    });
+    expect(form.getState()).toMatchObject({
+      canSubmit: true,
+      disclosure: {
+        showModelField: false,
+        showIsolationField: false,
+        showArchiveOnFinishField: false,
+      },
+    });
+    form.applyProjectTargets([{ ...project, workspaces: [] }]);
+    expect(form.getState().canSubmit).toBe(false);
+    form.applyProjectTargets([project]);
+    form.setWorkspaceId("");
+    expect(form.getState()).toMatchObject({ agentId: null, canSubmit: false });
+    form.setWorkspaceId("w");
+    form.setAgentId("unknown");
+    expect(form.getState().canSubmit).toBe(false);
+    form.setSessionPolicy("fresh");
+    expect(form.getState()).toMatchObject({ agentId: null, workspaceId: null });
+  });
+
   it("keeps Ultra Code available in the schedule effort picker", () => {
     const model = "claude-opus-4-8";
     const form = open({
