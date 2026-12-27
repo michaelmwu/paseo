@@ -40,7 +40,13 @@ const PLAIN_PROJECT_HEADER: Header = {
 
 const MENU_PROJECT_HEADER: Header = {
   ...PLAIN_PROJECT_HEADER,
-  menu: { viewKey: "alpha", hosts: [], projectName: "Alpha" },
+  menu: {
+    viewKey: "alpha",
+    projectKind: "git",
+    repositoryPlacement: null,
+    hosts: [],
+    projectName: "Alpha",
+  },
 };
 
 function normalizeColor(value: string): string {

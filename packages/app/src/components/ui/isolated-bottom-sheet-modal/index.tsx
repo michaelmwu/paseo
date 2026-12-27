@@ -269,6 +269,7 @@ export function useIsolatedBottomSheetVisibility({
   onBack,
   onDismissed,
   handlesBack = true,
+  canClose,
 }: {
   visible: boolean;
   isEnabled?: boolean;
@@ -279,11 +280,15 @@ export function useIsolatedBottomSheetVisibility({
   onBack?: () => boolean;
   /** Runs after the sheet has finished dismissing. */
   onDismissed?: () => void;
+  /** Return false to prevent user-driven dismissal while the owner has a pending operation. */
+  canClose?: () => boolean;
 }) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
+  const canCloseRef = useRef(canClose);
+  canCloseRef.current = canClose;
 
   const tracker = useMemo(
     () =>
@@ -291,6 +296,7 @@ export function useIsolatedBottomSheetVisibility({
         onClose: () => onCloseRef.current(),
         backPress: systemBackPress,
         onBack: () => onBackRef.current?.() ?? false,
+        canClose: () => canCloseRef.current?.(),
       }),
     [],
   );
@@ -310,9 +316,11 @@ export function useIsolatedBottomSheetVisibility({
   const onDismissedRef = useRef(onDismissed);
   onDismissedRef.current = onDismissed;
   const handleSheetDismiss = useCallback(() => {
-    tracker.handleSheetDismiss();
-    onDismissedRef.current?.();
+    const dismissed = tracker.handleSheetDismiss();
+    if (dismissed) onDismissedRef.current?.();
+    return dismissed;
   }, [tracker]);
+  const handleSheetClosed = useCallback(() => tracker.handleSheetClosed(), [tracker]);
 
   useEffect(() => {
     tracker.syncDesired({ visible, isEnabled, handlesBack });
@@ -322,6 +330,7 @@ export function useIsolatedBottomSheetVisibility({
   return {
     sheetRef: setSheetRef,
     handleSheetChange,
+    handleSheetClosed: canClose ? handleSheetClosed : undefined,
     handleSheetDismiss,
   };
 }

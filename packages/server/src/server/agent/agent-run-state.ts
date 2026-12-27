@@ -34,6 +34,7 @@ export interface PendingForegroundRun {
   holdsRewind: boolean;
   stagedEvents: SessionEvent[];
   start: ForegroundRunStart;
+  cancelRequested: boolean;
   turnStartedPromise: Promise<void>;
   resolveTurnStarted: () => void;
   settled: boolean;
@@ -464,6 +465,7 @@ function createPendingForegroundRun({
     notificationOnlySources,
     holdsRewind,
     start: { status: "pending" },
+    cancelRequested: false,
     turnStartedPromise,
     resolveTurnStarted,
     stagedEvents: [],
@@ -515,6 +517,7 @@ export class ForegroundPromptStart {
     private readonly agentId: string,
     readonly admit?: () => boolean,
     readonly switchReservationToken?: string,
+    readonly validateBeforeStart?: () => void,
   ) {
     this.started = new Promise<void>((resolve, reject) => {
       this.resolveStarted = resolve;

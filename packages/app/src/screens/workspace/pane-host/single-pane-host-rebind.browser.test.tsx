@@ -601,7 +601,9 @@ describe("a pane host that takes the next workspace in place", () => {
   it("keeps a send error with the agent that failed", async () => {
     await connect({
       sendAgentMessage: async () => {
-        throw new Error("The host refused the message");
+        throw Object.assign(new Error("The host refused the message"), {
+          deliveryOutcome: "rejected",
+        });
       },
     });
     await switchTo(A);
@@ -611,6 +613,7 @@ describe("a pane host that takes the next workspace in place", () => {
 
     await expect(firstFrameOfSwitch(B, () => onScreen("composer-error"))).resolves.toBe(false);
     expect(onScreen("composer-error")).toBe(false);
+    await expect.element(page.getByText("The host refused the message")).not.toBeInTheDocument();
   });
 
   it("finishes a send that is still on its way with the agent it was for", async () => {
@@ -636,7 +639,13 @@ describe("a pane host that takes the next workspace in place", () => {
     expect(composerText()).toBe("");
     expect(onScreen("composer-error")).toBe(false);
     await switchTo(A);
-    await expect.poll(composerText).toBe("first for a");
+    await expect
+      .element(
+        page.getByText("Delivery is unconfirmed. Check status before taking another action."),
+      )
+      .toBeVisible();
+    await expect.poll(composerText).toBe("");
+    expect(sent).toEqual([`${A.agentId}: first for a`, `${B.agentId}: for b`]);
   });
 
   it("finishes an upload in the draft it started in", async () => {

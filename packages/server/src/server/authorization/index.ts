@@ -52,6 +52,14 @@ export function parseDaemonPermissions(values: readonly string[]): DaemonPermiss
 
 export const OWNER_PERMISSIONS: readonly DaemonPermission[] = DAEMON_PERMISSIONS;
 
+type HostInstructionsManagement = Extract<
+  SessionInboundMessage,
+  { type: "host.instructions.manage.request" }
+>;
+type InboundAuthorizationMessage =
+  | HostInstructionsManagement
+  | { type: Exclude<SessionInboundMessage["type"], HostInstructionsManagement["type"]> };
+
 export class PermissionCeilingError extends Error {
   readonly missingPermissions: readonly DaemonPermission[];
 
@@ -181,15 +189,43 @@ export class SessionAuthorization {
     this.replaceScope(scope);
   }
 
-  allowsInbound(message: Pick<SessionInboundMessage, "type">): boolean {
+  allowsInbound(message: InboundAuthorizationMessage): boolean {
     return this.checkInbound(message).allowed;
   }
 
   checkInbound(
-    message: Pick<SessionInboundMessage, "type">,
+    message: InboundAuthorizationMessage,
   ): { allowed: true } | { allowed: false; requirement: PermissionRequirement } {
     const requirement = requiredPermissionForInbound(message.type);
-    return this.allows(requirement) ? { allowed: true } : { allowed: false, requirement };
+    return this.allows(requirement) && this.allowsHostCommand(message)
+      ? { allowed: true }
+      : { allowed: false, requirement };
+  }
+
+  private allowsHostCommand(message: InboundAuthorizationMessage): boolean {
+    if (message.type !== "host.instructions.manage.request") return true;
+
+    const command = message.command;
+    const promptAuthority = requiredPermissionForInbound("send_agent_message_request");
+    switch (command.action) {
+      case "set_policy":
+        // Host policies also expose a directory of the conversations they cover.
+        return (
+          this.allows(promptAuthority) &&
+          this.allows(requiredPermissionForInbound("fetch_agents_request"))
+        );
+      case "grant_summary":
+        return this.allows(requiredPermissionForInbound("fetch_agents_request"));
+      case "grant":
+        return this.allows(promptAuthority);
+      case "decide":
+        return !command.approve || this.allows(promptAuthority);
+      case "revoke":
+        // Dropping a host policy can restore unattended delivery on a surviving grant.
+        return !command.keepConversationGrants || this.allows(promptAuthority);
+      default:
+        return true;
+    }
   }
 
   allowsOutbound(message: SessionOutboundMessage): boolean {

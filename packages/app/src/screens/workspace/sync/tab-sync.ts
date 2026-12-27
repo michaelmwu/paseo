@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type RefObject } from "react";
+import type { WorkspaceLayout } from "@/stores/workspace-layout-store";
+import type { WorkspacePaneState } from "@/screens/workspace/workspace-pane-state";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { WorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -62,11 +64,20 @@ export function useReconcileWorkspaceTabs(
     terminals: WorkspaceTerminals;
     agentVisibility: WorkspaceAgentVisibility;
     agentsHydrated: boolean;
+    focusedPane: WorkspacePaneState;
+    workspaceLayout: WorkspaceLayout | null;
+    reconciledSelectionLayout: RefObject<WorkspaceLayout | undefined>;
   },
 ): void {
   const { serverId, key } = workspace;
   const { isFocused, uiTabs, terminals } = input;
-  const { agentVisibility, agentsHydrated } = input;
+  const {
+    agentVisibility,
+    agentsHydrated,
+    focusedPane,
+    workspaceLayout,
+    reconciledSelectionLayout,
+  } = input;
   const {
     hasSettled,
     isListed: terminalsHydrated,
@@ -95,9 +106,11 @@ export function useReconcileWorkspaceTabs(
         return false;
       }
       const pending = pendingByDraftId[tab.target.draftId];
-      return pending?.serverId === serverId && pending.lifecycle === "active";
+      // Keep the local tab through the asynchronous checkpoint before it is retargeted.
+      return pending?.serverId === serverId && pending.lifecycle !== "abandoned";
     });
 
+    const before = useWorkspaceLayoutStore.getState().layoutByWorkspace[key];
     reconcileTabs(
       key,
       buildWorkspaceTabSnapshot({
@@ -112,7 +125,20 @@ export function useReconcileWorkspaceTabs(
         hasActivePendingDraftCreate,
       }),
     );
+    const reconciled = useWorkspaceLayoutStore.getState();
+    const after = reconciled.layoutByWorkspace[key];
+    if (
+      (before ?? null) === workspaceLayout &&
+      after !== before &&
+      (!focusedPane.activeTabId ||
+        focusedPane.activeTab?.descriptor.target.kind === "new_tab" ||
+        !reconciled.getTabDestination(key, focusedPane.activeTabId))
+    )
+      reconciledSelectionLayout.current = after;
   }, [
+    focusedPane,
+    workspaceLayout,
+    reconciledSelectionLayout,
     agentsHydrated,
     hasHydratedLayoutStore,
     hasActivePendingTerminalCreate,
