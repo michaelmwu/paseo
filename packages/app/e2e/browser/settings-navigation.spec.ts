@@ -1,3 +1,4 @@
+import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { writeFile } from "node:fs/promises";
 import { test, expect } from "../support/fixtures";
 import {
@@ -217,6 +218,50 @@ test.describe("Settings sidebar scroll position", () => {
       await expectSettingsSidebarScrollOffset(page, appScrollTop - 60);
     });
   });
+});
+
+test("host picker and directory share Overview for the selected host", async ({
+  page,
+}, testInfo) => {
+  const primaryServerId = getServerId();
+  const offlineServerId = "srv_e2e_overview_offline";
+  await seedSavedSettingsHosts(page, [
+    {
+      serverId: primaryServerId,
+      label: TEST_HOST_LABEL,
+      endpoint: `127.0.0.1:${getE2EDaemonPort()}`,
+    },
+    { serverId: offlineServerId, label: "Build workstation", endpoint: "127.0.0.1:59999" },
+  ]);
+  await gotoAppShell(page);
+  await openSettings(page);
+  await openSettingsHostSection(page, primaryServerId, "overview");
+  await expect(page.getByTestId("client-host-detail-title")).toHaveText(TEST_HOST_LABEL);
+  const screenshot = testInfo.outputPath("host-overview-desktop.png");
+  await page.screenshot({ path: screenshot });
+  await testInfo.attach("host-overview-desktop", { path: screenshot });
+
+  await selectSettingsHost(page, offlineServerId);
+  await expectAppRoute(page, buildSettingsHostSectionRoute(offlineServerId, "overview"));
+  await expect(page.getByTestId("client-host-detail-title")).toHaveText("Build workstation");
+  await expectSettingsHostPickerLabel(page, "Build workstation");
+  await expect(page.getByTestId("host-page-connections-card")).toContainText("localhost:59999");
+
+  await openSettingsSection(page, "hosts");
+  await expect(page.getByTestId("client-hosts-add-row")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("hosts-directory.png") });
+  await openClientHostSettings(page, primaryServerId);
+  await expectAppRoute(page, buildSettingsHostSectionRoute(primaryServerId, "overview"));
+  await expectSettingsHostPickerLabel(page, TEST_HOST_LABEL);
+
+  for (const legacyPath of [
+    `/settings/device-hosts/${primaryServerId}`,
+    `/settings/hosts/${primaryServerId}/connections`,
+  ]) {
+    await page.goto(legacyPath);
+    await expectAppRoute(page, buildSettingsHostSectionRoute(primaryServerId, "overview"));
+    await expect(page.getByTestId("client-host-detail-title")).toHaveText(TEST_HOST_LABEL);
+  }
 });
 
 test.describe("Settings sidebar navigation", () => {
@@ -594,6 +639,22 @@ test.describe("Settings sidebar navigation", () => {
 
 test.describe("Settings — compact master-detail", () => {
   test.use({ viewport: { width: 390, height: 844 } });
+
+  test("compact Overview returns to the host selector", async ({ page }, testInfo) => {
+    const serverId = getServerId();
+    await gotoAppShell(page);
+    await openCompactSettings(page, buildNewWorkspaceRoute({ serverId }));
+    await openSettingsHostSection(page, serverId, "overview");
+    await expect(
+      page.getByText("Overview", { exact: true }).filter({ visible: true }),
+    ).toBeVisible();
+    await expect(page.getByTestId("client-host-detail-title")).toHaveText(TEST_HOST_LABEL);
+    const screenshot = testInfo.outputPath("host-overview-compact.png");
+    await page.screenshot({ path: screenshot });
+    await testInfo.attach("host-overview-compact", { path: screenshot });
+    await goBackInSettings(page);
+    await expectSettingsHostPickerLabel(page, TEST_HOST_LABEL);
+  });
 
   test("preserves Settings and sidebar continuity across open, close, capsule Settings, workspace taps, and browser Back", async ({
     page,

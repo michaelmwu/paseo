@@ -505,6 +505,7 @@ export function normalizeSettingsSectionSlug(value: string): SettingsSectionSlug
 }
 
 export const HOST_SECTION_SLUGS = [
+  "overview",
   "providers",
   "agent-profiles",
   "tools",
@@ -522,6 +523,7 @@ export const HOST_SECTION_SLUGS = [
 export type HostSectionSlug = (typeof HOST_SECTION_SLUGS)[number];
 
 const LEGACY_HOST_SECTION_SLUGS: Record<string, HostSectionSlug> = {
+  connections: "overview",
   "pair-device": "devices",
   agents: "tools",
   orchestration: "tools",
@@ -548,12 +550,20 @@ export function buildSettingsSectionRoute(section: SettingsSectionSlug) {
   return `/settings/${section}` as const;
 }
 
-export function buildClientHostSettingsRoute(serverId: string) {
+function buildLegacyDeviceHostSettingsRoute(serverId: string) {
   const normalized = trimNonEmpty(serverId);
   if (!normalized) {
-    throw new Error("buildClientHostSettingsRoute requires a non-empty serverId");
+    throw new Error("buildLegacyDeviceHostSettingsRoute requires a non-empty serverId");
   }
   return `/settings/device-hosts/${encodeSegment(normalized)}` as const;
+}
+
+/** Whether the path is one of the settings pages about this host. */
+export function isHostSettingsPathname(pathname: string, serverId: string): boolean {
+  return (
+    pathname === buildLegacyDeviceHostSettingsRoute(serverId) ||
+    pathname.startsWith(`${buildSettingsHostRoute(serverId)}/`)
+  );
 }
 
 export function buildSettingsHostRoute(serverId: string) {
