@@ -1,7 +1,10 @@
 import { memo, useCallback, useMemo, useSyncExternalStore, type MutableRefObject } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { View, Animated } from "react-native";
+import { useState, useLayoutEffect } from "react";
+import { isNative } from "@/constants/platform";
+import { useProjectJumpHighlight } from "@/components/sidebar/sidebar-list-scroll";
 import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import Plus from "lucide-react-native/icons/plus";
@@ -146,6 +149,24 @@ function SectionMoreLink({
   );
 }
 
+export const WorkspacesBar = memo(function WorkspacesBar({
+  section,
+  callbacks,
+}: {
+  section: SidebarSection;
+  callbacks: SidebarSectionCallbacks;
+}) {
+  const resolved = useResolvedSectionRows(section.rows);
+  return section.header ? (
+    <SidebarHeader
+      header={section.header}
+      peek={resolved.leading !== null}
+      onToggleFold={callbacks.onToggleFold}
+      onBeforeCreateNavigate={callbacks.onBeforeCreateNavigate}
+    />
+  ) : null;
+});
+
 function TopLevelSectionView({
   section,
   callbacks,
@@ -240,6 +261,50 @@ function TopLevelSectionView({
   return inner;
 }
 
+function ProjectJumpHighlight({ projectKey }: { projectKey: string }) {
+  const { jump, store } = useProjectJumpHighlight(projectKey);
+  const [opacity] = useState(() => new Animated.Value(1));
+  useLayoutEffect(() => {
+    if (!jump || !store) return;
+    opacity.setValue(1);
+    const fade = Animated.timing(opacity, {
+      toValue: 0,
+      delay: 1500,
+      duration: 350,
+      useNativeDriver: isNative,
+      isInteraction: false,
+    });
+    fade.start(({ finished }) => {
+      if (finished && store.getState().highlightedProject === jump)
+        store.setState({ highlightedProject: null });
+    });
+    return () => fade.stop();
+  }, [jump, opacity, store]);
+  return jump ? (
+    <Animated.View
+      pointerEvents="none"
+      testID="sidebar-project-jump-highlight"
+      style={[jumpStyles.projectFlash, { opacity }]}
+    >
+      <View style={jumpStyles.projectFlashFill} />
+    </Animated.View>
+  ) : null;
+}
+
+const jumpStyles = StyleSheet.create((theme) => ({
+  projectFlash: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: theme.borderRadius.lg,
+    overflow: "hidden",
+    borderLeftWidth: 3,
+    borderLeftColor: theme.colors.accent,
+  },
+  projectFlashFill: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: theme.colors.accent,
+    opacity: 0.17,
+  },
+}));
 function GroupSectionView({
   section,
   callbacks,
@@ -338,6 +403,9 @@ function GroupSectionView({
       style={sidebarGroupStyles.block}
       testID={section.testID}
     >
+      {section.header?.menu ? (
+        <ProjectJumpHighlight projectKey={section.header.menu.viewKey} />
+      ) : null}
       {section.header ? (
         <SidebarHeader
           header={section.header}
@@ -451,6 +519,7 @@ function DraggableRowsBlock({
 
   return (
     <SidebarDragSequence
+      kind="workspace"
       items={items}
       keyExtractor={rowKeyExtractor}
       renderItem={renderRow}
@@ -497,6 +566,7 @@ function DraggableSectionsBlock({
 
   return (
     <SidebarDragSequence
+      kind="project"
       items={items}
       keyExtractor={sectionKeyExtractor}
       renderItem={renderSection}

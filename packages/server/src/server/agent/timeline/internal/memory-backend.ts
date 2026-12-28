@@ -166,6 +166,13 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
     return this.requireState(scope).projection.getRows().filter(isPromptRow).map(cloneRow);
   }
 
+  messageRows(scope: TimelineScope): ProjectedTimelineRow[] {
+    return this.requireState(scope)
+      .projection.getRows()
+      .filter((row) => row.item.type === "user_message" || row.item.type === "assistant_message")
+      .map(cloneRow);
+  }
+
   setRewind(scope: TimelineScope, rewind: TimelineRewindIntent | null): TimelineHead {
     const state = this.requireState(scope);
     state.rewind = rewind ? { ...rewind } : null;

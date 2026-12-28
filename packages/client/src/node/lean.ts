@@ -5,6 +5,7 @@ import { leanProtocolCodec } from "../daemon-protocol-codec-lean.js";
 import { HostTransportBudget } from "./buffering.js";
 import { createHostTransportFactory, type HostTransportOptions } from "./transport.js";
 
+export { createHostChannelTransport } from "../hosts/channel.js";
 export { parseHostTarget };
 export { HostTransportBudget } from "./buffering.js";
 export { createHostTransportFactory, type HostTransportOptions } from "./transport.js";
@@ -24,6 +25,7 @@ export {
   type PaseoTerminal,
   type PaseoTerminalActions,
 } from "../terminals/index.js";
+export { describePluginReads, queryPluginRead, type PluginReadDescriptor } from "./plugin-reads.js";
 
 /**
  * Node host client that uses envelope-level protocol parsing instead of loading

@@ -57,12 +57,17 @@ Alias: `paseo agent ls`. Lists active, non-archived agents in active workspaces 
 | --------------------- | --------------------------------------------------------------------------------- |
 | `-a, --all`           | Include archived and background agents. Adds `BACKGROUND` and `ARCHIVED` columns. |
 | `-g, --global`        | List agents across all directories and workspaces.                                |
+| `--attention`         | Show agents with pending requests or unread results.                              |
+| `--all-hosts`         | List across all directories on this host and its online connected hosts.          |
 | `--background`        | Include background agents and agents in background workspaces.                    |
 | `--label <key=value>` | Filter by exact label match (repeatable).                                         |
 | `--thinking <id>`     | Filter by thinking option ID.                                                     |
 
+JSON includes the daemon’s `requiresAttention`, `attentionReason` and `attentionTimestamp` when available. `pendingRequestIds` lists outstanding requests. With `--all-hosts`, each row includes `serverId` and unavailable hosts are reported on stderr.
+
 ```bash
 paseo ls
+paseo ls --attention --all-hosts --json
 paseo ls -a -g --json
 paseo ls --background --label team=core
 ```
@@ -520,8 +525,11 @@ Lists, approves, or denies pending tool-permission requests from agents.
 | `paseo permit allow <agent> [req_id]` | Approve a request. `--all` approves all pending requests for `<agent>`; `--input <json>` passes modified tool input parameters.                            |
 | `paseo permit deny <agent> [req_id]`  | Deny a request. `--all` denies all pending requests for `<agent>`; `--message <msg>` provides a denial reason; `--interrupt` stops the agent after denial. |
 
+Use `--all-hosts` to include online connected hosts. Each row includes `serverId` and omits the request description.
+
 ```bash
 paseo permit ls
+paseo permit ls --all-hosts --json
 paseo permit allow abc123 --all
 paseo permit deny abc123 req_456 --message "Do not push directly" --interrupt
 ```
@@ -566,19 +574,21 @@ paseo usage inspect claude:default --json
 :::entry[`paseo plugin <init|ls|logs|install|update|reload|enable|disable|require|unrequire|remove>` — Manage plugins {#paseo-plugin}]
 Scaffolds and manages trusted, unsandboxed plugins on a daemon. `install` has the alias `add`.
 
-| Subcommand                      | Flags and behavior                                                                                                                                                                                                                                                |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paseo plugin init <directory>` | Scaffold a typecheckable local plugin. `--id <id>` sets the manifest ID (defaults to directory name); `--server-only` omits client UI files and React dependencies.                                                                                               |
-| `paseo plugin ls [id]`          | List configured plugins (or one plugin by ID) without contacting remote sources.                                                                                                                                                                                  |
-| `paseo plugin logs <id>`        | Show recent daemon-side stdout and stderr for a plugin.                                                                                                                                                                                                           |
-| `paseo plugin install <source>` | Alias `add`. Trust and install from registry (`owner/slug`), local directory (`./plugin`), Git (`git:owner/repo` or URL, optional `:subdir`), or `npm:`. `--id <id>` overrides the runtime ID; `--ref <ref>` pins a Git ref; `--path <path>` sets a subdirectory. |
-| `paseo plugin update [id]`      | Review and apply updates. `--all` checks all plugins; `--check` lists updates without installing; `--yes` applies without prompting; `--ref <ref>` applies a Git ref; `--version <version>` applies an npm version, tag, or range.                                |
-| `paseo plugin reload <id>`      | Stop and restart a plugin, waiting behind queued plugin work.                                                                                                                                                                                                     |
-| `paseo plugin enable <id>`      | Enable a disabled plugin.                                                                                                                                                                                                                                         |
-| `paseo plugin disable <id>`     | Disable a plugin without removing its configuration.                                                                                                                                                                                                              |
-| `paseo plugin require <id>`     | Mark a plugin as required for the daemon to start and stay running. Pass `--offline` to edit local `config.json` directly when the daemon is stopped.                                                                                                             |
-| `paseo plugin unrequire <id>`   | Clear the required flag from a plugin. Pass `--offline` when the local daemon is stopped.                                                                                                                                                                         |
-| `paseo plugin remove <id>`      | Remove a plugin's configuration from the daemon.                                                                                                                                                                                                                  |
+| Subcommand                                              | Flags and behavior                                                                                                                                                                                                                                                |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paseo plugin init <directory>`                         | Scaffold a typecheckable local plugin. `--id <id>` sets the manifest ID (defaults to directory name); `--server-only` omits client UI files and React dependencies.                                                                                               |
+| `paseo plugin ls [id]`                                  | List configured plugins (or one plugin by ID) without contacting remote sources.                                                                                                                                                                                  |
+| `paseo plugin reads <plugin>`                           | Discover [reads published by one plugin](/docs/reference/plugins#plugin-reads). Use `--json` for JSON Schemas and the server ID.                                                                                                                                  |
+| `paseo plugin read <plugin> <read-id> --server-id <id>` | Refresh discovery and query that host. Pass `--stdin` for a JSON object on standard input. Input defaults to `{}`.                                                                                                                                                |
+| `paseo plugin logs <id>`                                | Show recent daemon-side stdout and stderr for a plugin.                                                                                                                                                                                                           |
+| `paseo plugin install <source>`                         | Alias `add`. Trust and install from registry (`owner/slug`), local directory (`./plugin`), Git (`git:owner/repo` or URL, optional `:subdir`), or `npm:`. `--id <id>` overrides the runtime ID; `--ref <ref>` pins a Git ref; `--path <path>` sets a subdirectory. |
+| `paseo plugin update [id]`                              | Review and apply updates. `--all` checks all plugins; `--check` lists updates without installing; `--yes` applies without prompting; `--ref <ref>` applies a Git ref; `--version <version>` applies an npm version, tag, or range.                                |
+| `paseo plugin reload <id>`                              | Stop and restart a plugin, waiting behind queued plugin work.                                                                                                                                                                                                     |
+| `paseo plugin enable <id>`                              | Enable a disabled plugin.                                                                                                                                                                                                                                         |
+| `paseo plugin disable <id>`                             | Disable a plugin without removing its configuration.                                                                                                                                                                                                              |
+| `paseo plugin require <id>`                             | Mark a plugin as required for the daemon to start and stay running. Pass `--offline` to edit local `config.json` directly when the daemon is stopped.                                                                                                             |
+| `paseo plugin unrequire <id>`                           | Clear the required flag from a plugin. Pass `--offline` when the local daemon is stopped.                                                                                                                                                                         |
+| `paseo plugin remove <id>`                              | Remove a plugin's configuration from the daemon.                                                                                                                                                                                                                  |
 
 ```bash
 paseo plugin init ./my-plugin --server-only

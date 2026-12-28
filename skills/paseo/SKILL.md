@@ -9,6 +9,8 @@ Paseo is a remote daemon that manages coding agents, terminals. Control it throu
 
 Call `list_hosts` to discover the calling daemon (`self`) and its registered destinations (`hosts`). Use a destination's `serverId` for tool calls; labels are display names.
 
+To send an instruction to a shared conversation on another host, call `list_instruction_targets` even if the host is absent from `list_hosts`. Call `send_host_instruction` with the target’s `destinationId` as `serverId`, its `workspaceId` and `agentId`, and your `prompt`. The receiving host sets the approval policy.
+
 `create_workspace`, `list_workspaces`, `inspect_workspace`, `update_workspace`, `create_agent`, `send_agent_prompt`, `subscribe_agent`, `unsubscribe_agent`, `get_agent_status`, `get_agent_activity`, and `list_agents` accept `serverId`. Omit it for the calling daemon. Other MCP tools operate on the calling daemon.
 
 Keep an agent's `{ serverId, agentId }` together. For example, call `send_agent_prompt` with:
@@ -150,7 +152,29 @@ Only set feature IDs returned by `inspect_provider`. For Codex fast mode, look f
 
 ## Schedules and heartbeats
 
-**`create_schedule`** — starts a new agent on a cron cadence. Required: `prompt`, `cron`, `provider`. Optional: `timezone`, `name`, `cwd`, `archiveOnFinish`, `maxRuns`, `expiresIn`. Use when the recurring work should live in fresh agents. Runs archive their workspace when they end; pass `archiveOnFinish: false` when someone reads or answers the run afterward.
+Use `create_schedule` with `prompt`, `cron` and `provider` (defaults to the calling agent's provider in agent sessions). Optional fields include `name`, `timezone`, `cwd`, `isolation`, `maxRuns` and `expiresIn`. Use `update_schedule` with the schedule `id` to change an existing schedule.
+
+Check that the tool advertises `sessionPolicy` before requesting reuse. Older hosts may discard unknown fields. Use these values on create or update.
+
+- `fresh` (default) creates both each run. Set `archiveOnFinish: false` to keep the results active.
+- `shared-workspace` keeps one workspace and starts a new agent each run.
+- `shared-agent` keeps both the workspace and the agent.
+
+For either shared policy, omit IDs on create to let the schedule create its own workspace. To select an existing one, use `list_workspaces` and supply its exact `workspaceId` and the project root as `cwd`. To pin an existing conversation, also pass `agentId` from `list_agents` scoped to that workspace and use `shared-agent`. The selected agent uses its own model and approval settings. Ask if the target is ambiguous. Shared workspaces stay active. Archived selections require explicit reselection.
+
+For example, to keep an existing schedule in a chosen workspace with a fresh agent each run, pass this input to `update_schedule`.
+
+```json
+{
+  "id": "schedule-id",
+  "cwd": "/projects/demo",
+  "sessionPolicy": "shared-workspace",
+  "workspaceId": "wks_demo",
+  "agentId": null
+}
+```
+
+Omitted fields on update keep their values. Clear both IDs with `null` to return to schedule-managed creation. Verify `target.config` with `inspect_schedule` after saving. If provisioning was interrupted, pause, inspect the last run for unfinished work, then save `fresh` with both IDs cleared before restoring the desired policy and resuming.
 
 **`create_heartbeat`** — sends you a prompt on a cron cadence. Required: `prompt`, `cron`. Optional: `timezone`, `name`, `maxRuns`, `expiresIn`. Use for reminders, PR/build babysitting, and status checks that should return to this conversation.
 
