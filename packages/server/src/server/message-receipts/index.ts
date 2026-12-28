@@ -99,13 +99,21 @@ export class MessageReceipts {
   }
 
   /**
-   * Hands a message to an owner that delivers it later. A delivered message is not handed over
-   * again, and no receipt is written until that owner calls `complete`.
+   * Hands a message to an owner that delivers it later. The queue proves acceptance until
+   * its owner calls `complete`. Only an explicit refusal proves the handoff never happened.
    */
   accept(input: AcceptMessageInput): Promise<void> {
     const key = receiptKey(input);
     return this.exclusive(key, async () => {
-      if (!this.isDelivered(key, digest(input.request))) await input.admit();
+      const fingerprint = digest(input.request);
+      if (this.isDelivered(key, fingerprint)) return;
+      try {
+        await input.admit();
+      } catch (error) {
+        if (error instanceof MessageDeliveryError && error.deliveryOutcome === "not_submitted")
+          this.table.save(key, { agentId: input.agentId, fingerprint, state: "not_submitted" });
+        throw error;
+      }
     });
   }
 
