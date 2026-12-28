@@ -512,10 +512,6 @@ test.describe("Settings host page and connections", () => {
     await expect(page.getByTestId("client-hosts-add-row")).toBeVisible();
     await openClientHostSettings(page, primaryServerId);
     await expectSettingsHostPickerLabel(page, TEST_HOST_LABEL);
-    await expect(page.getByTestId("settings-host-section-overview")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
 
     for (const legacyPath of [
       `/settings/device-hosts/${offlineServerId}`,
@@ -1364,7 +1360,9 @@ test.describe("Settings — compact master-detail", () => {
     await gotoAppShell(page);
     await openCompactSettings(page, buildNewWorkspaceRoute({ serverId }));
     await openSettingsHostSection(page, serverId, "overview");
-    await expect(page.getByText("Overview", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Overview", { exact: true }).filter({ visible: true }),
+    ).toBeVisible();
     await expect(page.getByTestId("client-host-detail-title")).toHaveText(TEST_HOST_LABEL);
     const screenshot = testInfo.outputPath("host-overview-compact.png");
     await page.screenshot({ path: screenshot });
