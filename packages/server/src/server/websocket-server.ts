@@ -249,7 +249,8 @@ import {
 } from "./lifecycle-reasons.js";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 
-import type { SecurityMode } from "@getpaseo/relay/e2ee";
+import { admitSecuredRelaySocket } from "./websocket/secure-relay-ingress.js";
+import type { KeyPair, SecurityMode } from "@getpaseo/relay/e2ee";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
 import type {
   DaemonPasswordChangeOutcome,
@@ -379,6 +380,7 @@ interface WebSocketConnectionIdentity {
 }
 
 interface WebSocketServerConfig {
+  daemonKeyPair?: KeyPair;
   allowedOrigins?: Set<string>;
   hostnames?: HostnamesConfig;
   getAllowedOrigins?: () => Set<string>;
@@ -1510,6 +1512,25 @@ export class VoiceAssistantWebSocketServer {
     });
     wss.on("connection", (ws, request) => {
       const socket = Object.assign(ws, { maxFrameBytes: DIRECT_WEBSOCKET_FRAME_BYTES });
+      if (new URL(request.url ?? "/ws", "http://localhost").searchParams.get("secure") === "1") {
+        if (!wsConfig.daemonKeyPair) {
+          socket.close(1011, "Secure direct transport unavailable");
+          return;
+        }
+        void admitSecuredRelaySocket(
+          socket,
+          {
+            daemonKeyPair: wsConfig.daemonKeyPair,
+            logger: this.logger,
+            requireProtectedMode: () => true,
+          },
+          async ({ socket: securedSocket }) =>
+            this.attachSocket(securedSocket, request, undefined, false, {
+              admission: this.accessService.admitOnOpen({ localIpc: false }),
+            }),
+        );
+        return;
+      }
       void this.attachAuthenticatedSocket(socket, request);
     });
     return wss;

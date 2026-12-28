@@ -6,8 +6,20 @@ import type {
 } from "@getpaseo/protocol/messages";
 import type { CreateAgentRequestOptions, CreateWorkspaceRequestOptions } from "../daemon-client.js";
 
+// Preserve the public RPC error instance when the dispatcher denies a creation request.
+const deniedCreations = new WeakSet<Error>();
+export function markCreationDenied(error: Error): void {
+  deniedCreations.add(error);
+}
+
 /** This transmission failed before creation dispatch, including dispatcher authorization denial. */
 export class CreationNotSentError extends Error {
+  static is(error: unknown): error is Error {
+    return (
+      error instanceof CreationNotSentError ||
+      (error instanceof Error && deniedCreations.has(error))
+    );
+  }
   readonly code?: string;
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
@@ -253,7 +265,7 @@ export class CreationClient {
       this.finish(operation, result);
     } catch (error) {
       // Not-sent proof belongs to one transmission, not to earlier automatic replays.
-      const notSent = error instanceof CreationNotSentError;
+      const notSent = CreationNotSentError.is(error);
       if (!notSent) operation.mayHaveBeenSent = true;
       const failure =
         notSent && (operation.mayHaveBeenSent || operation.pendingRequests > 1)
@@ -262,8 +274,7 @@ export class CreationClient {
       const connectionLost =
         error instanceof Error && "code" in error && error.code === "DAEMON_CONNECTION_LOST";
       // A queued request with definitive unsent proof has nothing to recover on reconnect.
-      if (operation.settled || (connectionLost && !(failure instanceof CreationNotSentError)))
-        return;
+      if (operation.settled || (connectionLost && !CreationNotSentError.is(failure))) return;
       this.fail(operation, failure);
     } finally {
       operation.pendingRequests--;

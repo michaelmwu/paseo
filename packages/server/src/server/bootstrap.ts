@@ -2459,6 +2459,7 @@ async function assemblePaseoDaemon({
               daemonConfigStore,
               mcpBaseUrl,
               {
+                daemonKeyPair: daemonKeyPair.keyPair,
                 getAllowedOrigins: () => allowedOrigins,
                 getHostnames: () => configuredHostnames,
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,

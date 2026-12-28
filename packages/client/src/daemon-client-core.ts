@@ -66,7 +66,7 @@ import {
   DEFAULT_CLIENT_CAPABILITIES,
   type TimelineSubscription,
 } from "./connection/index.js";
-import { CreationClient, CreationNotSentError } from "./creation/index.js";
+import { CreationClient, CreationNotSentError, markCreationDenied } from "./creation/index.js";
 import type { CreationSnapshot, QueuedAgentMessagePayload } from "@getpaseo/protocol/messages";
 import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
 import {
@@ -3351,7 +3351,7 @@ export class DaemonClientCore {
         err instanceof DaemonRpcError &&
         err.code === "access_denied"
       ) {
-        err = new CreationNotSentError(err);
+        markCreationDenied(err);
       }
       // Close clears both waiters and the queue. Keep callback ownership proof locally
       // so either rejection can release admission without reclassifying a dispatched frame.

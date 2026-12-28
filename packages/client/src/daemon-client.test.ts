@@ -14919,7 +14919,8 @@ test.each(["agent", "workspace", "legacy agent", "legacy workspace"] as const)(
         payload: { requestId: request.requestId, error: "Denied", code: "access_denied" },
       }),
     );
-    expect(await outcome).toBeInstanceOf(CreationNotSentError);
-    expect(await outcome).toMatchObject({ cause: { code: "access_denied" } });
+    expect(await outcome).toBeInstanceOf(DaemonRpcError);
+    expect(await outcome).toMatchObject({ code: "access_denied" });
+    expect(CreationNotSentError.is(await outcome)).toBe(true);
   },
 );
