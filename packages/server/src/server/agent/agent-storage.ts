@@ -111,6 +111,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   title: z.string().nullable().optional(),
   labels: z.record(z.string(), z.string()).default({}),
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
+  lifecycleChangedAt: z.number().int().nonnegative().optional(),
+  lastTurnOutcome: z.enum(["completed", "failed", "cancelled"]).optional(),
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
   lastModeId: z.string().nullable().optional(),
@@ -550,6 +552,11 @@ export class AgentStorage {
     // editing its record from editing the stored one. A record no read could parse, say from a
     // provider's stray value, is kept as written rather than failing the write.
     const copy: StoredAgentRecord = JSON.parse(encodeAgentRecord(record));
+    if (previous && previous.lastStatus !== copy.lastStatus) copy.lifecycleChangedAt = Date.now();
+    else if (previous?.lifecycleChangedAt !== undefined)
+      copy.lifecycleChangedAt = previous.lifecycleChangedAt;
+    if (previous?.lastTurnOutcome && previous.lastSettledTurnId === copy.lastSettledTurnId)
+      copy.lastTurnOutcome ??= previous.lastTurnOutcome;
     const next = STORED_AGENT_SCHEMA.safeParse(copy).data ?? copy;
     if (!table.writeIfChanged(next)) return;
     this.cacheRecord(next);

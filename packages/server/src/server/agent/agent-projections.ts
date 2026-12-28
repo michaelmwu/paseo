@@ -156,6 +156,7 @@ export function toStoredAgentRecord(
     labels: agent.labels,
     metadata: agent.metadata,
     lastStatus: agent.lifecycle,
+    lastTurnOutcome: agent.lastTurnOutcome,
     lastModeId: agent.currentModeId ?? config?.modeId ?? null,
     config: config ?? null,
     launchEnv: agent.launchEnv ? { ...agent.launchEnv } : undefined,

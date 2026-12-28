@@ -1059,6 +1059,7 @@ interface ManagedAgentBase {
   /** Provider-owned session metrics, replaced whole on every provider update. */
   sessionMetrics?: AgentMetric[];
   lastError?: string;
+  lastTurnOutcome?: StoredAgentRecord["lastTurnOutcome"];
   lastSettledTurnId?: string | null;
   /**
    * Set when a timeline write the run did not wait for failed, so the history is missing items.
@@ -1496,6 +1497,7 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
     workspaceId: storedRecord.workspaceId,
     owner: storedRecord.owner,
     background: storedRecord.background,
+    lastTurnOutcome: storedRecord.lastTurnOutcome,
     lastSettledTurnId: storedRecord.lastSettledTurnId ?? null,
     approveProjectResources: !storedRecord.archivedAt,
   };
@@ -7881,6 +7883,7 @@ export class AgentManager {
       storedRuntimeInfo?: AgentRuntimeInfo;
       sessionMetrics?: AgentMetric[];
       lastError?: string;
+      lastTurnOutcome?: StoredAgentRecord["lastTurnOutcome"];
       lastSettledTurnId?: string | null;
       attention?: AttentionState;
       /**
@@ -8226,6 +8229,7 @@ export class AgentManager {
           storedRuntimeInfo?: AgentRuntimeInfo;
           sessionMetrics?: AgentMetric[];
           lastError?: string;
+          lastTurnOutcome?: StoredAgentRecord["lastTurnOutcome"];
           lastSettledTurnId?: string | null;
           attention?: AttentionState;
           persistence?: AgentPersistenceHandle;
@@ -8278,6 +8282,7 @@ export class AgentManager {
       lastUsage: options.lastUsage,
       sessionMetrics: options.sessionMetrics,
       lastError: options.lastError,
+      lastTurnOutcome: options.lastTurnOutcome,
       lastSettledTurnId: options.lastSettledTurnId ?? null,
       attention: resolveInitialAttention(options.attention),
       internal: config.internal ?? false,
@@ -8929,6 +8934,10 @@ export class AgentManager {
       terminalDisposition !== "stale" ? (eventTurnId ?? randomUUID()) : undefined;
     if (settledTurnId) {
       agent.lastSettledTurnId = settledTurnId;
+      if (event.type === "turn_canceled") agent.lastTurnOutcome = "cancelled";
+      else if (event.type === "turn_failed" || agent.historySaveError)
+        agent.lastTurnOutcome = "failed";
+      else agent.lastTurnOutcome = "completed";
     }
     this.runs.settleTerminalRun(agent.id, eventTurnId, settledTurnId);
     const outcome = { type: event.type, turnId: eventTurnId };

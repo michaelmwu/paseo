@@ -1,3 +1,4 @@
+import type { HostInstructionsRuntime } from "./host-instructions/runtime.js";
 // New session subsystems live under `session/<domain>/`, not in this file.
 import {
   findCheckoutWorkspace,
@@ -682,6 +683,7 @@ export interface SessionOptions {
   };
   pushNotifications: PushRegistrar;
   paseoHome: string;
+  hostInstructions?: HostInstructionsRuntime;
   worktreesRoot?: string;
   agentManager: AgentManager;
   agentProjector?: Pick<AgentProjector, "projectStored">;
@@ -1043,6 +1045,7 @@ export class Session {
     | null;
   private readonly sessionLogger: pino.Logger;
   private readonly paseoHome: string;
+  private readonly hostInstructions: HostInstructionsRuntime | undefined;
   private readonly projectIconStore: ProjectIconStore;
   private readonly projectIcons: ProjectIconReader;
   private readonly worktreesRoot: string | undefined;
@@ -1242,6 +1245,7 @@ export class Session {
     this.onWorkspaceRecovered = onWorkspaceRecovered ?? null;
     this.pushNotifications = pushNotifications;
     this.paseoHome = paseoHome;
+    this.hostInstructions = options.hostInstructions;
     this.messageReceipts = options.messageReceipts;
     this.agentMessages = options.agentMessages;
     this.ownsAgentQueue = !options.agentQueue;
@@ -4681,6 +4685,21 @@ export class Session {
   }
 
   private async dispatchMiscMessage(msg: SessionInboundMessage): Promise<void> {
+    if (msg.type === "host.instructions.manage.request") {
+      if (!this.hostInstructions) throw new Error("Host instructions are unavailable");
+      const { requests, ...result } = await this.hostInstructions.manage(msg.command);
+      this.emit({
+        type: "host.instructions.manage.response",
+        payload: {
+          requestId: msg.requestId,
+          ...result,
+          ...(this.authorization.allowsInbound({ type: "fetch_agent_timeline_request" })
+            ? { requests }
+            : {}),
+        },
+      });
+      return;
+    }
     switch (msg.type) {
       case "list_commands_request":
         await this.handleListCommandsRequest(msg);
