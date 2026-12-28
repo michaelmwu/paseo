@@ -1,3 +1,4 @@
+import { MessageAcceptanceStore } from "./message-receipts/acceptance.js";
 import { HostInstructionsRuntime } from "./host-instructions/runtime.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
@@ -1335,6 +1336,9 @@ async function assemblePaseoDaemon({
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
   const agentManager = new AgentManager({
+    messageAcceptanceStore: new MessageAcceptanceStore(
+      path.join(config.paseoHome, "message-acceptance"),
+    ),
     pluginLifecycle: pluginRuntime,
     pluginSessions: pluginRuntime,
     clients: initialAgentManagerState.clients,

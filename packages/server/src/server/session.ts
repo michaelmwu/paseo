@@ -11609,7 +11609,13 @@ export class Session {
         throw error;
       }
     };
-    await this.messageReceipts.send({ agentId, messageId, request, send });
+    await this.messageReceipts.send({
+      agentId,
+      messageId,
+      request,
+      send,
+      ...this.acceptanceEvidence(agentId, messageId, prompt),
+    });
     return queued ? { deliveryStatus: "queued", messageId } : undefined;
   }
 
@@ -11670,6 +11676,18 @@ export class Session {
     return receipt;
   }
 
+  private acceptanceEvidence(
+    agentId: string,
+    clientMessageId: string,
+    prompt: ResolvedAgentPrompt["prompt"],
+  ) {
+    const identity = { agentId, clientMessageId, prompt };
+    return {
+      isAccepted: () => this.agentManager.hasAcceptedSubmittedMessage(identity),
+      onCompleted: () => this.agentManager.forgetAcceptedSubmittedMessage(identity),
+    };
+  }
+
   private async handleGetMessageDeliveryStatus(
     msg: Extract<SessionInboundMessage, { type: "agent.message.get_delivery_status.request" }>,
   ): Promise<void> {
@@ -11690,6 +11708,7 @@ export class Session {
         agentId,
         messageId: msg.messageId,
         request,
+        isAccepted: this.acceptanceEvidence(agentId, msg.messageId, payload.prompt).isAccepted,
         isQueued: async () =>
           (await this.agentMessages.list(agentId)).items.some(
             (item) => item.id === msg.messageId && item.fingerprint === fingerprintRequest(request),
@@ -11827,7 +11846,13 @@ export class Session {
         else await enqueue();
         await this.agentQueue.flush({ agentId });
       } else if (messageId) {
-        await this.messageReceipts.send({ agentId, messageId, request, send });
+        await this.messageReceipts.send({
+          agentId,
+          messageId,
+          request,
+          send,
+          ...this.acceptanceEvidence(agentId, messageId, prompt),
+        });
       } else {
         await send(async () => {});
       }

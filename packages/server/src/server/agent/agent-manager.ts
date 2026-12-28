@@ -1,3 +1,8 @@
+import type {
+  MessageAcceptanceStore,
+  SubmittedMessageIdentity,
+} from "../message-receipts/acceptance.js";
+import { messageFingerprint } from "../message-receipts/fingerprint.js";
 import { isDeepStrictEqual } from "node:util";
 import { setImmediate } from "node:timers/promises";
 import type {
@@ -813,6 +818,7 @@ export interface AgentManagerOptions {
   clients?: ProviderClientMap;
   providerDefinitions?: ProviderEnabledMap;
   idFactory?: () => string;
+  messageAcceptanceStore?: MessageAcceptanceStore;
   registry?: AgentStorage;
   onAgentAttention?: AgentAttentionCallback;
   onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
@@ -903,6 +909,7 @@ function toProviderRunOptions(options?: AgentPromptSubmissionOptions): AgentRunO
     uploadedImages: _,
     uploadedImagesByMessageId: _byMsg,
     authorsByMessageId: _authors,
+    submittedMessages: _submissions,
     caller: _caller,
     ...providerOptions
   } = options;
@@ -915,6 +922,7 @@ function toProviderSteerOptions(options?: AgentPromptSteerOptions): AgentSteerOp
     uploadedImages: _,
     uploadedImagesByMessageId: _byMsg,
     authorsByMessageId: _authors,
+    submittedMessages: _submissions,
     allowReplace: _allowReplace,
     caller: _caller,
     ...providerOptions
@@ -1654,6 +1662,7 @@ export class AgentManager {
   } | null = null;
   private readonly usageListeners = new Set<UsageObservedListener>();
   private readonly idFactory: () => string;
+  private readonly messageAcceptanceStore?: MessageAcceptanceStore;
   private readonly registry?: AgentStorage;
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
   private readonly backgroundTasks = new Set<Promise<void>>();
@@ -1725,6 +1734,7 @@ export class AgentManager {
     this.timeline = options.timeline ?? new AgentTimeline();
     this.providerSubagents = new ProviderSubagentStore(this.timeline);
     this.idFactory = options.idFactory ?? (() => randomUUID());
+    this.messageAcceptanceStore = options.messageAcceptanceStore;
     this.registry = options?.registry;
     this.onAgentAttention = options?.onAgentAttention;
     this.onWorkspaceStateMayHaveChanged = options?.onWorkspaceStateMayHaveChanged;
@@ -2791,6 +2801,14 @@ export class AgentManager {
   }
 
   /** What the agent's history shows of messages sent to it, without reading the rest of it. */
+  async hasAcceptedSubmittedMessage(input: SubmittedMessageIdentity): Promise<boolean> {
+    return (await this.messageAcceptanceStore?.has(input)) ?? false;
+  }
+
+  async forgetAcceptedSubmittedMessage(input: SubmittedMessageIdentity): Promise<void> {
+    await this.messageAcceptanceStore?.forget(input);
+  }
+
   async findDeliveryEvidence(id: string, keys: DeliveryKeys): Promise<DeliveryEvidence> {
     await this.requireHistory(id);
     return await this.timeline.findDeliveryEvidence({ agentId: id }, keys);
@@ -5826,6 +5844,8 @@ export class AgentManager {
       }
     }
     this.touchUpdatedAt(agent);
+    if (this.messageAcceptanceStore)
+      await this.persistMessageAcceptances({ agentId, prompt, options });
     if (options?.clientMessageId) {
       await this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "accepted", {
         uploadedImages: options.uploadedImages,
@@ -6038,6 +6058,7 @@ export class AgentManager {
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
       this.trackPendingSubmittedPrompt(agentId, options, effectivePrompt);
       const result = await agent.session.startTurn(effectivePrompt, toProviderRunOptions(options));
+      await this.persistMessageAcceptances({ agentId, prompt, options });
       if (pendingRun.settled) {
         this.clearPendingSubmittedPrompt(agentId, options);
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);
@@ -6616,6 +6637,8 @@ export class AgentManager {
           agent.id,
           getNotificationOnlySourceAgentIds(prompt),
         );
+        if (this.messageAcceptanceStore)
+          await this.persistMessageAcceptances({ agentId: agent.id, prompt, options });
         await this.recordAcceptedSteer(
           agent,
           prompt,
@@ -6665,6 +6688,8 @@ export class AgentManager {
               agent.id,
               getNotificationOnlySourceAgentIds(prompt),
             );
+            if (this.messageAcceptanceStore)
+              await this.persistMessageAcceptances({ agentId: agent.id, prompt, options });
             await this.recordAcceptedSteer(
               agent,
               prompt,
@@ -7612,6 +7637,14 @@ export class AgentManager {
 
   async deleteAgentState(agentId: string): Promise<void> {
     await this.discardRetainedAgentState(agentId);
+    try {
+      await this.messageAcceptanceStore?.forgetAgent(agentId);
+    } catch (error) {
+      this.logger.warn(
+        { err: error, agentId },
+        "Could not clean message acceptance records for the removed agent",
+      );
+    }
   }
 
   async notifyAgentRemoved(
@@ -9741,6 +9774,35 @@ export class AgentManager {
       agent.lastSettledTurnId = randomUUID();
     }
     this.emitState(agent);
+  }
+
+  private async persistMessageAcceptances(input: {
+    agentId: string;
+    prompt: AgentPromptInput;
+    options?: AgentRunOptions;
+  }): Promise<void> {
+    if (!this.messageAcceptanceStore) return;
+    const submissions =
+      input.options?.submittedMessages ??
+      (input.options?.clientMessageId
+        ? [
+            {
+              clientMessageId: input.options.clientMessageId,
+              promptFingerprint: messageFingerprint(input.prompt),
+            },
+          ]
+        : []);
+    for (const submission of submissions) {
+      try {
+        await this.messageAcceptanceStore.record({ agentId: input.agentId, ...submission });
+      } catch (error) {
+        // A journal failure cannot undo provider acceptance or fail the running turn.
+        this.logger.error(
+          { err: error, agentId: input.agentId, clientMessageId: submission.clientMessageId },
+          "Could not persist message acceptance",
+        );
+      }
+    }
   }
 
   private async recordSubmittedPrompt(

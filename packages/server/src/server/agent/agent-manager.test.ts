@@ -1,3 +1,5 @@
+import { createTestAgentMessages } from "../test-utils/agent-messages.js";
+import { MessageAcceptanceStore } from "../message-receipts/acceptance.js";
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
 import {
@@ -23584,4 +23586,149 @@ test("error attention first raised by a rename's state update is stored", async 
     requiresAttention: true,
     attentionReason: "error",
   });
+});
+
+test("an acceptance journal failure does not fail or lose a fast provider turn", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "message-acceptance-failure-"));
+  const acceptancePath = join(workdir, "blocked-directory");
+  writeFileSync(acceptancePath, "not a directory");
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    messageAcceptanceStore: new MessageAcceptanceStore(acceptancePath),
+    logger,
+  });
+  let agentId: string | null = null;
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    await manager.runAgent(agent.id, "fast turn", {
+      clientMessageId: "accepted-but-not-journaled",
+    });
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+    rmSync(acceptancePath);
+    await expect(
+      manager.hasAcceptedSubmittedMessage({
+        agentId: agent.id,
+        clientMessageId: "accepted-but-not-journaled",
+        prompt: "fast turn",
+      }),
+    ).resolves.toBe(false);
+  } finally {
+    if (agentId) await manager.closeAgent(agentId);
+    await manager.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("batched agent messages retain each original payload's acceptance identity", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "message-acceptance-batch-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const acceptancePath = join(workdir, "acceptance");
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    messageAcceptanceStore: new MessageAcceptanceStore(acceptancePath),
+    logger,
+  });
+  const delivery = createTestAgentMessages({
+    agentManager: manager,
+    agentStorage: storage,
+    logger,
+  });
+  let agentId: string | null = null;
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    const first = await delivery.enqueue({
+      recipientId: agent.id,
+      messageId: "batch-first",
+      text: "first payload",
+      source: { kind: "agent-message", agentId: "sender-one" },
+    });
+    const second = await delivery.enqueue({
+      recipientId: agent.id,
+      messageId: "batch-second",
+      text: "second payload",
+      source: { kind: "agent-message", agentId: "sender-two" },
+    });
+    await Promise.all([first.dispatched, second.dispatched]);
+    await delivery.close();
+    // Reconstructed evidence has no dependency on either the batch envelope or live rows.
+    const evidence = new MessageAcceptanceStore(acceptancePath);
+    await expect(
+      evidence.has({ agentId: agent.id, clientMessageId: "batch-first", prompt: "first payload" }),
+    ).resolves.toBe(true);
+    await expect(
+      evidence.has({
+        agentId: agent.id,
+        clientMessageId: "batch-second",
+        prompt: "second payload",
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      evidence.has({ agentId: agent.id, clientMessageId: "batch-first", prompt: "second payload" }),
+    ).resolves.toBe(false);
+  } finally {
+    await delivery.close();
+    if (agentId) await manager.closeAgent(agentId);
+    await manager.flush();
+    await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("steering journals only acknowledged submissions", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "message-acceptance-steer-"));
+  const session = new SteeringTestSession({ provider: "codex", cwd: workdir });
+  class ReceiptSteerClient extends TestAgentClient {
+    override async createSession(): Promise<AgentSession> {
+      return session;
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReceiptSteerClient() },
+    messageAcceptanceStore: new MessageAcceptanceStore(join(workdir, "acceptance")),
+    logger,
+  });
+  let agentId: string | null = null;
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    const run = manager.streamAgent(agent.id, "initial");
+    await run.next();
+    session.steerResult = "unavailable";
+    await expect(
+      manager.steerAgentRun(agent.id, "rejected steer", { clientMessageId: "not-accepted" }),
+    ).resolves.toEqual({ status: "unavailable" });
+    await expect(
+      manager.hasAcceptedSubmittedMessage({
+        agentId: agent.id,
+        clientMessageId: "not-accepted",
+        prompt: "rejected steer",
+      }),
+    ).resolves.toBe(false);
+    session.steerResult = "accepted";
+    await expect(
+      manager.steerAgentRun(agent.id, "accepted steer", { clientMessageId: "accepted" }),
+    ).resolves.toMatchObject({ status: "accepted" });
+    await expect(
+      manager.hasAcceptedSubmittedMessage({
+        agentId: agent.id,
+        clientMessageId: "accepted",
+        prompt: "accepted steer",
+      }),
+    ).resolves.toBe(true);
+    await manager.cancelAgentRun(agent.id);
+    await run.return();
+  } finally {
+    if (agentId) await manager.closeAgent(agentId);
+    await manager.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
 });

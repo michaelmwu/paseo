@@ -593,7 +593,11 @@ export async function sendPromptToAgent(
         sessionMode: joined.sessionMode,
         unarchive: joined.unarchive,
         runOptions: joined.messageId
-          ? { ...send.runOptions, clientMessageId: joined.messageId }
+          ? {
+              ...send.runOptions,
+              clientMessageId: joined.messageId,
+              submittedMessages: joined.submittedMessages,
+            }
           : send.runOptions,
       }),
   );

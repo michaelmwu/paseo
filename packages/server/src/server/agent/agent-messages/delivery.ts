@@ -1,3 +1,5 @@
+import type { SubmittedMessageFingerprint } from "../agent-sdk-types.js";
+import { messageFingerprint } from "../../message-receipts/fingerprint.js";
 import {
   AgentModeUnavailableError,
   AgentTurnBusyError,
@@ -204,6 +206,7 @@ interface DispatchRequest {
   /** Per-message uploaded images so multi-row batches keep each image on the row that owns it. */
   uploadedImagesByMessageId: ReadonlyMap<string, readonly UploadedImage[]>;
   /** The account behind each person's message in the batch, so every row keeps its own author. */
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   authorsByMessageId: ReadonlyMap<string, UserMessageAuthor>;
   /** Resolved live caller for the batch (single sender or system with intersected permissions). */
   caller: DaemonCaller;
@@ -242,6 +245,7 @@ interface JoinedPrompt {
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   /** Holds the prompt's author under its message id; empty without an author. */
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   authorsByMessageId: ReadonlyMap<string, UserMessageAuthor>;
   messageId?: string;
   sessionMode?: string;
@@ -706,6 +710,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       prompt: formatBatch(batch),
       uploadedImages: uploadedImagesOf(batch),
       uploadedImagesByMessageId: uploadedImagesByMessageIdOf(batch),
+      submittedMessages: batch.map(({ message, resolved }) => ({
+        clientMessageId: message.id,
+        promptFingerprint: messageFingerprint(resolved.prompt),
+      })),
       authorsByMessageId: authorsByMessageIdOf(batch),
       caller: resolveBatchCaller(messages.map((message) => message.author)),
       // A batch that waited for the turn to end is dispatched idle-only, so it never steers.
@@ -1495,6 +1503,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     return {
       prompt: own.prompt,
       uploadedImages: direct.uploadedImages ?? [],
+      submittedMessages: own.messageId
+        ? [{ clientMessageId: own.messageId, promptFingerprint: messageFingerprint(direct.prompt) }]
+        : [],
       authorsByMessageId: own.authorsByMessageId,
       messageId: own.messageId,
       sessionMode: direct.sessionMode,
