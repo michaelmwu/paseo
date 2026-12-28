@@ -1,6 +1,7 @@
 import { PluginAgentTools } from "./agent-tools.js";
 import { createAuthenticationWorker } from "../authentication/worker.js";
 import { PluginHookHandlers } from "./lifecycle/index.js";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { evaluateBundle } from "./bundle-evaluator.js";
 import { safeParseSkippingUnknownVariants } from "@getpaseo/protocol/validation/unknown-variants";
 import {
@@ -725,7 +726,12 @@ export function createPluginWorker(options: {
       reconnect: { enabled: clientOptions.reconnect },
       transportFactory: clientOptions.transportFactory,
       closedMessage: clientOptions.closedMessage,
-      capabilities: SDK_CLIENT_CAPABILITIES,
+      // Older plugins assume every workspace has a project. Only opt in when
+      // the entry point explicitly supports nullable project placement.
+      capabilities:
+        Reflect.get(contribute, "projectlessWorkspaces") === true
+          ? { ...SDK_CLIENT_CAPABILITIES, [CLIENT_CAPS.projectlessWorkspaces]: true }
+          : SDK_CLIENT_CAPABILITIES,
       // The channel is a pipe to the daemon (or an in-process queue for built-in plugins); its
       // loss is reported directly, so a 10 s ping would only wake both sides.
       livenessHeartbeat: false,
