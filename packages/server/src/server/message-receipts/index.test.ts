@@ -138,6 +138,51 @@ test("a send that fails before beforeDispatch can be retried with the same messa
   expect(sends).toBe(1);
 });
 
+test("only proven queue refusals permit retry after a lost response", async () => {
+  const directory = await createTempDir("queue-refusal-");
+  const daemon = startDaemon(directory);
+  const input = { agentId: "agent", messageId: "full", request: { prompt: "later" } };
+  const refusal = new MessageDeliveryError({ outcome: "not_submitted", message: "full" });
+  await expect(
+    daemon.requests.accept({
+      ...input,
+      admit: async () => {
+        throw refusal;
+      },
+    }),
+  ).rejects.toBe(refusal);
+  await expect(
+    daemon.requests.accept({
+      ...input,
+      messageId: "lost",
+      admit: async () => {
+        throw new Error("lost");
+      },
+    }),
+  ).rejects.toThrow("lost");
+  daemon.shutDown();
+  const { requests } = startDaemon(directory);
+  const status = (messageId: string) =>
+    requests.getStatus({ ...input, messageId, queuedFingerprint: async () => undefined });
+  expect(await status("full")).toMatchObject({
+    status: "rejected",
+    failure: { outcome: "not_submitted" },
+  });
+  expect(await status("lost")).toEqual({ status: "unknown" });
+  const admit = vi.fn(async () => {});
+  await expect(requests.accept({ ...input, request: { prompt: "other" }, admit })).rejects.toThrow(
+    "agent_request_key_conflict",
+  );
+  await requests.accept({ ...input, admit });
+  const fingerprint = fingerprintRequest(input.request);
+  expect(
+    await requests.getStatus({ ...input, queuedFingerprint: async () => fingerprint }),
+  ).toEqual({ status: "accepted" });
+  await requests.complete({ ...input, fingerprint });
+  await requests.accept({ ...input, admit });
+  expect(admit).toHaveBeenCalledTimes(1);
+});
+
 test("a send that defers to the queue does not write a completed receipt until complete is called", async () => {
   const { requests, directory } = await fixture();
   let attempts = 0;

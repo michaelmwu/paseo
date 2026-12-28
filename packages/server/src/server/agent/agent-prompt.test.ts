@@ -359,39 +359,47 @@ test("a provider's refusal of an unlisted session mode reaches delivery as Agent
   }
 });
 
-test("Stop during dispatch preparation prevents receipt admission and provider start", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "agent-preparation-"));
-  const logger = createTestLogger();
-  const client = new StrictModeClient();
-  const agentManager = new AgentManager({ clients: { codex: client }, logger });
-  const agentStorage = new AgentStorage(join(workdir, "agents"), logger);
-  const snapshot = await agentManager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
-    workspaceId: undefined,
-  });
-  try {
-    const session: AgentSession = client.sessions[0]!;
-    const start = vi.spyOn(session, "startTurn");
-    const beforeDispatch = vi.fn(async () => {});
-    session.prepareForDispatch = async () => {
-      await agentManager.cancelAgentRun(snapshot.id);
-    };
-    await expect(
-      sendPreparedPromptToAgent({
-        agentManager,
-        agentStorage,
-        agentId: snapshot.id,
-        prompt: "hello",
-        beforeDispatch,
-        logger,
-      }),
-    ).rejects.toMatchObject({
-      deliveryOutcome: "not_submitted",
-      message: "Stopped while preparing the message.",
-    });
-    expect(beforeDispatch).not.toHaveBeenCalled();
-    expect(start).not.toHaveBeenCalled();
-  } finally {
-    await agentManager.closeAgent(snapshot.id);
-    rmSync(workdir, { recursive: true, force: true });
-  }
-});
+test.each(["Stop", "provider unavailable"])(
+  "%s during preparation prevents receipt admission and provider start",
+  async (failure) => {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-preparation-"));
+    const logger = createTestLogger();
+    const client = new StrictModeClient();
+    const agentManager = new AgentManager({ clients: { codex: client }, logger });
+    const agentStorage = new AgentStorage(join(workdir, "agents"), logger);
+    const snapshot = await agentManager.createAgent(
+      { provider: "codex", cwd: workdir },
+      undefined,
+      {
+        workspaceId: undefined,
+      },
+    );
+    try {
+      const session: AgentSession = client.sessions[0]!;
+      const start = vi.spyOn(session, "startTurn");
+      const beforeDispatch = vi.fn(async () => {});
+      session.prepareForDispatch = async () => {
+        if (failure === "provider unavailable") throw new Error(failure);
+        await agentManager.cancelAgentRun(snapshot.id);
+      };
+      await expect(
+        sendPreparedPromptToAgent({
+          agentManager,
+          agentStorage,
+          agentId: snapshot.id,
+          prompt: "hello",
+          beforeDispatch,
+          logger,
+        }),
+      ).rejects.toMatchObject({
+        deliveryOutcome: "not_submitted",
+        message: failure === "Stop" ? "Stopped while preparing the message." : failure,
+      });
+      expect(beforeDispatch).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      await agentManager.closeAgent(snapshot.id);
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);

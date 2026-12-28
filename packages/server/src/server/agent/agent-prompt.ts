@@ -1,6 +1,6 @@
 import { requireProfileApplied } from "./providers/codex-resume-profile.js";
 import { resolveAgentTitle } from "./agent-projections.js";
-import { MessageDeliveryError } from "../message-receipts/outcome.js";
+import { beforeAdmissionError, MessageDeliveryError } from "../message-receipts/outcome.js";
 import {
   prepareAuthoredMessage,
   type AgentMessageDelivery,
@@ -721,6 +721,7 @@ export async function sendPreparedPromptToAgent(
     if (archivedAtToRestore) {
       await params.agentManager.archiveSnapshot(params.agentId, archivedAtToRestore);
     }
+    if (params.beforeDispatch) throw beforeAdmissionError(error);
     throw error;
   }
 

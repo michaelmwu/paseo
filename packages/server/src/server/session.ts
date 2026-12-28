@@ -72,7 +72,11 @@ import {
   MissingCodexProfile,
   withResumeProfile,
 } from "./agent/providers/codex-resume-profile.js";
-import { MessageDeliveryError, deliveryFailureOutcome } from "./message-receipts/outcome.js";
+import {
+  beforeAdmissionError,
+  MessageDeliveryError,
+  deliveryFailureOutcome,
+} from "./message-receipts/outcome.js";
 import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
 import { startProviderSwitchTurn } from "./agent/provider-switch-turn.js";
 import {
@@ -12803,16 +12807,26 @@ export class Session {
       const identity = this.promptIdentity(author, msg.sourceAgentId);
       const sender = toQueuedSenderFromIdentity(identity);
       let messageReceipt: AgentMessageReceipt | undefined;
+      const prepare = async (source: "user" | "queue") => {
+        try {
+          await this.enforceAgentMessagePolicy({
+            agentId,
+            text: msg.text,
+            source: msg.sourceAgentId ? "agent" : source,
+            activeTurnBehavior: msg.sourceAgentId
+              ? this.agentSenderBehavior(requested)
+              : (requested ?? "interrupt"),
+            messageId,
+            caller: identity?.caller,
+          });
+          if (!msg.sourceAgentId)
+            await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
+        } catch (cause) {
+          throw beforeAdmissionError(cause);
+        }
+      };
       const enqueue = async () => {
-        await this.enforceAgentMessagePolicy({
-          agentId,
-          text: msg.text,
-          source: msg.sourceAgentId ? "agent" : "queue",
-          activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
-          messageId,
-          caller: identity?.caller,
-        });
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
+        await prepare("queue");
         const receipt = await this.agentMessages.enqueue({
           recipientId: agentId,
           messageId,
@@ -12851,21 +12865,7 @@ export class Session {
           throw new MissingCodexProfile(
             new Error("Wait for the active turn to finish before choosing permissions."),
           );
-        try {
-          await this.enforceAgentMessagePolicy({
-            agentId,
-            text: msg.text,
-            source: msg.sourceAgentId ? "agent" : "user",
-            activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
-            messageId,
-            caller: identity?.caller,
-          });
-          if (!msg.sourceAgentId)
-            await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
-        } catch (cause) {
-          if (cause instanceof MissingCodexProfile) throw cause;
-          throw new MessageDeliveryError({ outcome: "not_submitted", cause });
-        }
+        await prepare("user");
         const result = await sendPromptToAgent({
           agentMessages: this.agentMessages,
           agentManager: this.agentManager,
