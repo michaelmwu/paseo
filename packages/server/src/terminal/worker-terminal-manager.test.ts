@@ -2096,7 +2096,7 @@ it("preserves retained terminal output when stopping its foreground process", as
 it.each([undefined, true])(
   "stops a draining worker terminal according to its retainOnExit setting (%s)",
   async (retainOnExit) => {
-    const worker = new FakeTerminalWorker(8);
+    const worker = new FakeTerminalWorker(undefined, 8);
     manager = createWorkerTerminalManager({ requestTimeoutMs: 50, worker });
     worker.emitWorkerMessage({
       type: "terminalCreated",
@@ -2411,7 +2411,7 @@ async function leaveWorkerWithTerminal(
 }
 
 it("sends persistent renames to an upstream protocol 8 worker", async () => {
-  const worker = new FakeTerminalWorker(8);
+  const worker = new FakeTerminalWorker(undefined, 8);
   manager = createWorkerTerminalManager({ requestTimeoutMs: 50, worker });
   worker.emitWorkerMessage({
     type: "terminalCreated",
