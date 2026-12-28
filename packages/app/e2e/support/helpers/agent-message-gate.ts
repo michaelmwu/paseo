@@ -44,6 +44,8 @@ function readSendRequest(message: WebSocketMessage): SendAgentMessageRequest | n
 }
 
 export async function gateNextAgentMessage(page: Page) {
+  let loseAcknowledgement = false;
+  const checks: string[] = [];
   let serverSocket: WebSocketRoute | null = null;
   let browserSocket: WebSocketRoute | null = null;
   const heldMessages: Array<WebSocketMessage | null> = [];
@@ -64,10 +66,36 @@ export async function gateNextAgentMessage(page: Page) {
         requestWaiters.clear();
         return;
       }
+      const rpc = parseWsJsonFrame<{ message?: { type: string; messageId: string } }>(
+        message,
+      )?.message;
+      if (rpc?.type === "agent.message.get_delivery_status.request") checks.push(rpc.messageId);
       server.send(message);
     });
 
-    server.onMessage((message) => ws.send(message));
+    server.onMessage((message) => {
+      if (loseAcknowledgement) {
+        const envelope = parseWsJsonFrame<{
+          message?: { type: string; payload: { requestId: string; accepted: boolean } };
+        }>(message);
+        const response = envelope?.message;
+        if (
+          response?.type === "send_agent_message_response" &&
+          response.payload.accepted &&
+          response.payload.requestId === requests[0]?.requestId
+        ) {
+          loseAcknowledgement = false;
+          Object.assign(response.payload, {
+            accepted: false,
+            deliveryOutcome: "unknown",
+            error: "Acknowledgement lost",
+          });
+          ws.send(JSON.stringify(envelope));
+          return;
+        }
+      }
+      ws.send(message);
+    });
   });
 
   let nextIndex = 0;
@@ -91,6 +119,11 @@ export async function gateNextAgentMessage(page: Page) {
   return {
     waitForRequest,
     requestCount: () => requests.length,
+    checks,
+    acceptWithoutAcknowledgement() {
+      loseAcknowledgement = true;
+      accept();
+    },
     accept,
     async waitForNext() {
       const index = nextIndex;

@@ -639,11 +639,7 @@ describe("a pane host that takes the next workspace in place", () => {
     expect(composerText()).toBe("");
     expect(onScreen("composer-error")).toBe(false);
     await switchTo(A);
-    await expect
-      .element(
-        page.getByText("Delivery is unconfirmed. Check status before taking another action."),
-      )
-      .toBeVisible();
+    await expect.element(page.getByText("Delivery unconfirmed")).toBeVisible();
     await expect.poll(composerText).toBe("");
     expect(sent).toEqual([`${A.agentId}: first for a`, `${B.agentId}: for b`]);
   });

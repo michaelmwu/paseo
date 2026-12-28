@@ -104,7 +104,7 @@ test("keeps a file added from Changes when an earlier send fails", async ({ page
 
     gate.accept();
     await expect(
-      page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+      page.getByText("Delivery unconfirmed", {
         exact: true,
       }),
     ).toBeVisible();
