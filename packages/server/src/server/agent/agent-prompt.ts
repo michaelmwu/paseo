@@ -398,6 +398,8 @@ export async function unarchiveAgentState(
 export interface SendPromptToAgentParams {
   idleOnly?: boolean;
   allowOutOfBand?: boolean;
+  /** Queued provider switches must wait until idle even if a passive turn accepts steers. */
+  allowDeferredSteer?: boolean;
   admit?: StartAgentRunOptions["admit"];
   /** Awaited after the agent is loaded and its mode is set, before the prompt is handed to a run. */
   beforeDispatch?: () => Promise<void>;
@@ -636,20 +638,14 @@ export async function sendPreparedPromptToAgent(
     throw error;
   }
 
-  if (params.idleOnly && params.agentManager.hasInFlightRun(params.agentId)) {
+  const isRunning = () => params.agentManager.hasInFlightRun(params.agentId);
+  if (params.idleOnly && isRunning() && !canEnterDeferredTurn(params)) {
     throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
   }
-  if (params.sessionMode) {
-    try {
-      await params.agentManager.applyAgentConfig(params.agentId, { modeId: params.sessionMode });
-    } catch (error) {
-      // The provider refused the mode. If the session does not list it, no retry can succeed.
-      params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
-      throw error;
-    }
-  }
+  await applyQueuedMode(params);
 
   await params.beforeDispatch?.();
+  if (params.idleOnly && isRunning()) return await steerDeferredTurn(params);
   if (!params.idleOnly && params.admit?.() === false) {
     throw new Error("Queued agent message was withdrawn");
   }
@@ -667,6 +663,53 @@ export async function sendPreparedPromptToAgent(
     authorsByMessageId: params.authorsByMessageId,
     caller: params.caller,
   });
+}
+
+/**
+ * A mode change waits for idle: a provider can refuse it while any prompt is active, and the queue
+ * treats that refusal as final.
+ */
+async function applyQueuedMode(
+  params: Pick<SendPromptToAgentParams, "agentManager" | "agentId" | "sessionMode">,
+): Promise<void> {
+  if (params.sessionMode) {
+    try {
+      await params.agentManager.applyAgentConfig(params.agentId, { modeId: params.sessionMode });
+    } catch (error) {
+      // The provider refused the mode. If the session does not list it, no retry can succeed.
+      params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
+      throw error;
+    }
+  }
+}
+
+function canEnterDeferredTurn(
+  params: Omit<SendPromptToAgentParams, "source" | "messageId">,
+): boolean {
+  return (
+    params.allowDeferredSteer !== false &&
+    !params.sessionMode &&
+    params.agentManager.canSteerDeferredTurn(params.agentId)
+  );
+}
+
+async function steerDeferredTurn(
+  params: Omit<SendPromptToAgentParams, "source" | "messageId">,
+): Promise<PromptDispatchResult> {
+  const { agentManager, agentId, prompt } = params;
+  if (canEnterDeferredTurn(params)) {
+    const result = await agentManager.steerAgentRun(
+      agentId,
+      prompt,
+      toSubmissionOptions(params.runOptions, params),
+      { admit: params.admit },
+    );
+    if (result.status === "accepted") {
+      params.onDispatch?.("steered");
+      return { disposition: "steered" };
+    }
+  }
+  throw new AgentTurnBusyError(`Agent ${agentId} is running`);
 }
 
 export async function startCreatedAgentInitialPrompt(
