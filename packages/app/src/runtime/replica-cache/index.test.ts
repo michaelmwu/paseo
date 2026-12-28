@@ -629,7 +629,12 @@ describe("ReplicaCache", () => {
   it("round-trips explicit directory and timeline commits", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
-    commitDirectory(writer, SERVER_ID, directory());
+    const snapshot = directory();
+    snapshot.workspaces.set(
+      "workspace-1",
+      normalizeWorkspaceDescriptor({ ...workspacePayload(), isPaseoOwnedDirectory: true }),
+    );
+    commitDirectory(writer, SERVER_ID, snapshot);
     writer.commitTimeline(SERVER_ID, "agent-1", timeline());
     await writer.flush();
 
@@ -638,7 +643,10 @@ describe("ReplicaCache", () => {
     const restoredTimeline = await reader.readTimeline(SERVER_ID, "agent-1");
 
     expect(restoredDirectory.agents.get("agent-1")?.title).toBe("Cached agent");
-    expect(restoredDirectory.workspaces.get("workspace-1")?.name).toBe("main");
+    expect(restoredDirectory.workspaces.get("workspace-1")).toMatchObject({
+      name: "main",
+      isPaseoOwnedDirectory: true,
+    });
     expect(restoredDirectory.projects.get("project-1")?.projectDisplayName).toBe("Paseo");
     expect(restoredDirectory.checkpoint).toEqual({ agents: { generation: "g", afterSeq: 12 } });
     expect(restoredTimeline).toEqual(timeline());

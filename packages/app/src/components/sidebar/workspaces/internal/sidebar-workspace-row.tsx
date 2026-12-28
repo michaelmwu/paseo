@@ -552,6 +552,7 @@ function SidebarWorkspaceActionSlot({
             workspaceKey={workspace.workspaceKey}
             serverId={workspace.serverId}
             workspaceId={workspace.workspaceId}
+            projectless={workspace.projectViewKey === null && workspace.archivingAt === null}
             workspaceLabels={workspace.labels}
             onCopyPath={onCopyPath}
             onCopyBranchName={onCopyBranchName}

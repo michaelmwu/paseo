@@ -126,6 +126,7 @@ export interface WorkspaceMutation {
   kind: "upsert" | "archive" | "remove";
   workspaceId: string;
   workspace: PersistedWorkspaceRecord | null;
+  projectChanged?: boolean;
   expectsInitialAgent?: boolean;
 }
 
@@ -144,6 +145,33 @@ export interface ProjectMutation {
   kind: "upsert" | "archive" | "remove";
   projectId: string;
   project: PersistedProjectRecord | null;
+}
+
+// Project removal (including import rollback) must finish using its membership snapshot
+// before another session can adopt a workspace into the project.
+const membershipWrites = new WeakMap<ProjectRegistry, Map<string, Promise<void>>>();
+
+export async function withProjectMembershipLock<T>(
+  registry: ProjectRegistry,
+  projectId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  let queues = membershipWrites.get(registry);
+  if (!queues) {
+    queues = new Map();
+    membershipWrites.set(registry, queues);
+  }
+  const result = (queues.get(projectId) ?? Promise.resolve()).then(work);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(projectId, tail);
+  try {
+    return await result;
+  } finally {
+    if (queues.get(projectId) === tail) queues.delete(projectId);
+  }
 }
 
 export interface ProjectRegistry {
@@ -715,13 +743,23 @@ export class FileBackedWorkspaceRegistry
     workspaceId: string,
     updater: (record: PersistedWorkspaceRecord) => PersistedWorkspaceRecord,
   ): Promise<PersistedWorkspaceRecord | null> {
-    const workspace = await super.update(workspaceId, updater);
+    let projectChanged = false;
+    const workspace = await super.update(workspaceId, (record) => {
+      const next = updater(record);
+      projectChanged = next.projectId !== record.projectId;
+      return next;
+    });
     if (!workspace) return null;
     if (workspace.archivedAt) {
       this.clearAllDeferredHolds(workspaceId);
     }
     if (!this.isBroadcastDeferred(workspaceId)) {
-      await this.notifyMutation({ kind: "upsert", workspaceId, workspace });
+      await this.notifyMutation({
+        kind: "upsert",
+        workspaceId,
+        workspace,
+        ...(projectChanged ? { projectChanged: true } : {}),
+      });
       this.resolveDeferredWaitersIfSettled(workspaceId);
     }
     return workspace;

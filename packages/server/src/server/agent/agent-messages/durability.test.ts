@@ -219,9 +219,10 @@ test("admission refuses an empty message and a full queue, and saves neither", a
 
   for (let index = 0; index < MAX_AGENT_QUEUE_DEPTH; index++)
     await queue(daemon.delivery, `m${index}`);
-  await expect(queue(daemon.delivery, "overflow")).rejects.toThrow(
-    `already has ${MAX_AGENT_QUEUE_DEPTH} queued messages`,
-  );
+  await expect(queue(daemon.delivery, "overflow")).rejects.toMatchObject({
+    deliveryOutcome: "not_submitted",
+    message: expect.stringContaining(`already has ${MAX_AGENT_QUEUE_DEPTH} queued messages`),
+  });
   expect(await daemon.saved("parent")).toHaveLength(MAX_AGENT_QUEUE_DEPTH);
   await daemon.delivery.close();
 });

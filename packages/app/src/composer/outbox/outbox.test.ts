@@ -386,6 +386,59 @@ async function saveMessage(
   return { store, item };
 }
 
+it.each(["sending", "checking"] as const)(
+  "waits for a peer window that is %s before deciding whether to check",
+  async (status) => {
+    const { store, item } = await saveMessage("peer");
+    await store.updateOutboxItem(item.id, (current) => ({ ...current, status }));
+    vi.resetModules();
+    const peer = await import("./store");
+    const delivery = await import("./delivery");
+    const client = {
+      ...idleClient(),
+      getAgentMessageDeliveryStatus: vi.fn(),
+    };
+    const request = vi.fn(async (_name: string, acquire: () => Promise<void>) => {
+      // The first window finishes while the reader waits for the per-agent lock.
+      await store.removeOutboxItem(item.id);
+      await acquire();
+    });
+    vi.stubGlobal("navigator", { locks: { request } });
+    try {
+      await peer.hydrateOutbox();
+      expect(peer.useOutboxStore.getState().items[0]?.status).toBe("checking");
+      await delivery.drainPendingOutbox({ serverId: item.serverId, client, checkUnknown: false });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(peer.useOutboxStore.getState().items).toEqual([]);
+      expect(client.getAgentMessageDeliveryStatus).not.toHaveBeenCalled();
+      expect(client.sendAgentMessage).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("checks a lost acknowledgement without publishing a review state before acceptance", async () => {
+  const { store, item } = await saveMessage("fast-receipt");
+  const statuses: string[] = [];
+  const unsubscribe = store.useOutboxStore.subscribe(({ items }) => {
+    if (items[0]) statuses.push(items[0].status);
+  });
+  const client = {
+    ...idleClient(vi.fn().mockRejectedValue(new Error("Connection interrupted"))),
+    getAgentMessageDeliveryStatus: vi.fn().mockResolvedValue({ status: "accepted" }),
+  };
+  const delivery = await import("./delivery");
+  await delivery.deliverOutboxItem({ item, client });
+  unsubscribe();
+  expect(statuses).toEqual(["pending", "sending", "checking"]);
+  expect(client.getAgentMessageDeliveryStatus).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ messageId: item.id, text: item.text }),
+  );
+  expect(store.useOutboxStore.getState().items).toEqual([]);
+  expect(client.sendAgentMessage).toHaveBeenCalledTimes(1);
+});
+
 it("keeps slow delivery in flight and resolves its receipt without resending", async () => {
   const { store, item } = await saveMessage("slow");
   const client = {

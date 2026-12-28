@@ -243,17 +243,18 @@ export const ptBR: TranslationResources = {
       chooseProfile: "Escolher permissões e tentar de novo",
       readOnly: "Somente leitura",
       workspace: "Permitir edições no espaço de trabalho",
-      pending: "Salvo neste dispositivo. Aguardando o host ou agente.",
+      pending: "Aguardando envio",
       sending: "Enviando…",
-      needsReview: "Entrega não confirmada. Verifique o status antes de outra ação.",
+      needsReview: "Entrega não confirmada",
       retry: "Tentar enviar novamente",
       discard: "Descartar mensagem salva",
       attachmentMessage: "Mensagem com anexos",
 
-      failed: "Não entregue. Tente enviar esta mensagem salva novamente.",
-      inFlight: "O host ainda está processando. Verificando automaticamente…",
+      failed: "Não enviada",
+      inFlight: "Enviando…",
       checking: "Verificando a entrega…",
       check: "Verificar a entrega",
+      checkStatus: "Verificar",
     },
     viewMessage: "Buscar mensagem",
     placeholders: {
@@ -1482,6 +1483,13 @@ export const ptBR: TranslationResources = {
         generic: "Configure o {{brand}} neste host para usar seus recursos.",
       },
     },
+  },
+  workspaceAssignment: {
+    managedFolders:
+      "O Paseo remove estas pastas gerenciadas quando o último espaço de trabalho que as usa é arquivado.",
+    action: "Atribuir a um projeto…",
+    visibility:
+      "Quem tem acesso ao projeto selecionado poderá ter acesso a este espaço de trabalho e às suas conversas.",
   },
   workspaceLabels: {
     title: "Etiquetas",

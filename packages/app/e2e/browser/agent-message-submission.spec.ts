@@ -1292,9 +1292,7 @@ test.describe("Agent message submission", () => {
       await page.getByRole("button", { name: "Send message", exact: true }).click();
       const first = await gate.waitForRequest();
       gate.reject({ outcome: "not_submitted" });
-      await expect(
-        page.getByText("Not delivered. Retry this saved message.", { exact: true }),
-      ).toBeVisible();
+      await expect(page.getByText("Not sent", { exact: true })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`outbox-failed-${width}.png`) });
       await page.getByRole("button", { name: "Retry delivery", exact: true }).click();
       const second = await gate.waitForRequest(2);
@@ -1320,7 +1318,7 @@ test.describe("Agent message submission", () => {
     await gate.waitForRequest();
     gate.reject({ outcome: "unknown" });
     await expect(
-      page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+      page.getByText("Delivery unconfirmed", {
         exact: true,
       }),
     ).toBeVisible();
@@ -1333,7 +1331,7 @@ test.describe("Agent message submission", () => {
       "Check this uncertain delivery",
     );
     await expect(
-      page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+      page.getByText("Delivery unconfirmed", {
         exact: true,
       }),
     ).toBeVisible();
@@ -1379,7 +1377,7 @@ test.describe("Agent message submission", () => {
         await expectWorkspaceTabVisible(page, rejectionScenario.agent.agentId);
         await submitMessageThatWillBeRejected(page, prompt);
         await expect(
-          page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+          page.getByText("Delivery unconfirmed", {
             exact: true,
           }),
         ).toBeVisible();
@@ -1406,10 +1404,7 @@ test.describe("Agent message submission", () => {
     const prompt = "Keep this saved submission while locating it offline.";
     await expectWorkspaceTabVisible(page, rejectionScenario.agent.agentId);
     await submitMessageThatWillBeRejected(page, prompt);
-    const status = page.getByText(
-      "Delivery is unconfirmed. Check status before taking another action.",
-      { exact: true },
-    );
+    const status = page.getByText("Delivery unconfirmed", { exact: true });
     await expect(status).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
     try {
@@ -1429,10 +1424,7 @@ test.describe("Agent message submission", () => {
     const failedPrompt = "Locate this earlier uncertain message.";
     const queuedPrompt = "This later queued message succeeds.";
     await submitMessageThatWillBeRejected(page, failedPrompt);
-    const status = page.getByText(
-      "Delivery is unconfirmed. Check status before taking another action.",
-      { exact: true },
-    );
+    const status = page.getByText("Delivery unconfirmed", { exact: true });
     await expect(status).toBeVisible();
     // A second client can advance the host queue while this browser retains its uncertain item.
     const { client, agentId } = rejectionScenario.agent;
@@ -1472,7 +1464,7 @@ test.describe("Agent message submission", () => {
       await fillComposerDraft(page, "Keep this follow-up.");
       gate.accept();
       await expect(
-        page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+        page.getByText("Delivery unconfirmed", {
           exact: true,
         }),
       ).toBeVisible();
@@ -1505,7 +1497,7 @@ test.describe("Agent message submission", () => {
 
       await submitMessageThatWillBeRejected(page, prompt);
       await expect(
-        page.getByText("Delivery is unconfirmed. Check status before taking another action.", {
+        page.getByText("Delivery unconfirmed", {
           exact: true,
         }),
       ).toBeVisible();

@@ -3,7 +3,11 @@ import type { TerminalDefaultColors } from "@getpaseo/protocol/messages";
 import { expect, type Page } from "@playwright/test";
 import type { TerminalActivity, TerminalActivityState } from "@getpaseo/protocol/terminal-activity";
 import { createTempGitRepo } from "./workspace";
-import { navigateToTerminal, setupDeterministicPrompt } from "./terminal-perf";
+import {
+  getTerminalBufferText,
+  navigateToTerminal,
+  setupDeterministicPrompt,
+} from "./terminal-perf";
 import { connectSeedClient, type SeedDaemonClient } from "./seed-client";
 
 interface TempRepo {
@@ -26,6 +30,22 @@ interface CreateTerminalInput {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The terminal on screen. Inactive tabs keep their surfaces mounted but hidden. */
+export function visibleTerminal(page: Page) {
+  return page.getByTestId("terminal-surface").filter({ visible: true });
+}
+
+export function terminalInput(page: Page) {
+  return visibleTerminal(page).locator(".xterm-helper-textarea");
+}
+
+export async function expectTerminalBufferLine(page: Page, line: string): Promise<void> {
+  // A whole line, so the echo of the command that prints it cannot satisfy the wait.
+  await expect
+    .poll(async () => (await getTerminalBufferText(page)).split("\n"), { timeout: 10_000 })
+    .toContain(line);
 }
 
 export class TerminalE2EHarness {

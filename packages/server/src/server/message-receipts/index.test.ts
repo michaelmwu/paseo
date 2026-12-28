@@ -5,7 +5,7 @@ import { MessageAcceptanceStore } from "./acceptance.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { fingerprintRequest, MessageReceipts } from "./index.js";
 
 const directories: string[] = [];
@@ -83,6 +83,48 @@ test("a send that fails before beforeDispatch can be retried with the same messa
   available = false;
   await requests.send(input);
   expect(sends).toBe(1);
+});
+
+test("only proven queue refusals permit retry after a lost response", async () => {
+  const { directory, requests: initial } = await fixture();
+  const input = { agentId: "agent", messageId: "full", request: { prompt: "later" } };
+  const refusal = new MessageDeliveryError({ outcome: "not_submitted", message: "full" });
+  await expect(
+    initial.accept({
+      ...input,
+      admit: async () => {
+        throw refusal;
+      },
+    }),
+  ).rejects.toBe(refusal);
+  await expect(
+    initial.accept({
+      ...input,
+      messageId: "lost",
+      admit: async () => {
+        throw new Error("lost");
+      },
+    }),
+  ).rejects.toThrow("lost");
+  const requests = new MessageReceipts(directory);
+  const status = (messageId: string) => requests.getStatus({ ...input, messageId });
+  expect(await status("full")).toMatchObject({
+    status: "rejected",
+    failure: { outcome: "not_submitted" },
+  });
+  expect(await status("lost")).toEqual({ status: "unknown" });
+  const admit = vi.fn(async () => {});
+  await expect(requests.accept({ ...input, request: { prompt: "other" }, admit })).rejects.toThrow(
+    "agent_request_key_conflict",
+  );
+  await requests.accept({ ...input, admit });
+  const fingerprint = fingerprintRequest(input.request);
+  expect(await requests.getStatus({ ...input, isQueued: async () => true })).toEqual({
+    status: "in_flight",
+  });
+  await requests.complete({ ...input, fingerprint });
+  await requests.accept({ ...input, admit });
+  expect(admit).toHaveBeenCalledTimes(1);
 });
 
 test("a send that defers to the queue does not write a completed receipt until complete is called", async () => {
@@ -453,4 +495,36 @@ test("profile selection requires a failed receipt and preserves the recovery err
     },
   });
   await expect(requests.send({ ...input, requireFailedReceipt: true })).resolves.toBeUndefined();
+});
+
+test("a definitive provider refusal survives restart and allows one same-ID retry", async () => {
+  const { directory, requests: initial } = await fixture();
+  const deliveries: string[] = [];
+  const input = {
+    agentId: "agent",
+    messageId: "refused",
+    request: { text: "retry" },
+    send: async (start: () => Promise<void>) => {
+      await start();
+      deliveries.push("refused");
+    },
+  };
+  const refusal = new MessageDeliveryError({ outcome: "rejected", message: "invalid parameters" });
+  await expect(
+    initial.send({
+      ...input,
+      send: async (beforeDispatch) => {
+        await beforeDispatch();
+        throw refusal;
+      },
+    }),
+  ).rejects.toBe(refusal);
+  const requests = new MessageReceipts(directory);
+  expect(await requests.getStatus({ ...input })).toMatchObject({
+    status: "rejected",
+    failure: { outcome: "rejected" },
+  });
+  await requests.send(input);
+  await requests.send(input);
+  expect(deliveries).toEqual(["refused"]);
 });

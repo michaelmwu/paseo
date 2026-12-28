@@ -1217,3 +1217,7 @@ These adapters use the CLI's own login. They do not inherit custom provider laun
 commands or thinking settings. Each eligible attempt can consume quota, including
 fallback after a timeout or invalid JSON. The worker allows two concurrent calls and
 gives each CLI up to ten seconds within a twenty-second generation budget.
+
+## Workspaces without a project
+
+Server plugins that handle nullable project fields can set `contribute.projectlessWorkspaces = true` on their default export at module scope. The worker reads it before connecting the plugin client. Existing permissions still apply. Plugins that omit the flag continue to see only workspaces with a project.

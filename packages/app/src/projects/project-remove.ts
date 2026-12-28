@@ -19,6 +19,7 @@ export interface ProjectRemoveTarget {
   serverId: string;
   projectId: string;
   force?: boolean;
+  confirmedWorkspaceIds?: string[];
 }
 
 export interface ProjectRemoveBlockedHost {
@@ -78,12 +79,7 @@ export async function removeProjectFromHosts(input: {
   targets: readonly ProjectRemoveTarget[];
   getClient: (serverId: string) => ProjectRemoveClient | null;
 }): Promise<ProjectRemoveOutcome> {
-  const clients: Array<{
-    serverId: string;
-    projectId: string;
-    force?: boolean;
-    client: ProjectRemoveClient;
-  }> = [];
+  const clients: Array<ProjectRemoveTarget & { client: ProjectRemoveClient }> = [];
   const disconnectedServerIds: string[] = [];
 
   for (const target of input.targets) {
@@ -92,12 +88,7 @@ export async function removeProjectFromHosts(input: {
       disconnectedServerIds.push(target.serverId);
       continue;
     }
-    clients.push({
-      serverId: target.serverId,
-      projectId: target.projectId,
-      ...(target.force !== undefined ? { force: target.force } : {}),
-      client,
-    });
+    clients.push({ ...target, client });
   }
 
   if (disconnectedServerIds.length > 0) {
@@ -105,9 +96,12 @@ export async function removeProjectFromHosts(input: {
   }
 
   const results = await Promise.allSettled(
-    clients.map(async ({ client, projectId, force }) => {
+    clients.map(async ({ client, projectId, force, confirmedWorkspaceIds }) => {
       if (force !== undefined) {
-        await client.removeProject(projectId, { force });
+        await client.removeProject(projectId, {
+          force,
+          ...(confirmedWorkspaceIds ? { confirmedWorkspaceIds } : {}),
+        });
       } else {
         await client.removeProject(projectId);
       }

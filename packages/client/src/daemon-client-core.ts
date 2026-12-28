@@ -1462,6 +1462,7 @@ export class DaemonRpcError extends Error {
 }
 
 export interface RemoveProjectOptions {
+  confirmedWorkspaceIds?: string[];
   force?: boolean;
   requestId?: string;
 }
@@ -4598,6 +4599,9 @@ export class DaemonClientCore {
       message: {
         type: "project.remove.request",
         projectId,
+        ...(options.confirmedWorkspaceIds
+          ? { confirmedWorkspaceIds: options.confirmedWorkspaceIds }
+          : {}),
         ...(options.force === true ? { force: true } : {}),
       },
       // Project removal archives each active workspace and may run teardown/manager disposal,
@@ -4651,6 +4655,17 @@ export class DaemonClientCore {
       throw new Error(payload.error ?? "setWorkspaceMetadata rejected");
     }
     return payload.metadata;
+  }
+
+  async assignWorkspaceProject(workspaceId: string, projectId: string): Promise<void> {
+    if (this.lastServerInfoMessage?.features?.workspaceAssignProject !== true) {
+      throw new Error("Update the host to assign workspaces to projects.");
+    }
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.assign_project.response">({
+        message: { type: "workspace.assign_project.request", workspaceId, projectId },
+      });
+    if (!payload.accepted) throw new Error(payload.error ?? "Workspace assignment failed");
   }
 
   async setWorkspaceTitle(

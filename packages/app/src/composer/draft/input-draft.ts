@@ -351,6 +351,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     modelId: effectiveModelId,
     thinkingOptionId: effectiveThinkingOptionId,
     initialOptions: composerOptions?.initialProviderOptions,
+    initialOptionsProvider: composerOptions?.initialValues?.provider,
   });
 
   const applyDraftAgentProfile = useCallback(
