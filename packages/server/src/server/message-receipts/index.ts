@@ -157,6 +157,14 @@ export class MessageReceipts {
     if (this.pending.has(key)) return { status: "in_flight" as const };
     const last = inspect();
     if (last?.state === "completed") return { status: "accepted" as const };
+    if (
+      last?.state === "not_submitted" &&
+      this.table.getMeta("recovery:" + key) === "provider_rejected"
+    )
+      return {
+        status: "rejected" as const,
+        failure: { outcome: "rejected" as const, message: "The provider rejected the message." },
+      };
     if (last?.state === "not_submitted")
       return {
         status: "rejected" as const,
@@ -206,7 +214,9 @@ export class MessageReceipts {
         dispatched = true;
       });
     } catch (error) {
-      if (
+      if (error instanceof MessageDeliveryError && error.deliveryOutcome === "rejected") {
+        this.table.save(key, { ...receipt, state: "not_submitted" }, "provider_rejected");
+      } else if (
         !dispatched &&
         error instanceof MessageDeliveryError &&
         error.deliveryOutcome === "not_submitted"

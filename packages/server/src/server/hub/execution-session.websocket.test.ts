@@ -1,3 +1,4 @@
+import { MessageDeliveryError } from "../message-receipts/outcome.js";
 import { afterEach, expect, test } from "vitest";
 import type { SessionOutboundMessage } from "../messages.js";
 import { HubRelationshipHarness } from "./test-utils/relationship-harness.js";
@@ -269,6 +270,30 @@ test("Hub retries a message whose send failed before reaching the provider", asy
     payload: { accepted: true, error: null },
   });
   expect(hub.providerPromptTexts().filter((text) => text === "retry me")).toHaveLength(1);
+});
+
+test("Hub allows a same-ID retry after a proven turn refusal and deduplicates success", async () => {
+  const hub = await launchRelationship();
+  const agentId = await hub.createUnrelatedLocalAgent();
+  const message = {
+    type: "send_agent_message_request",
+    agentId,
+    messageId: "refused",
+    text: "retry refused turn",
+  };
+  hub.failProviderPromptStart(
+    message.text,
+    new MessageDeliveryError({ outcome: "rejected", message: "invalid params" }),
+  );
+  expect(await hub.requestOrdinary({ ...message, requestId: "first" })).toMatchObject({
+    payload: { accepted: false, deliveryOutcome: "rejected" },
+  });
+  for (const requestId of ["retry", "duplicate"]) {
+    expect(await hub.requestOrdinary({ ...message, requestId })).toMatchObject({
+      payload: { accepted: true },
+    });
+  }
+  expect(hub.providerPromptTexts().filter((text) => text === message.text)).toHaveLength(1);
 });
 
 test("Hub never resubmits a message whose send failed after reaching the provider", async () => {

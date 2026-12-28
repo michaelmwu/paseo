@@ -1,3 +1,4 @@
+import type { MessageDeliveryError } from "../message-receipts/outcome.js";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -17,7 +18,7 @@ export interface ForegroundTurnWaiter {
 type ForegroundRunStart =
   | { status: "pending" }
   | { status: "started"; turnId: string }
-  | { status: "failed"; error: string; stale?: true };
+  | { status: "failed"; error: string; refusal?: MessageDeliveryError; stale?: true };
 
 export interface SessionEvent {
   event: AgentStreamEvent;
@@ -572,7 +573,8 @@ export class ForegroundPromptStart {
     // A stale-session failure is retried with a new run; wait for it unless dispatch ended.
     if (run?.start.status === "failed" && run.start.stale && !ended) return;
     this.done = true;
-    this.rejectStarted(new Error(this.describeUnstarted(run)));
+    const refusal = run?.start.status === "failed" ? run.start.refusal : undefined;
+    this.rejectStarted(refusal ?? new Error(this.describeUnstarted(run)));
   }
 
   private describeUnstarted(run: PendingForegroundRun | null): string {
