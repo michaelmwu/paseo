@@ -39,3 +39,7 @@ A built-in can import only host modules and Node built-ins. It ships outside the
 ## Provider protocol
 
 Both sides ignore fields and event kinds they do not know. An input the provider must act on therefore needs a connection capability.
+
+## Workspaces without a project
+
+Server plugins that handle nullable project fields can set `contribute.projectlessWorkspaces = true` on their default export at module scope. The worker reads it before connecting either the plugin service account or a caller-scoped RPC client. Both connections keep their existing permissions. Plugins that omit the flag continue to see only workspaces with a project.
