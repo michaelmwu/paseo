@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
@@ -40,6 +40,22 @@ function outboundMessage(type: SessionOutboundMessage["type"]): SessionOutboundM
 }
 
 describe("SessionAuthorization", () => {
+  test("review intake rejects direct RPC and observations even for an owner", () => {
+    const owner = new SessionAuthorization(OWNER_PERMISSIONS);
+    vi.stubEnv("PASEO_REVIEW_ROOT", "/unknown");
+    try {
+      expect(owner.allowsPermission("workspace.write")).toBe(false);
+      for (const type of inboundOperationTypes()) {
+        expect(owner.allowsInbound(inboundMessage(type)), type).toBe(false);
+      }
+      for (const type of outboundOperationTypes()) {
+        expect(owner.allowsOutbound(outboundMessage(type)), type).toBe(false);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test("owner authority covers every session operation", () => {
     const authorization = new SessionAuthorization(OWNER_PERMISSIONS);
 

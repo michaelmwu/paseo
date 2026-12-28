@@ -632,6 +632,9 @@ export async function createPaseoDaemon(
   rootLogger: Logger,
   dependencies: PaseoDaemonDependencies = {},
 ): Promise<PaseoDaemon> {
+  if (process.env.PASEO_REVIEW_ROOT !== undefined) {
+    throw new Error("Review intake does not allow daemon sessions");
+  }
   applyWindowsNoDefaultCurrentDirectoryInExePath(process.env);
   // Start hardware detection at the beginning of bootstrap so it overlaps with disk/registry init
   // and does not hold up the listener when probes are slow.
