@@ -15,5 +15,10 @@ export function registerActiveRouteLeaveGuard(guard: RouteLeaveGuard | null): ()
 
 export function confirmRouteLeaveIfDirty(): Promise<boolean> | undefined {
   const guard = activeGuard;
-  return guard?.isDirty() ? guard.confirmDiscard() : undefined;
+  if (!guard?.isDirty()) return undefined;
+  return guard.confirmDiscard().then((approved) => {
+    // App visit replay asks before it navigates, so there is no popstate to restore on Cancel.
+    if (!approved) guard.onStayed?.();
+    return approved;
+  });
 }
