@@ -1542,11 +1542,11 @@ export const ru: TranslationResources = {
     },
   },
   workspaceAssignment: {
+    suggested: "Рекомендуемые",
+    otherProjects: "Другие проекты",
     managedFolders:
       "Paseo удаляет эти управляемые папки при архивации последнего рабочего пространства, которое их использует.",
     action: "Назначить проект…",
-    visibility:
-      "Пользователи с доступом к выбранному проекту могут получить доступ к этому рабочему пространству и его чатам.",
   },
   workspaceLabels: {
     title: "Метки",

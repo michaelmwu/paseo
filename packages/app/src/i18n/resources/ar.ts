@@ -1547,10 +1547,10 @@ export const ar: TranslationResources = {
     },
   },
   workspaceAssignment: {
+    suggested: "مقترحة",
+    otherProjects: "مشاريع أخرى",
     managedFolders: "يحذف Paseo هذه المجلدات المُدارة عند أرشفة آخر مساحة عمل تستخدمها.",
     action: "إسناد إلى مشروع…",
-    visibility:
-      "قد يتمكن الأشخاص الذين لديهم صلاحية الوصول إلى المشروع المحدد من الوصول إلى مساحة العمل هذه ومحادثاتها.",
   },
   workspaceLabels: {
     title: "التسميات",

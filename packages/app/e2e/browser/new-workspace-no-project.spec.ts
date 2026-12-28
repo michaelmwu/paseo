@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { closeCommandCenter, openCommandCenter } from "../support/helpers/command-center";
 import { createTerminalFromCommandCenter } from "../support/helpers/command-center-workspace-actions";
@@ -106,9 +106,49 @@ test.describe("Starting a workspace with no project", () => {
     const prompt = "Review the release checklist";
     const workspace = await sendNewWorkspacePrompt(page, prompt);
     await expectInNoProjectGroup(page, workspace);
-    project = await seedWorkspace({ repoPrefix: "release-tools-", title: "Release tooling" });
+    project = await seedWorkspace({
+      repoPrefix: "team-projects-",
+      title: "Release tooling",
+      git: false,
+    });
     await project.client.renameProject(project.projectId, "Release tools");
     await project.client.setWorkspaceTitle(workspace.workspaceId, "Release checklist");
+
+    // Independent projects with names distinct from their on-disk paths exercise both search fields.
+    for (const name of [
+      "Analytics",
+      "API gateway",
+      "Billing",
+      "Build scripts",
+      "Catalog",
+      "Customer portal",
+      "Data warehouse",
+      "Design system",
+      "Developer tools",
+      "Documentation",
+      "Events",
+      "Finance",
+      "Frontend",
+      "Infrastructure",
+      "Inventory",
+      "Mobile",
+      "Notifications",
+      "Payments",
+      "Reporting",
+      "Search",
+      "Support",
+      "Webhooks",
+    ]) {
+      const directory = path.join(
+        project.repoPath,
+        "teams",
+        name.toLowerCase().replaceAll(" ", "-"),
+      );
+      mkdirSync(directory, { recursive: true });
+      const added = await project.client.addProject(directory);
+      expect(added.error).toBeNull();
+      await project.client.renameProject(added.project!.projectId, name);
+    }
 
     const key = `${getServerId()}:${workspace.workspaceId}`;
     const row = page.getByTestId(`sidebar-workspace-row-${key}`);
@@ -129,13 +169,43 @@ test.describe("Starting a workspace with no project", () => {
     await page.getByTestId(`sidebar-workspace-assign-project-${key}`).click();
     const choice = page.getByTestId(`assign-workspace-project-${project.projectId}`);
     await expect(choice).toContainText("Release tools");
+    const searchInput = page.getByTestId("assign-project-search");
+    const choices = page.locator('[data-testid^="assign-workspace-project-"]');
+    await expect(choices).toHaveCount(23);
+    await expect(choices.first()).toContainText("Release tools");
+    await expect(page.getByText("Suggested", { exact: true })).toBeVisible();
+    await expect(page.getByText(/People with access to the selected project/i)).toHaveCount(0);
+    const last = choices.last();
+    await expect(last).toContainText("Webhooks");
+    await expect(last).not.toBeInViewport();
     await choice.hover();
+    await page.mouse.wheel(0, 1600);
+    await expect(last).toBeInViewport();
+    await page.screenshot({
+      path: info.outputPath("assignment-scroll.png"),
+      animations: "disabled",
+    });
+    await last.hover();
+    await page.mouse.wheel(0, -1600);
+    await expect(searchInput).toBeInViewport();
+    await expect(choice).toBeInViewport();
     const pickerImage = info.outputPath("assign-project-picker.png");
     await page.screenshot({ path: pickerImage, animations: "disabled" });
     await info.attach("Assign to project", {
       path: pickerImage,
       contentType: "image/png",
     });
+    await searchInput.fill("teams/developer");
+    await expect(choices).toHaveCount(1);
+    await expect(choices).toContainText("Developer tools");
+    await page.screenshot({
+      path: info.outputPath("assignment-filter.png"),
+      animations: "disabled",
+    });
+    await searchInput.fill("no-such-project");
+    await expect(page.getByText("No projects found", { exact: true })).toBeVisible();
+    await searchInput.fill("ReLeAsE tOoLs");
+    await expect(choices).toHaveCount(1);
     await choice.click();
     await expect(noProjectGroup(page).getByTestId(`sidebar-workspace-row-${key}`)).toHaveCount(0);
     await expect(row).toHaveCount(1);

@@ -1524,11 +1524,11 @@ export const ptBR: TranslationResources = {
     },
   },
   workspaceAssignment: {
+    suggested: "Sugeridos",
+    otherProjects: "Outros projetos",
     managedFolders:
       "O Paseo remove estas pastas gerenciadas quando o último espaço de trabalho que as usa é arquivado.",
     action: "Atribuir a um projeto…",
-    visibility:
-      "Quem tem acesso ao projeto selecionado poderá ter acesso a este espaço de trabalho e às suas conversas.",
   },
   workspaceLabels: {
     title: "Etiquetas",
