@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import {
   createFileDeviceKeyStore,
+  createHostTransportFactory,
   createLeanHostClient,
   getDaemonHelloRejection,
   parseHostTarget,
@@ -26,6 +27,11 @@ import { getOrCreateCliClientId } from "./client-id.js";
 import { resolveCliVersion } from "../version.js";
 
 type DaemonClient = DaemonClientCore;
+
+export const cliCapabilities = {
+  [CLIENT_CAPS.projectlessWorkspaces]: true,
+  [CLIENT_CAPS.workspaceArchiveWarnings]: true,
+};
 
 export interface ConnectOptions {
   target: DaemonTarget;
@@ -213,7 +219,7 @@ function resolveCliClientInfo(): HelloClientInfo {
   };
 }
 
-async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonClient> {
+async function resolveDaemonTarget(options: ConnectOptions) {
   const timeout = options.timeout ?? defaultConnectTimeout(options.target);
   const home = resolveClientPaseoHome(options.target);
   // COMPAT(ownerIpc): added in v0.21.4, remove after 2027-06-15.
@@ -223,7 +229,18 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
     options.target.kind === "instance"
       ? await waitForDaemonReady(home, { timeoutMs: timeout, instance: options.instance })
       : { listen: options.target.host, ownerEndpoint: undefined };
-  const host = target.ownerEndpoint ?? target.listen;
+  return { ...target, host: target.ownerEndpoint ?? target.listen };
+}
+
+export async function resolveDaemonConnection(options: ConnectOptions): Promise<string> {
+  return (await resolveDaemonTarget(options)).host;
+}
+
+export async function connectToDaemonWithTransport(options: ConnectOptions) {
+  const timeout = options.timeout ?? defaultConnectTimeout(options.target);
+  const home = resolveClientPaseoHome(options.target);
+  const target = await resolveDaemonTarget(options);
+  const { host } = target;
   const parsedTarget = target.ownerEndpoint ? null : parseHostTarget(host);
   const password = parsedTarget ? resolveDaemonPasswordFromTarget(parsedTarget) : undefined;
   const invite = parsedTarget?.kind === "socket" ? parsedTarget.invite : undefined;
@@ -234,15 +251,14 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
         ? readLegacyLocalCredential(home)
         : await resolveLegacyLocalCredentialForPreIpcEndpoint(home, host);
   }
+  const transportFactory = createHostTransportFactory(host);
   const client = createLeanHostClient(host, {
+    transportFactory,
     clientId: await getOrCreateCliClientId(home),
     clientType: "cli",
     clientInfo: resolveCliClientInfo(),
     appVersion: resolveCliVersion(),
-    capabilities: {
-      [CLIENT_CAPS.projectlessWorkspaces]: true,
-      [CLIENT_CAPS.workspaceArchiveWarnings]: true,
-    },
+    capabilities: cliCapabilities,
     ...(password ? { password } : {}),
     ...(legacyLocalCredential ? { legacyLocalCredential } : {}),
     // Owner IPC admits without a key; password-only CLI commands stay stateless instead of
@@ -263,7 +279,7 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
   });
   try {
     await client.connect();
-    return client;
+    return { client, transportFactory };
   } catch (error) {
     await client.close();
     throw error;
@@ -272,7 +288,7 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
 
 export async function connectToDaemon(options: ConnectOptions): Promise<DaemonClient> {
   try {
-    return await connectSelectedDaemon(options);
+    return (await connectToDaemonWithTransport(options)).client;
   } catch (error) {
     throw buildDaemonConnectionCommandError({ ...options, error });
   }
