@@ -718,6 +718,9 @@ test("assignment adopts the existing workspace and includes it in project remova
       ],
     });
     await expect(
+      client.removeProject(project!.projectId, { confirmedWorkspaceIds: [] }),
+    ).rejects.toThrow("Project membership changed");
+    await expect(
       client.removeProject(project!.projectId, { force: true, confirmedWorkspaceIds: [] }),
     ).rejects.toThrow("Project membership changed");
     expect(readFileSync(file, "utf8")).toBe("keep me");

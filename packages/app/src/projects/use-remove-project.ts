@@ -203,6 +203,7 @@ async function inspectProjectHostsForRemoval(
             serverId: host.serverId,
             projectId: host.projectId,
             force: false,
+            confirmedWorkspaceIds: [],
           } satisfies ProjectRemoveTarget,
           warnings: [] as WarnedWorkspace[],
         };

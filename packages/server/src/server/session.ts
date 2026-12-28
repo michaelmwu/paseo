@@ -5470,7 +5470,7 @@ export class Session {
       );
       const activeWorkspaces = projectWorkspaces.filter((workspace) => !workspace.archivedAt);
 
-      if (force && request.confirmedWorkspaceIds) {
+      if (request.confirmedWorkspaceIds) {
         const confirmed = new Set(request.confirmedWorkspaceIds);
         if (activeWorkspaces.some((workspace) => !confirmed.has(workspace.workspaceId))) {
           throw new Error(
