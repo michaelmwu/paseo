@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type ReactElement, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -12,6 +12,8 @@ import Pause from "lucide-react-native/icons/pause";
 import Pencil from "lucide-react-native/icons/pencil";
 import X from "lucide-react-native/icons/x";
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import { buildComposerTargetKey } from "@/composer/target-key";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { useAgentQueue } from "@/agent-queue";
 import { Button } from "@/components/ui/button";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
@@ -44,7 +46,10 @@ const QUEUE_MAX_HEIGHT = 240;
 /** Keep ~2 rows readable on phones without crowding the conversation or composer. */
 const QUEUE_MAX_HEIGHT_COMPACT = 140;
 
+const QUEUE_ERROR_GRACE_MS = 1_000;
+
 interface ComposerQueueTrackProps {
+  isConnected: boolean;
   serverId: string;
   agentId: string;
   /** The user's send behavior setting. Send now interrupts only when it is `interrupt`; otherwise it steers. */
@@ -58,6 +63,7 @@ interface ComposerQueueTrackProps {
 
 /** The messages the host holds for this agent, in the order it will send them. */
 export function ComposerQueueTrack({
+  isConnected,
   serverId,
   agentId,
   sendBehavior,
@@ -128,7 +134,16 @@ export function ComposerQueueTrack({
     [agentId, model, onError, onMessageSent, sendBehavior, serverId],
   );
 
-  const failedToLoad = queue.status === "error";
+  // Reconnecting or changing chats ends this error's grace period.
+  const errorKey =
+    isConnected && queue.status === "error" ? buildComposerTargetKey(serverId, agentId) : "";
+  const [failedToLoad, setFailedToLoad] = useKeyedState(errorKey, false);
+  useEffect(() => {
+    if (!errorKey) return;
+    const timer = setTimeout(() => setFailedToLoad(true), QUEUE_ERROR_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [errorKey, setFailedToLoad]);
+
   if (view.rows.length === 0 && !failedToLoad) return null;
 
   return (

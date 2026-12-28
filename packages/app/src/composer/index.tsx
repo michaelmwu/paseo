@@ -2584,6 +2584,7 @@ function ComposerContentImpl({
           <View style={inputAreaContentStyle}>
             {!isFullscreen && hasAgent ? (
               <ComposerQueueTrack
+                isConnected={isConnected}
                 serverId={serverId}
                 agentId={agentId}
                 sendBehavior={appSettings.sendBehavior}
