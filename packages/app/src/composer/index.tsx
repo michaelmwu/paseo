@@ -1304,16 +1304,22 @@ function ComposerContentImpl({
     },
   });
   const { reset: resetMessageLocation, mutate: locateSubmittedMessage } = viewSubmittedMessage;
-  const setSendError = useCallback(
+  const updateSendError = useCallback(
     (message: string | null, clientMessageId?: string) => {
-      clearReloadFailure(serverId, agentId);
       messageLocationVersion.current += 1;
       resetMessageLocation();
       setSendErrorState(
         message === null ? null : { message, clientMessageId: clientMessageId ?? null },
       );
     },
-    [serverId, agentId, resetMessageLocation, setSendErrorState],
+    [resetMessageLocation, setSendErrorState],
+  );
+  const setSendError = useCallback(
+    (message: string | null, clientMessageId?: string) => {
+      clearReloadFailure(serverId, agentId);
+      updateSendError(message, clientMessageId);
+    },
+    [serverId, agentId, updateSendError],
   );
   useEffect(() => {
     void hydrateOutbox().catch((error) => {
@@ -1378,9 +1384,9 @@ function ComposerContentImpl({
 
   const handleCancelStagedSwitch = useCallback(() => {
     clearStagedProviderSwitch(serverId, agentId);
-    // Dropping the staged provider is not a new report, so what Reload agent said stays.
-    setSendError(null);
-  }, [agentId, serverId, setSendError]);
+    // Cancel clears the staged switch's send error while preserving an earlier reload failure.
+    updateSendError(null);
+  }, [agentId, serverId, updateSendError]);
 
   const handleRetryFailedStartupSettings = useCallback(() => {
     void getHostRuntimeStore().recoverFailedStartupSettings(serverId, agentId, "retry");
