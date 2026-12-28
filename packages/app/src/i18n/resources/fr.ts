@@ -1377,8 +1377,6 @@ export const fr: TranslationResources = {
     managedFolders:
       "Paseo supprime ces dossiers gérés lorsque le dernier espace de travail qui les utilise est archivé.",
     action: "Affecter à un projet…",
-    visibility:
-      "Les personnes ayant accès au projet sélectionné pourront éventuellement accéder à cet espace de travail et à ses conversations.",
   },
   workspaceLabels: {
     title: "Étiquettes",

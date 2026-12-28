@@ -1372,8 +1372,6 @@ export const es: TranslationResources = {
     managedFolders:
       "Paseo elimina estas carpetas administradas cuando se archiva el último espacio de trabajo que las usa.",
     action: "Asignar a un proyecto…",
-    visibility:
-      "Quienes tengan acceso al proyecto seleccionado podrían acceder a este espacio de trabajo y a sus conversaciones.",
   },
   workspaceLabels: {
     title: "Etiquetas",

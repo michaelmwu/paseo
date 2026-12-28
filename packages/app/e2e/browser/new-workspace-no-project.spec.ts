@@ -167,13 +167,6 @@ test.describe("Starting a workspace with no project", () => {
     await page.getByTestId(`sidebar-workspace-assign-project-${key}`).click();
     const choice = page.getByTestId(`assign-workspace-project-${project.projectId}`);
     await expect(choice).toContainText("Release tools");
-    await choice.hover();
-    const pickerImage = info.outputPath("assign-project-picker.png");
-    await page.screenshot({ path: pickerImage, animations: "disabled" });
-    await info.attach("Assign to project", {
-      path: pickerImage,
-      contentType: "image/png",
-    });
     const searchInput = page.getByTestId("assign-project-search");
     const choices = page.locator('[data-testid^="assign-workspace-project-"]');
     await expect(choices).toHaveCount(23);
@@ -187,6 +180,12 @@ test.describe("Starting a workspace with no project", () => {
     await last.hover();
     await page.mouse.wheel(0, -1600);
     await expect(searchInput).toBeInViewport();
+    const pickerImage = info.outputPath("assign-project-picker.png");
+    await page.screenshot({ path: pickerImage, animations: "disabled" });
+    await info.attach("Assign to project", {
+      path: pickerImage,
+      contentType: "image/png",
+    });
     await searchInput.fill("teams/developer");
     await expect(choices).toHaveCount(1);
     await expect(choices).toContainText("Developer tools");

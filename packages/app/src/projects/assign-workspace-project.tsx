@@ -102,19 +102,16 @@ function AssignProjectPicker({ serverId, workspaceId }: Target) {
   return (
     <View style={pickerStyle}>
       {choices.sorted.length > 0 && (
-        <>
-          <SearchField
-            value={query}
-            onChangeText={setQuery}
-            placeholder={t("schedules.searchProjects")}
-            clearAccessibilityLabel={t("hostChooser.clearSearch")}
-            size="sm"
-            fullWidth
-            autoFocus={menu.presentation === "popover"}
-            testID="assign-project-search"
-          />
-          <MenuLabel>{t("workspaceAssignment.visibility")}</MenuLabel>
-        </>
+        <SearchField
+          value={query}
+          onChangeText={setQuery}
+          placeholder={t("schedules.searchProjects")}
+          clearAccessibilityLabel={t("hostChooser.clearSearch")}
+          size="sm"
+          fullWidth
+          autoFocus={menu.presentation === "popover"}
+          testID="assign-project-search"
+        />
       )}
       {!searching && choices.suggested.length > 0 && (
         <>
