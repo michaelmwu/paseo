@@ -3676,6 +3676,7 @@ export class VoiceAssistantWebSocketServer {
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
       features: {
         connectedHosts: true,
+        messageDeliveryStatus: true,
         hostInstructions: this.hostInstructions !== undefined,
         hostInstructionWorkspacePolicies: this.hostInstructions !== undefined,
         hostInstructionRegistrationRecovery: this.hostInstructions !== undefined,

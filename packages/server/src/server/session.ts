@@ -1,3 +1,4 @@
+import { deliveryFailureOutcome } from "./message-receipts/outcome.js";
 import type { HostInstructionsRuntime } from "./host-instructions/runtime.js";
 // New session subsystems live under `session/<domain>/`, not in this file.
 import {
@@ -567,6 +568,21 @@ type SendAgentMessageRequestMessage = Extract<
   { type: "send_agent_message_request" }
 >;
 
+function deliveryReceiptRequest(
+  msg: Omit<SendAgentMessageRequestMessage, "type">,
+  { prompt, clientUploadedImages }: Pick<ResolvedAgentPrompt, "prompt" | "clientUploadedImages">,
+) {
+  return {
+    prompt,
+    ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
+    sourceAgentId: msg.sourceAgentId,
+    sourceAgentServerId: msg.sourceAgentServerId,
+    sessionMode: msg.sessionMode,
+    activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
+    ...(msg.providerSwitch ? { providerSwitch: msg.providerSwitch } : {}),
+  };
+}
+
 /** A message that switches provider waits its turn, and names its mode with the target. */
 function assertCanSwitchProvider(
   msg: Pick<SendAgentMessageRequestMessage, "activeTurnBehavior" | "sessionMode">,
@@ -688,7 +704,7 @@ export interface SessionOptions {
   agentManager: AgentManager;
   agentProjector?: Pick<AgentProjector, "projectStored">;
   agentStorage: AgentStorage;
-  messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  messageReceipts: Pick<MessageReceipts, "send" | "accept" | "getStatus">;
   agentMessages: AgentMessageDelivery;
   agentQueue?: AgentQueueBackend;
   /** The daemon's archive heads, shared by every session. A session without them builds its own. */
@@ -1140,7 +1156,7 @@ export class Session {
   private readonly isSourceOnRelay?: (source: object | undefined) => boolean;
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
-  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
+  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept" | "getStatus">;
   private readonly agentMessages: AgentMessageDelivery;
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
@@ -4285,6 +4301,8 @@ export class Session {
         return this.handleProjectRenameRequest(msg.projectId, msg.customName, msg.requestId);
       case "project.icon.set.request":
         return this.handleProjectIconSetRequest(msg);
+      case "agent.message.get_delivery_status.request":
+        return this.handleGetMessageDeliveryStatus(msg);
       case "send_agent_message_request":
         return this.handleSendAgentMessageRequest(msg);
       case "wait_for_finish_request":
@@ -11523,12 +11541,8 @@ export class Session {
           return "queued";
         }
         if (sent.disposition === "turn_started") {
-          await waitForAgentRunStartWithTimeout(
-            this.agentManager,
-            agentId,
-            sent.started,
-            this.delivery.requestSignal,
-          );
+          // The receipt owns an admitted send even after the caller disconnects.
+          await waitForAgentRunStartWithTimeout(this.agentManager, agentId, sent.started);
         }
       } catch (error) {
         const switched = this.agentManager.getAgent(agentId)?.provider === msg.provider;
@@ -11599,6 +11613,43 @@ export class Session {
     return receipt;
   }
 
+  private async handleGetMessageDeliveryStatus(
+    msg: Extract<SessionInboundMessage, { type: "agent.message.get_delivery_status.request" }>,
+  ): Promise<void> {
+    const base = { requestId: msg.requestId, agentId: msg.agentId, messageId: msg.messageId };
+    try {
+      const resolved = await this.resolveAgentIdentifier(msg.agentId);
+      if (!resolved.ok) throw new Error(resolved.error);
+      const { agentId } = resolved;
+      const payload = await resolveAgentPrompt({
+        paseoHome: this.paseoHome,
+        text: msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+        receiptOnly: true,
+      });
+      const request = deliveryReceiptRequest(msg, payload);
+      const status = await this.messageReceipts.getStatus({
+        agentId,
+        messageId: msg.messageId,
+        request,
+        isQueued: async () =>
+          (await this.agentMessages.list(agentId)).items.some(
+            (item) => item.id === msg.messageId && item.fingerprint === fingerprintRequest(request),
+          ),
+      });
+      this.emit({
+        type: "agent.message.get_delivery_status.response",
+        payload: { ...base, agentId, ...status, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.message.get_delivery_status.response",
+        payload: { ...base, status: null, error: errorToFriendlyMessage(error) },
+      });
+    }
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -11610,6 +11661,7 @@ export class Session {
           requestId: msg.requestId,
           agentId: msg.agentId,
           accepted: false,
+          deliveryOutcome: "not_submitted",
           error: resolved.error,
         },
       });
@@ -11640,15 +11692,7 @@ export class Session {
         "agent.session.send_agent_message",
       );
       const requested = msg.activeTurnBehavior;
-      const request = {
-        prompt,
-        ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
-        sourceAgentId: msg.sourceAgentId,
-        sourceAgentServerId: msg.sourceAgentServerId,
-        sessionMode: msg.sessionMode,
-        activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
-        ...(msg.providerSwitch ? { providerSwitch: msg.providerSwitch } : {}),
-      };
+      const request = deliveryReceiptRequest(msg, { prompt, clientUploadedImages });
       const fingerprint = messageId ? fingerprintRequest(request) : undefined;
       // An agent's message never reads as a person's, and no client names its own author.
       const author = msg.sourceAgentId ? undefined : this.accessSession?.promptAuthor();
@@ -11710,12 +11754,8 @@ export class Session {
           return;
         }
         if (result.disposition === "turn_started") {
-          await waitForAgentRunStartWithTimeout(
-            this.agentManager,
-            agentId,
-            result.started,
-            this.delivery.requestSignal,
-          );
+          // The receipt owns an admitted send even after the caller disconnects.
+          await waitForAgentRunStartWithTimeout(this.agentManager, agentId, result.started);
         }
       };
       if (msg.sourceAgentId || requested === "queue") {
@@ -11754,6 +11794,7 @@ export class Session {
           requestId: msg.requestId,
           agentId: resolved.agentId,
           accepted: false,
+          deliveryOutcome: deliveryFailureOutcome(error),
           error: errorToFriendlyMessage(error),
         },
       });
