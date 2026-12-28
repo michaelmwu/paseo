@@ -54,6 +54,30 @@ describe("host instruction outbox", () => {
 
   afterEach(() => removeTempDirSync(home));
 
+  it("keeps reply routing local and retries a failed handoff across restarts", async () => {
+    const origin = { agentId: "sender", destinationId: "receiver" };
+    const { id } = await outbox.submit(registration, request, origin);
+    const submit = vi
+      .spyOn(transport, "submit")
+      .mockResolvedValue({ id, state: "completed", reply: "Done" });
+    await outbox.flush(registration);
+    expect(submit.mock.calls[0]?.[1]).not.toHaveProperty("origin");
+    await expect(outbox.status(id, "another")).rejects.toThrow("does not exist");
+    await expect(outbox.cancel(id, "another")).rejects.toThrow("does not exist");
+    expect(await outbox.status(id, origin.agentId)).toMatchObject({ reply: "Done" });
+    const enqueue = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue(undefined);
+    await expect(outbox.deliverReplies(enqueue)).rejects.toThrow("Reply handoff failed");
+    outbox = await HostInstructionOutbox.open(path.join(home, "source"), transport, now);
+    await outbox.deliverReplies(enqueue);
+    expect(enqueue).toHaveBeenLastCalledWith({ ...origin, id, text: "Done" });
+    outbox = await HostInstructionOutbox.open(path.join(home, "source"), transport, now);
+    await outbox.deliverReplies(enqueue);
+    expect(enqueue).toHaveBeenCalledTimes(2);
+  });
+
   it("retries after waking and restart with the original ID after a lost acknowledgment", async () => {
     const { id } = await outbox.submit(registration, request);
     await outbox.flush(registration);
@@ -85,7 +109,7 @@ describe("host instruction outbox", () => {
     try {
       online = true;
       await outbox.flush(registration);
-      expect(status.mock.calls).toEqual([[pending.id]]);
+      expect(status.mock.calls.map(([id]) => id)).toEqual([pending.id]);
     } finally {
       status.mockRestore();
     }

@@ -144,6 +144,8 @@ describe("canonical CLI surface", () => {
     expect(plugin?.commands.map((command) => command.name())).toEqual([
       "init",
       "ls",
+      "reads",
+      "read",
       "status",
       "logs",
       "install",
