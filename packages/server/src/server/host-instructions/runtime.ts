@@ -170,7 +170,13 @@ export class HostInstructionsRuntime {
     });
     this.unsubscribeTurns = agentManager.subscribe(
       (event) => {
-        if (event.type === "agent_stream" && event.event.type === "turn_started") {
+        // Autonomous provider activity is not a new prompt and must not undo Stop.
+        if (
+          event.type === "agent_stream" &&
+          event.event.type === "turn_started" &&
+          event.event.turnId &&
+          agentManager.getAgent(event.agentId)?.activeForegroundTurnId === event.event.turnId
+        ) {
           this.setStopHold(event.agentId, false);
         }
       },

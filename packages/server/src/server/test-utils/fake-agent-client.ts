@@ -419,7 +419,7 @@ function buildLargeTimelineItem(input: {
   };
 }
 
-class FakeAgentSession implements AgentSession {
+export class FakeAgentSession implements AgentSession {
   readonly capabilities: AgentCapabilityFlags;
   readonly id: string;
   private readonly providerName: string;
@@ -632,7 +632,7 @@ class FakeAgentSession implements AgentSession {
     this.notifySubscribers(completed);
   }
 
-  private async emitEvent(event: AgentStreamEvent): Promise<void> {
+  async emitEvent(event: AgentStreamEvent): Promise<void> {
     await this.appendHistoryEvent(event);
     this.notifySubscribers(event);
   }

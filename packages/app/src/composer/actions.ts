@@ -1,3 +1,6 @@
+import { i18n } from "@/i18n/i18next";
+import { isQueuedDeliveryResult } from "@/composer/submission/model";
+import { ComposerMessageSubmissionError } from "@/composer/submission/error";
 import type { SelectedFile } from "@/attachments/selected-file";
 import {
   type ImageSendClient,
@@ -96,6 +99,7 @@ export interface ComposerCancelClient {
 }
 
 export interface MessageSubmissionWriter {
+  release?: (agentId: string, clientMessageId: string) => void;
   begin: (
     agentId: string,
     message: UserMessageItem,
@@ -243,13 +247,13 @@ function buildPendingProviderSwitch(
   });
 }
 
-function isQueuedDeliveryResult(result: unknown): boolean {
-  return (
-    typeof result === "object" &&
-    result !== null &&
-    "deliveryStatus" in result &&
-    result.deliveryStatus === "queued"
-  );
+async function handleProviderSwitchSubmissionError(
+  input: DispatchComposerAgentMessageInput,
+  error: unknown,
+) {
+  if (error instanceof AgentProviderSwitchError && error.agent) {
+    await input.onProviderSwitchCommitted?.(error.agent);
+  }
 }
 
 /**
@@ -348,10 +352,12 @@ export async function dispatchComposerAgentMessage(
     input.submission.accept(input.agentId, clientMessageId);
   } catch (error) {
     input.submission.reject(input.agentId, clientMessageId);
-    if (error instanceof AgentProviderSwitchError && error.agent) {
-      await input.onProviderSwitchCommitted?.(error.agent);
-    }
-    throw error;
+    await handleProviderSwitchSubmissionError(input, error);
+    throw new ComposerMessageSubmissionError({
+      clientMessageId,
+      message: error instanceof Error ? error.message : i18n.t("composer.errors.failedToSend"),
+      cause: error,
+    });
   }
 }
 
