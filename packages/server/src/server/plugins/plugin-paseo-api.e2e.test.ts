@@ -98,10 +98,15 @@ import { z } from "zod";
 
 const create = defineRpc({
   name: "create",
-  input: z.object({ path: z.string() }),
+  input: z.object({ path: z.string().optional() }),
   output: z.object({ workspaceId: z.string(), agentId: z.string() }),
 });
 
+const lookup = defineRpc({
+  name: "lookup",
+  input: z.object({ id: z.string() }),
+  output: z.string().nullable(),
+});
 const list = defineRpc({
   name: "list",
   input: z.object({}),
@@ -126,7 +131,8 @@ const patchWorkspaceMetadata = defineRpc({
 export default function contribute(server: PluginServerContext) {
   server.handle(create, async ({ path }, { paseo }) => {
     const workspace = await paseo.workspaces.create({
-      source: { kind: "directory", path },
+      source: path ? { kind: "directory", path } : { kind: "managed_directory" },
+      idempotencyKey: path ? undefined : "plugin-create",
       title: "Plugin workspace",
       metadata: {
         issues: ["https://github.com/getpaseo/paseo/issues/1"],
@@ -139,6 +145,9 @@ export default function contribute(server: PluginServerContext) {
     });
     return { workspaceId: workspace.id, agentId: agent.id };
   });
+  server.handle(lookup, async ({ id }, { paseo }) =>
+    (await paseo.workspaces.ref(id).refresh())?.id ?? null
+  );
   server.handle(list, async (_input, { paseo }) => {
     const result = await paseo.agents.list({ page: { limit: 100 } });
     return { agentIds: result.entries.map((entry) => entry.agent.id) };
@@ -176,6 +185,7 @@ export default function contribute(server: PluginServerContext) {
   const client = new DaemonClient({
     url: `ws://127.0.0.1:${daemon.port}/ws`,
     appVersion: "0.4.0",
+    capabilities: { projectless_workspaces: true },
   });
 
   try {
@@ -197,9 +207,20 @@ export default function contribute(server: PluginServerContext) {
     if (typeof created !== "object" || created === null) {
       throw new Error("Plugin returned an invalid creation result");
     }
+    const existing = await client.createWorkspace({ source: { kind: "managed_directory" } });
+    const existingId = existing.workspace!.id;
+    for (const id of [existingId, Reflect.get(created, "workspaceId")]) {
+      await expect(client.invokePluginRpc("paseo-api", "lookup", { id })).resolves.toBe(id);
+    }
+    const managed = z
+      .object({ workspaceId: z.string(), agentId: z.string() })
+      .parse(await client.invokePluginRpc("paseo-api", "create", {}));
+    expect((await client.fetchWorkspaces()).entries).toContainEqual(
+      expect.objectContaining({ id: managed.workspaceId, projectId: null }),
+    );
     const listed = await client.invokePluginRpc("paseo-api", "list", {});
     expect(listed).toEqual({
-      agentIds: expect.arrayContaining([Reflect.get(created, "agentId")]),
+      agentIds: expect.arrayContaining([Reflect.get(created, "agentId"), managed.agentId]),
     });
     const agentId = Reflect.get(created, "agentId");
     await expect(
