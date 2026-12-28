@@ -1,3 +1,4 @@
+import { isCommandPrompt } from "./agent-messages/envelope.js";
 import type {
   MessageAcceptanceStore,
   SubmittedMessageIdentity,
@@ -852,6 +853,7 @@ export type ActiveTurnSteerDispatchResult =
   | { status: "replaced"; iterator: AsyncGenerator<AgentStreamEvent> };
 
 export interface AgentPromptSubmissionOptions extends AgentRunOptions {
+  resumesTurn?: boolean;
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
@@ -863,6 +865,7 @@ export interface AgentPromptSubmissionOptions extends AgentRunOptions {
 }
 
 export interface AgentPromptSteerOptions extends AgentSteerOptions {
+  resumesTurn?: boolean;
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
@@ -909,6 +912,7 @@ function toProviderRunOptions(options?: AgentPromptSubmissionOptions): AgentRunO
     uploadedImages: _,
     uploadedImagesByMessageId: _byMsg,
     authorsByMessageId: _authors,
+    resumesTurn: _resume,
     submittedMessages: _submissions,
     caller: _caller,
     ...providerOptions
@@ -922,6 +926,7 @@ function toProviderSteerOptions(options?: AgentPromptSteerOptions): AgentSteerOp
     uploadedImages: _,
     uploadedImagesByMessageId: _byMsg,
     authorsByMessageId: _authors,
+    resumesTurn: _resume,
     submittedMessages: _submissions,
     allowReplace: _allowReplace,
     caller: _caller,
@@ -1654,6 +1659,7 @@ export class AgentManager {
   private readonly replacementMutationTails = new Map<string, Promise<void>>();
   private readonly runs = new AgentRunState();
   private readonly subscribers = new Set<SubscriptionRecord>();
+  private readonly promptAdmissionListeners = new Set<(agentId: string) => void>();
   private readonly stopListeners = new Set<(agentId: string) => void>();
   private pendingResumes: PendingResumes | null = null;
   private queuedFollowUpHook: {
@@ -2302,6 +2308,20 @@ export class AgentManager {
   onStop(listener: (agentId: string) => void): () => void {
     this.stopListeners.add(listener);
     return () => this.stopListeners.delete(listener);
+  }
+
+  onPromptAdmission(listener: (agentId: string) => void): () => void {
+    this.promptAdmissionListeners.add(listener);
+    return () => this.promptAdmissionListeners.delete(listener);
+  }
+
+  private notifyPromptAdmission(
+    agentId: string,
+    prompt: AgentPromptInput,
+    options?: Pick<AgentPromptSubmissionOptions, "resumesTurn">,
+  ): void {
+    if (options?.resumesTurn || isCommandPrompt(prompt)) return;
+    for (const listener of this.promptAdmissionListeners) listener(agentId);
   }
 
   /**
@@ -6063,6 +6083,7 @@ export class AgentManager {
         this.clearPendingSubmittedPrompt(agentId, options);
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);
       }
+      this.notifyPromptAdmission(agentId, prompt, options);
       return { turnId: result.turnId, effectivePrompt };
     } catch (error) {
       this.clearPendingSubmittedPrompt(agentId, options);
@@ -6632,6 +6653,7 @@ export class AgentManager {
         ...(deferred ? { deferredOnly: true } : {}),
       });
       if (admission.status === "accepted") {
+        this.notifyPromptAdmission(agentId, prompt, options);
         this.applySteerCaller(agent, expectedTurnId, options?.caller);
         this.runs.noteSteeredNotificationSources(
           agent.id,
@@ -6683,6 +6705,7 @@ export class AgentManager {
             expectedTurnId,
           });
           if (admission.status === "accepted") {
+            this.notifyPromptAdmission(agentId, prompt, options);
             this.applySteerCaller(agent, expectedTurnId, options?.caller);
             this.runs.noteSteeredNotificationSources(
               agent.id,

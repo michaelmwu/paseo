@@ -1,3 +1,4 @@
+import { isCommandPrompt as isCommand } from "./agent-messages/envelope.js";
 import { resolveAgentTitle } from "./agent-projections.js";
 import {
   prepareAuthoredMessage,
@@ -52,7 +53,7 @@ export interface StartAgentRunOptions {
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
   replaceRunning?: boolean;
   activeTurnBehavior?: ActiveTurnBehavior;
-  runOptions?: AgentRunOptions;
+  runOptions?: AgentPromptSubmissionOptions;
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
@@ -105,16 +106,7 @@ export type PromptDispatchResult =
   | { disposition: "turn_started"; started: Promise<void>; finished: Promise<PromptTurnOutcome> }
   | { disposition: Exclude<PromptDispatchDisposition, "turn_started"> };
 
-/**
- * Providers read a command from the raw start of the prompt: a slash and a name with no
- * second slash in it. A path such as `/tmp/build.log` is plain text.
- */
-export function isCommand(prompt: AgentPromptInput): boolean {
-  const first = typeof prompt === "string" ? prompt : prompt[0];
-  if (typeof first !== "string" && first?.type !== "text") return false;
-  const text = typeof first === "string" ? first : first.text;
-  return /^\/[^\s/]+(\s|$)/.test(text.trim());
-}
+export { isCommand };
 
 interface DispatchedPrompt {
   prompt: AgentPromptInput;
@@ -422,7 +414,7 @@ export interface SendPromptToAgentParams {
   activeTurnBehavior?: ActiveTurnBehavior;
   /** Override whether an active turn that cannot steer may be interrupted/replaced. */
   replaceRunning?: boolean;
-  runOptions?: AgentRunOptions;
+  runOptions?: AgentPromptSubmissionOptions;
   /** Optional mode to set on the agent before the run starts. */
   sessionMode?: string;
   /**
@@ -462,7 +454,7 @@ export interface StartCreatedAgentInitialPromptParams {
   author?: UserMessageAuthor;
   /** Initiating caller context for lifecycle hooks. */
   caller?: DaemonCaller;
-  runOptions?: AgentRunOptions;
+  runOptions?: AgentPromptSubmissionOptions;
   logger: Logger;
 }
 
@@ -592,13 +584,15 @@ export async function sendPromptToAgent(
         caller: identity?.caller,
         sessionMode: joined.sessionMode,
         unarchive: joined.unarchive,
-        runOptions: joined.messageId
-          ? {
-              ...send.runOptions,
-              clientMessageId: joined.messageId,
-              submittedMessages: joined.submittedMessages,
-            }
-          : send.runOptions,
+        runOptions:
+          joined.messageId || resumesTurn
+            ? {
+                ...send.runOptions,
+                ...(resumesTurn && { resumesTurn }),
+                ...(joined.messageId && { clientMessageId: joined.messageId }),
+                submittedMessages: joined.submittedMessages,
+              }
+            : send.runOptions,
       }),
   );
 }

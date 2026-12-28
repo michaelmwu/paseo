@@ -9,6 +9,14 @@ import type {
 } from "../agent-sdk-types.js";
 import type { DeliveryKeys } from "../timeline/index.js";
 
+/** A slash and a name start a command. A path such as /tmp/build.log is plain text. */
+export function isCommandPrompt(prompt: AgentPromptInput): boolean {
+  const first = typeof prompt === "string" ? prompt : prompt[0];
+  if (typeof first !== "string" && first?.type !== "text") return false;
+  const text = typeof first === "string" ? first : first.text;
+  return /^\/[^\s/]+(\s|$)/.test(text.trim());
+}
+
 const agentIdSchema = z.string().min(1);
 const hostInstructionSourceSchema = z.object({
   kind: z.literal("host-instruction"),
