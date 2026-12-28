@@ -514,12 +514,12 @@ test.describe("Settings host page and connections", () => {
     await expectSettingsHostPickerLabel(page, TEST_HOST_LABEL);
 
     for (const legacyPath of [
-      `/settings/device-hosts/${offlineServerId}`,
-      `/settings/hosts/${offlineServerId}/connections`,
+      `/settings/device-hosts/${primaryServerId}`,
+      `/settings/hosts/${primaryServerId}/connections`,
     ]) {
       await page.goto(legacyPath);
-      await expectAppRoute(page, buildSettingsHostSectionRoute(offlineServerId, "overview"));
-      await expect(page.getByTestId("client-host-detail-title")).toHaveText("Build workstation");
+      await expectAppRoute(page, buildSettingsHostSectionRoute(primaryServerId, "overview"));
+      await expect(page.getByTestId("client-host-detail-title")).toHaveText(TEST_HOST_LABEL);
     }
   });
 
