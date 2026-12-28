@@ -2834,6 +2834,7 @@ export const ru: TranslationResources = {
       sendFailedTitle: "Не удалось отправить тестовое уведомление",
     },
     hostSections: {
+      overview: "Обзор",
       projects: "Проекты",
       connections: "Подключения",
       agents: "Агенты",

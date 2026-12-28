@@ -3,7 +3,6 @@ import { buildCreateAgentPreferences, buildSeededHost, TEST_HOST_LABEL } from ".
 import { getServerId } from "./server-id";
 import { expectAppRoute } from "./route-assertions";
 import {
-  buildClientHostSettingsRoute,
   buildHostWorkspaceRoute,
   buildSettingsHostSectionRoute,
   buildSettingsRoute,
@@ -65,6 +64,7 @@ const SECTION_LABELS = {
 export type SettingsSection = keyof typeof SECTION_LABELS;
 
 type HostSection =
+  | "overview"
   | "providers"
   | "agent-profiles"
   | "tools"
@@ -201,7 +201,7 @@ export async function expectSettingsDetailScrollOffset(page: Page, offset: numbe
 export async function openClientHostSettings(page: Page, serverId: string): Promise<void> {
   await openSettingsSection(page, "hosts");
   await page.getByTestId(`client-host-row-${serverId}`).click();
-  await expectAppRoute(page, buildClientHostSettingsRoute(serverId));
+  await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "overview"));
   await expect(page.getByTestId("host-page-connections-card")).toBeVisible();
 }
 

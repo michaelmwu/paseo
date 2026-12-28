@@ -1,7 +1,6 @@
 import { router, type Href } from "expo-router";
 import { navigateToLastWorkspace } from "@/stores/navigation-active-workspace-store";
 import {
-  buildClientHostSettingsRoute,
   buildNewWorkspaceRoute,
   buildProjectSettingsRoute,
   buildProjectsSettingsRoute,
@@ -66,17 +65,12 @@ export type SettingsView =
   | { kind: "pluginListing"; serverId: string; listingId: string }
   | { kind: "root" }
   | { kind: "section"; section: SettingsSectionSlug }
-  | { kind: "clientHost"; serverId: string }
   | { kind: "host"; serverId: string; section: HostSectionSlug }
   | { kind: "project"; serverId: string; projectId: string }
   | { kind: "provider"; serverId: string; providerId: string };
 
 export function openHostOverview(serverId: string): void {
-  router.push(buildSettingsHostSectionRoute(serverId, "daemon"));
-}
-
-export function openClientHostSettings(serverId: string): void {
-  router.push(buildClientHostSettingsRoute(serverId));
+  router.push(buildSettingsHostSectionRoute(serverId, "overview"));
 }
 
 export function openProjectSettings(serverId: string, projectId: string): void {
@@ -109,8 +103,6 @@ const DEFAULT_RETURN_FROM_SETTINGS_DEPS: ReturnFromSettingsDeps = {
 
 function resolveSettingsParentRoute(view: Exclude<SettingsView, { kind: "root" }>): Href {
   switch (view.kind) {
-    case "clientHost":
-      return buildSettingsSectionRoute("hosts");
     case "plugin":
     case "pluginListing":
       return buildSettingsHostSectionRoute(view.serverId, "plugins");

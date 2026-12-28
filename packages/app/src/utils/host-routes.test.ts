@@ -12,7 +12,7 @@ import {
   decodeWorkspaceIdFromPathSegment,
   encodeFilePathForPathSegment,
   encodeWorkspaceIdForPathSegment,
-  buildClientHostSettingsRoute,
+  buildSettingsHostSectionRoute,
   isSettingsSectionSlug,
   normalizeHostSectionSlug,
   normalizeSettingsSectionSlug,
@@ -240,7 +240,14 @@ describe("global routes", () => {
 });
 
 describe("host settings section slugs", () => {
+  it("builds the canonical host Overview URL", () => {
+    expect(buildSettingsHostSectionRoute("host a", "overview")).toBe(
+      "/settings/hosts/host%20a/overview",
+    );
+  });
+
   it("keeps current host settings sections", () => {
+    expect(normalizeHostSectionSlug("overview")).toBe("overview");
     expect(normalizeHostSectionSlug("providers")).toBe("providers");
     expect(normalizeHostSectionSlug("agent-profiles")).toBe("agent-profiles");
     expect(normalizeHostSectionSlug("tools")).toBe("tools");
@@ -255,6 +262,7 @@ describe("host settings section slugs", () => {
   });
 
   it("maps old host settings sections to their new names", () => {
+    expect(normalizeHostSectionSlug("connections")).toBe("overview");
     expect(normalizeHostSectionSlug("pair-device")).toBe("devices");
     expect(normalizeHostSectionSlug("agents")).toBe("tools");
     expect(normalizeHostSectionSlug("orchestration")).toBe("tools");
@@ -270,7 +278,6 @@ describe("settings section slugs", () => {
     expect(isSettingsSectionSlug("chat")).toBe(true);
     expect(isSettingsSectionSlug("notifications")).toBe(true);
     expect(isSettingsSectionSlug("about")).toBe(true);
-    expect(buildClientHostSettingsRoute("host a")).toBe("/settings/device-hosts/host%20a");
   });
 
   it("maps legacy app settings sections to their consolidated sections", () => {
