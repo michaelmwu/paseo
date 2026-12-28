@@ -201,7 +201,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     paddingHorizontal: theme.spacing[4],
     lineHeight: SUBTITLE_LINE_HEIGHT,
-    paddingVertical: theme.spacing[1],
+    paddingVertical: theme.spacing[0.5],
   },
   frame: {
     flex: 1,
@@ -228,8 +228,8 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[3],
   },
   sectionRow: {
-    minHeight: TITLE_LINE_HEIGHT + SUBTITLE_LINE_HEIGHT + theme.spacing[1.5] * 2,
-    paddingVertical: theme.spacing[1.5],
+    minHeight: 44,
+    paddingVertical: theme.spacing[1],
   },
   iconSlot: {
     width: 16,
