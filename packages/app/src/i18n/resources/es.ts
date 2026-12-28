@@ -1366,6 +1366,13 @@ export const es: TranslationResources = {
       },
     },
   },
+  workspaceAssignment: {
+    suggested: "Sugeridos",
+    otherProjects: "Otros proyectos",
+    managedFolders:
+      "Paseo elimina estas carpetas administradas cuando se archiva el último espacio de trabajo que las usa.",
+    action: "Asignar a un proyecto…",
+  },
   workspaceLabels: {
     title: "Etiquetas",
     unlabelled: "Sin etiqueta",

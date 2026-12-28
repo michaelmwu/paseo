@@ -11,7 +11,9 @@ import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Pencil from "lucide-react-native/icons/pencil";
 import Pin from "lucide-react-native/icons/pin";
 import PinOff from "lucide-react-native/icons/pin-off";
+import FolderInput from "lucide-react-native/icons/folder-input";
 import Tag from "lucide-react-native/icons/tag";
+import { useAssignProjectPage } from "@/projects/assign-workspace-project";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { isWeb } from "@/constants/platform";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
@@ -67,6 +69,7 @@ const ThemedPencil = withUnistyles(Pencil);
 const ThemedCircleCheck = withUnistyles(CircleCheck);
 const ThemedPin = withUnistyles(Pin);
 const ThemedPinOff = withUnistyles(PinOff);
+const ThemedFolderInput = withUnistyles(FolderInput);
 const ThemedTag = withUnistyles(Tag);
 
 const copyLeadingIcon = <ThemedCopy size={14} uniProps={foregroundMutedColorMapping} />;
@@ -75,6 +78,9 @@ const markAsReadLeadingIcon = (
   <ThemedCircleCheck size={14} uniProps={foregroundMutedColorMapping} />
 );
 const markAsUnreadLeadingIcon = <ThemedCircle size={14} uniProps={foregroundMutedColorMapping} />;
+const assignProjectLeadingIcon = (
+  <ThemedFolderInput size={14} uniProps={foregroundMutedColorMapping} />
+);
 const selectLeadingIcon = <ThemedCheckSquare size={14} uniProps={foregroundMutedColorMapping} />;
 const archiveLeadingIcon = <ThemedArchive size={14} uniProps={foregroundMutedColorMapping} />;
 const pinLeadingIcon = <ThemedPin size={14} uniProps={foregroundMutedColorMapping} />;
@@ -126,6 +132,7 @@ export interface SidebarWorkspaceMenuProps {
   serverId?: string;
   workspaceId?: string;
   workspaceLabels?: readonly string[];
+  projectless?: boolean;
   onCopyPath?: () => void;
   onCopyBranchName?: () => void;
   onRename?: () => void;
@@ -174,6 +181,7 @@ function WorkspaceMenuItem({
 
 function SidebarWorkspaceMenuItems({
   surface,
+  canAssignProject,
   workspaceKey,
   serverId,
   workspaceId,
@@ -191,7 +199,10 @@ function SidebarWorkspaceMenuItems({
   isPinned,
   onTogglePin,
   openInFileManagerPath,
-}: SidebarWorkspaceMenuItemsProps & { surface: MenuSurface }): ReactNode {
+}: SidebarWorkspaceMenuItemsProps & {
+  surface: MenuSurface;
+  canAssignProject: boolean;
+}): ReactNode {
   const { t } = useTranslation();
   const archiveTrailing = useMemo(
     () => (archiveShortcutKeys ? <Shortcut chord={archiveShortcutKeys} /> : null),
@@ -264,6 +275,15 @@ function SidebarWorkspaceMenuItems({
           {isPinned ? t("sidebar.workspace.actions.unpin") : t("sidebar.workspace.actions.pin")}
         </WorkspaceMenuItem>
       ) : null}
+      {canAssignProject ? (
+        <DropdownMenuSubTrigger
+          id="assignProject"
+          leading={assignProjectLeadingIcon}
+          testID={`sidebar-workspace-assign-project-${workspaceKey}`}
+        >
+          {t("workspaceAssignment.action")}
+        </DropdownMenuSubTrigger>
+      ) : null}
       {serverId && workspaceId ? (
         <DropdownMenuSubTrigger
           id={WORKSPACE_LABEL_PAGE_ID}
@@ -311,6 +331,7 @@ export function SidebarWorkspaceMenu({
   serverId,
   workspaceId,
   workspaceLabels,
+  projectless,
   onCopyPath,
   onCopyBranchName,
   onRename,
@@ -334,7 +355,12 @@ export function SidebarWorkspaceMenu({
       serverId && workspaceId ? { serverId, workspaceId, labels: workspaceLabels ?? [] } : null,
     [serverId, workspaceId, workspaceLabels],
   );
-  const pages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const labelPages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const assignPage = useAssignProjectPage(projectless === true ? workspaceTarget : null);
+  const pages = useMemo(
+    () => (assignPage ? [...labelPages, assignPage] : labelPages),
+    [labelPages, assignPage],
+  );
   return (
     <DropdownMenu compactMode="sheet" open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
@@ -354,6 +380,7 @@ export function SidebarWorkspaceMenu({
       >
         <SidebarWorkspaceMenuItems
           surface="dropdown"
+          canAssignProject={!!assignPage}
           workspaceKey={workspaceKey}
           serverId={serverId}
           workspaceId={workspaceId}
@@ -454,7 +481,14 @@ export function SidebarWorkspaceContextMenu({
         : null,
     [finePointer, workspace],
   );
-  const pages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const labelPages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const assignPage = useAssignProjectPage(
+    workspace.projectViewKey === null && workspace.archivingAt === null ? workspaceTarget : null,
+  );
+  const pages = useMemo(
+    () => (assignPage ? [...labelPages, assignPage] : labelPages),
+    [labelPages, assignPage],
+  );
   const checkboxSpaceKeyProps = useMemo(() => {
     if (!isWeb || triggerProps.accessibilityRole !== "checkbox" || !triggerProps.onPress) {
       return {};
@@ -504,6 +538,7 @@ export function SidebarWorkspaceContextMenu({
         >
           <SidebarWorkspaceMenuItems
             surface="context"
+            canAssignProject={!!assignPage}
             workspaceKey={workspaceKey}
             serverId={workspace.serverId}
             workspaceId={workspace.workspaceId}

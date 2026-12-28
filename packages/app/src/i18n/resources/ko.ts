@@ -1361,6 +1361,13 @@ export const ko: TranslationResources = {
       },
     },
   },
+  workspaceAssignment: {
+    suggested: "추천",
+    otherProjects: "다른 프로젝트",
+    managedFolders:
+      "이 관리 폴더를 사용하는 마지막 작업 공간이 보관되면 Paseo가 폴더를 삭제합니다.",
+    action: "프로젝트에 할당…",
+  },
   workspaceLabels: {
     title: "레이블",
     unlabelled: "레이블 없음",

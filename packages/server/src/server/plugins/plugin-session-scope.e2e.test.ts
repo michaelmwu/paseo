@@ -329,6 +329,19 @@ export default function contribute(server: PluginServerContext) {
     // Path-only session can resolve visible project IDs for project.icon.get.
     expect((await alice.getProjectIcon(projectAId)).error).toBeNull();
 
+    await expectAccessDenied(
+      alice.assignWorkspaceProject(wsA.workspace.id, projectBId),
+      "assign to inaccessible project",
+    );
+    await expectAccessDenied(
+      alice.assignWorkspaceProject(wsB.workspace.id, projectAId),
+      "assign inaccessible workspace",
+    );
+    await expectAccessDenied(
+      bob.assignWorkspaceProject(wsA.workspace.id, projectAId),
+      "assign without manage",
+    );
+
     // Direct denials via typed DaemonClient calls.
     await expectAccessDenied(alice.renameProject(projectBId, "Hacked"), "project.rename B");
     await expectAccessDenied(alice.fetchWorkspace(wsB.workspace.id), "fetch_workspace B");

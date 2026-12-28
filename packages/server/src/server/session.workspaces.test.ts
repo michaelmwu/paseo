@@ -14447,6 +14447,61 @@ function scopedWorkspace(input: { workspaceId: string; cwd: string; archivedAt: 
   });
 }
 
+test("project subscribers gain visibility when the owner assigns a workspace", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "workspace-assignment-scope-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const workspaceRegistry = createTestWorkspaceRegistry({ paseoHome: root });
+  const projectRegistry = new FileBackedProjectRegistry(
+    path.join(root, "projects.json"),
+    pino({ level: "silent" }),
+  );
+  const project = await projectRegistry.getOrCreateActiveByRoot({
+    rootPath: root,
+    kind: "non_git",
+    displayName: "Release tools",
+    projectKey: null,
+    timestamp: new Date().toISOString(),
+  });
+  const workspace = {
+    ...scopedWorkspace({ workspaceId: "ws-scratch", cwd: root, archivedAt: null }),
+    projectId: null,
+  };
+  await workspaceRegistry.upsert(workspace);
+  const emitted: SessionOutboundMessage[] = [];
+  const subscriber = createSessionForWorkspaceTests({
+    projectRegistry,
+    workspaceRegistry,
+    scope: { projectIds: [project.projectId] },
+    onMessage: (message) => emitted.push(message),
+  });
+  await subscriber.handleMessage({
+    type: "fetch_workspaces_request",
+    requestId: "subscribe",
+    subscribe: { subscriptionId: "workspaces" },
+  });
+  expect(findByType(emitted, "fetch_workspaces_response")?.payload.entries).toEqual([]);
+  const owner = createSessionForWorkspaceTests({ projectRegistry, workspaceRegistry });
+  await owner.handleMessage({
+    type: "workspace.assign_project.request",
+    workspaceId: workspace.workspaceId,
+    projectId: project.projectId,
+    requestId: "assign",
+  });
+  await vi.waitFor(() =>
+    expect(
+      filterByType(emitted, "workspace_update").map((message) => message.payload),
+    ).toContainEqual(
+      expect.objectContaining({
+        kind: "upsert",
+        workspace: expect.objectContaining({
+          id: workspace.workspaceId,
+          projectId: project.projectId,
+        }),
+      }),
+    ),
+  );
+});
+
 test("a path inside an archived workspace the session was not granted stays denied", async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "session-scope-nested-")));
   const repo = path.join(root, "repo");

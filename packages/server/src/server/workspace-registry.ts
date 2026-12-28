@@ -123,6 +123,7 @@ export interface WorkspaceMutation {
   kind: "upsert" | "archive" | "remove";
   workspaceId: string;
   workspace: PersistedWorkspaceRecord | null;
+  projectChanged?: boolean;
   expectsInitialAgent?: boolean;
   caller?: DaemonCaller;
 }
@@ -193,6 +194,33 @@ export interface ProjectMutation {
   kind: "upsert" | "archive" | "remove";
   projectId: string;
   project: PersistedProjectRecord | null;
+}
+
+// Project removal (including import rollback) must finish using its membership snapshot
+// before another session can adopt a workspace into the project.
+const membershipWrites = new WeakMap<ProjectRegistry, Map<string, Promise<void>>>();
+
+export async function withProjectMembershipLock<T>(
+  registry: ProjectRegistry,
+  projectId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  let queues = membershipWrites.get(registry);
+  if (!queues) {
+    queues = new Map();
+    membershipWrites.set(registry, queues);
+  }
+  const result = (queues.get(projectId) ?? Promise.resolve()).then(work);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(projectId, tail);
+  try {
+    return await result;
+  } finally {
+    if (queues.get(projectId) === tail) queues.delete(projectId);
+  }
 }
 
 export interface ProjectRegistry {

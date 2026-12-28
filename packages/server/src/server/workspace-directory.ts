@@ -1687,6 +1687,7 @@ export function projectWorkspaceDescriptorRecord(input: {
     id: workspace.workspaceId,
     ...resolveDescriptorProjectFields(workspace, resolvedProjectRecord),
     workspaceDirectory: workspace.cwd,
+    ...(workspace.isPaseoOwnedDirectory ? { isPaseoOwnedDirectory: true } : {}),
     setupStatus,
     worktreeSlug,
     workspaceKind: workspace.kind,

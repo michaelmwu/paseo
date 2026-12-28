@@ -3662,6 +3662,7 @@ export class VoiceAssistantWebSocketServer {
         independentHostPassword: true,
         ownedSubscriptions: true,
         providerOptionControls: true,
+        workspaceAssignProject: true,
         entityMetadata: true,
         diffSubscription: true,
         binaryChunkingV1: true,

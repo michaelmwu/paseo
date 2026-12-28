@@ -1371,6 +1371,13 @@ export const fr: TranslationResources = {
       },
     },
   },
+  workspaceAssignment: {
+    suggested: "Suggestions",
+    otherProjects: "Autres projets",
+    managedFolders:
+      "Paseo supprime ces dossiers gérés lorsque le dernier espace de travail qui les utilise est archivé.",
+    action: "Affecter à un projet…",
+  },
   workspaceLabels: {
     title: "Étiquettes",
     unlabelled: "Sans étiquette",
