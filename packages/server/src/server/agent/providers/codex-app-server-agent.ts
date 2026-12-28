@@ -5362,7 +5362,16 @@ export class CodexAppServerAgentSession implements AgentSession {
     try {
       response = await client.request("turn/start", params, TURN_START_TIMEOUT_MS);
     } catch (error) {
-      // An RPC error rejects this turn. A lost acknowledgement can leave it running.
+      // Only method/parameter validation proves the request could not run. A native
+      // start notification clears the pending identification and takes precedence.
+      if (
+        !review &&
+        this.pendingForegroundTurnIdentification?.foregroundTurnId === turnId &&
+        error instanceof CodexAppServerRpcError &&
+        (error.code === -32601 || error.code === -32602)
+      ) {
+        throw new MessageDeliveryError({ outcome: "rejected", cause: error });
+      }
       if (review && !(error instanceof CodexAppServerRpcError)) {
         this.finishPlanReview(review, "unconfirmed");
       }

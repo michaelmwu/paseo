@@ -1,3 +1,4 @@
+import { MessageDeliveryError } from "../message-receipts/outcome.js";
 import { isDeepStrictEqual } from "node:util";
 import { isCommandPrompt } from "./agent-messages/envelope.js";
 import { setImmediate } from "node:timers/promises";
@@ -6521,7 +6522,13 @@ export class AgentManager {
       }
       agent.pendingTurnClaim = null;
       const errorMsg = error instanceof Error ? error.message : "Failed to start turn";
-      this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
+      this.runs.settleForegroundStart(pendingRun, {
+        status: "failed",
+        error: errorMsg,
+        ...(error instanceof MessageDeliveryError && error.deliveryOutcome === "rejected"
+          ? { refusal: error }
+          : {}),
+      });
       this.queueRejectedGuardedStartControls(agent, pendingRun, promptStart);
       try {
         // A terminal rejection belongs after the submitted prompt even though no provider turn exists.

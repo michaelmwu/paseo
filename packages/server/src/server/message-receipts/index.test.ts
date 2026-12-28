@@ -314,3 +314,31 @@ test("profile selection requires a failed receipt and preserves the recovery err
   });
   await expect(requests.send({ ...input, requireFailedReceipt: true })).resolves.toBeUndefined();
 });
+
+test("a definitive provider refusal survives restart and allows one same-ID retry", async () => {
+  const directory = await createTempDir("refused-turn-");
+  const daemon = startDaemon(directory);
+  const deliveries: string[] = [];
+  const input = deliveringInput("refused", deliveries);
+  const refusal = new MessageDeliveryError({ outcome: "rejected", message: "invalid parameters" });
+  await expect(
+    daemon.requests.send({
+      ...input,
+      send: async (beforeDispatch) => {
+        await beforeDispatch();
+        throw refusal;
+      },
+    }),
+  ).rejects.toBe(refusal);
+  daemon.shutDown();
+  const { requests } = startDaemon(directory);
+  expect(
+    await requests.getStatus({ ...input, queuedFingerprint: async () => undefined }),
+  ).toMatchObject({
+    status: "rejected",
+    failure: { outcome: "rejected" },
+  });
+  await requests.send(input);
+  await requests.send(input);
+  expect(deliveries).toEqual(["refused"]);
+});

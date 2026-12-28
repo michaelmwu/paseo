@@ -61,7 +61,11 @@ export class MessageReceiptsTable {
     return row ? MessageReceiptSchema.parse(row) : null;
   }
 
-  save(key: string, receipt: MessageReceipt, recovery?: "choose_codex_permissions"): void {
+  save(
+    key: string,
+    receipt: MessageReceipt,
+    recovery?: "choose_codex_permissions" | "provider_rejected",
+  ): void {
     this.database.write((sql) => {
       // Commit the optional recovery reason with the receipt. Older daemons still read the same state.
       const marker = "recovery:" + key;
