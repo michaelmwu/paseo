@@ -96,10 +96,12 @@ export class SessionAuthorization {
   }
 
   allowsPermission(permission: DaemonPermission): boolean {
-    return this.permissions.has(permission);
+    return this.allows(permission);
   }
 
   private allows(requirement: PermissionRequirement): boolean {
+    // Defense in depth for embedded sessions that bypass supervisor startup.
+    if (process.env.PASEO_REVIEW_ROOT !== undefined) return false;
     if (requirement === null) return true;
     if (typeof requirement === "string") return this.permissions.has(requirement);
     if (Array.isArray(requirement)) {

@@ -99,6 +99,18 @@ function resolvePackagedNodeEntrypointRunnerPath(currentScriptPath: string): str
 }
 
 async function main(): Promise<void> {
+  // Intake is exclusive. Never fall through to daemon startup or its persisted log.
+  if (process.env.PASEO_REVIEW_ROOT !== undefined) {
+    try {
+      if (process.argv.length !== 2) throw new Error("Unsupported intake arguments");
+      const { runReviewIntake } = await import("./review-intake.js");
+      await runReviewIntake(process.env.PASEO_REVIEW_ROOT);
+    } catch {
+      process.stderr.write("Review unavailable, declined or stale. Intake stopped.\n");
+      process.exitCode = 1;
+    }
+    return;
+  }
   const config = parseConfig(process.argv.slice(2));
   const workerEntry = config.devMode ? resolveDevWorkerEntry() : resolveWorkerEntry();
   const workerExecArgv = resolveWorkerExecArgv(workerEntry, config.devMode);
