@@ -139,7 +139,14 @@ export interface AgentCapabilityFlags extends ProtocolAgentCapabilityFlags {
   supportsAppendSystemPrompt?: boolean;
 }
 
+/** Original daemon-submitted identities, before quoting or agent-message batching. */
+export interface SubmittedMessageFingerprint {
+  clientMessageId: string;
+  promptFingerprint: string;
+}
+
 export interface AgentRunOptions extends ProtocolAgentRunOptions {
+  submittedMessages?: readonly SubmittedMessageFingerprint[];
   clientMessageId?: string;
 }
 
