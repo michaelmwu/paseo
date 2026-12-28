@@ -440,7 +440,9 @@ function resolveWorkspaceArchiveFactory(
 import { WorktreeRequestError } from "./worktree-errors.js";
 import { toWireError } from "./wire-error.js";
 import { parseGitRemoteLocation } from "@getpaseo/protocol/git-remote";
+import { isMatchingCheckout } from "./matching-checkout.js";
 import {
+  validateDirectoryName,
   createProjectDirectory,
   ProjectDirectoryRequestError,
 } from "./project-directory-service.js";
@@ -9524,15 +9526,31 @@ export class Session {
       });
       normalizedRepo = repo.displayName;
       const targetParent = resolve(expandTilde(request.targetDirectory.trim()));
-      checkoutPath = resolve(targetParent, repo.name);
-      if (!isPathInsideRoot(targetParent, checkoutPath)) {
+      const folderName = request.folderName ?? repo.name;
+      validateDirectoryName(folderName);
+      checkoutPath = resolve(targetParent, folderName);
+      if (!isPathInsideRoot(targetParent, checkoutPath))
+        throw new Error("Resolved checkout path must stay inside the target directory");
+      if (!this.isPathWithinRoot(targetParent, checkoutPath)) {
         throw new Error("Resolved checkout path must stay inside the target directory");
       }
 
       await this.filesystem.ensureDirectory(targetParent);
       try {
         await lstat(checkoutPath);
-        throw new Error(`Checkout path already exists: ${checkoutPath}`);
+        const matchingCheckout = await isMatchingCheckout(checkoutPath, repo.cloneUrl);
+        this.emit({
+          type: "project.github.clone.response",
+          payload: {
+            requestId: request.requestId,
+            repo: repo.displayName,
+            checkoutPath,
+            matchingCheckout,
+            project: null,
+            error: `Checkout path already exists: ${checkoutPath}`,
+          },
+        });
+        return;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
           throw error;

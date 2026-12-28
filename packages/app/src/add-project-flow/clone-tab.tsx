@@ -1,15 +1,17 @@
+import { useCallback, useMemo } from "react";
+import { Text, View } from "react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useHostProjects } from "@/projects/host-projects";
 import { missingRemoteRepo } from "./missing-remote";
-import { useMemo } from "react";
-import { View } from "react-native";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { GitHubIcon } from "@/components/icons/github-icon";
-import { FormTextInput } from "@/components/ui/form-field";
+import { Field, FormTextInput } from "@/components/ui/form-field";
 import { isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 import { ICON_SIZE } from "@/styles/theme";
 import type { AddProjectActions } from "./use-add-project-actions";
 import type { AddProjectFlowState, AddProjectHost, GithubRepositoryChoice } from "./model";
+import { getCloneFolderName } from "./model";
+import { validateNewFolderName } from "./options";
 import { LocationField } from "./location-field";
 import {
   buildManualGithubRepositoryChoices,
@@ -54,8 +56,13 @@ function cloneEmptyText(host: AddProjectHost, query: string): string {
 }
 
 export interface CloneTabView extends AddProjectTabView {
+  existingCheckout?: string;
   location: string;
   destination: string;
+  repository: GithubRepositoryChoice | null;
+  folderName: string;
+  nameError: string | null;
+  canChooseFolderName: boolean;
 }
 
 const CLONE_UNAVAILABLE = "Update the host to clone projects";
@@ -132,9 +139,20 @@ export function useCloneTab(input: {
   const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.clone.selectedId);
   const repository = choices[activeIndex] ?? null;
   const location = state.clone.location ?? defaultLocation;
-  const destination = repository
-    ? joinDirectoryPath(location, checkoutName(repository.nameWithOwner))
-    : location;
+  const canChooseFolderName = host?.canChooseCloneFolderName === true;
+  let folderName = "";
+  if (repository)
+    folderName = canChooseFolderName
+      ? getCloneFolderName(state, repository)
+      : checkoutName(repository.nameWithOwner);
+  const nameError = repository ? validateNewFolderName(folderName) : null;
+  const destination =
+    repository && !nameError ? joinDirectoryPath(location, folderName.trim()) : location;
+
+  const existingCheckout =
+    state.submission.status === "failed" && state.submission.tab === "clone"
+      ? state.submission.existingCheckout
+      : undefined;
 
   return useMemo<CloneTabView>(() => {
     const unavailable = host && canClone ? null : CLONE_UNAVAILABLE;
@@ -143,23 +161,37 @@ export function useCloneTab(input: {
     else if (search.error) notice = { kind: "error", text: search.error };
     else if (search.pending) notice = { kind: "pending", text: "Searching..." };
     else notice = { kind: "empty", text: cloneEmptyText(host, query) };
+    const clone =
+      repository && !nameError
+        ? () =>
+            actions.clone(repository, location, canChooseFolderName ? folderName.trim() : undefined)
+        : null;
     return {
       rows,
       activeIndex,
       notice,
       unavailable,
+      existingCheckout,
       location,
       destination,
+      repository,
+      folderName,
+      nameError,
+      canChooseFolderName,
       primary: {
-        label: "Clone project",
-        submit: repository ? () => actions.clone(repository, location) : null,
+        label: existingCheckout ? "Use existing checkout" : "Clone project",
+        submit: existingCheckout ? () => actions.openFolder(existingCheckout) : clone,
       },
     };
   }, [
     actions,
     activeIndex,
     canClone,
+    canChooseFolderName,
+    folderName,
+    nameError,
     destination,
+    existingCheckout,
     host,
     location,
     query,
@@ -180,6 +212,8 @@ export function CloneTab({
   onQueryChange,
   onSelectRow,
   onLocationChange,
+  onFolderNameChange,
+  onBrowseLocation,
 }: {
   view: CloneTabView;
   query: string;
@@ -191,8 +225,16 @@ export function CloneTab({
   onQueryChange: (query: string) => void;
   onSelectRow: (index: number) => void;
   onLocationChange: (location: string) => void;
+  onFolderNameChange: (repository: GithubRepositoryChoice, name: string) => void;
+  onBrowseLocation?: () => void;
 }) {
   const editable = !disabled && !view.unavailable;
+  const changeFolderName = useCallback(
+    (name: string) => {
+      if (view.repository) onFolderNameChange(view.repository, name);
+    },
+    [onFolderNameChange, view.repository],
+  );
   return (
     <View style={styles.body}>
       <FormTextInput
@@ -217,12 +259,45 @@ export function CloneTab({
         disabled={disabled}
         testID={RESULTS_TEST_ID}
       />
+      {view.existingCheckout ? (
+        <Text style={styles.hint} testID="add-project-matching-checkout">
+          {view.existingCheckout} already contains this repository. Use its current branch and local
+          changes, or choose another folder.
+        </Text>
+      ) : null}
+      {!view.existingCheckout && view.repository?.sourceHosts ? (
+        <Text style={styles.hint}>
+          Clones a fresh checkout from GitHub. Local edits, unpushed commits, credentials and
+          sessions stay on their original hosts.
+        </Text>
+      ) : null}
+      {view.repository ? (
+        <Field
+          label="Folder name"
+          error={view.nameError}
+          hint={view.canChooseFolderName ? undefined : "Update the host to choose a folder name"}
+        >
+          <FormTextInput
+            key={`${hostId}:${view.repository.id}`}
+            initialValue={view.folderName}
+            onChangeText={changeFolderName}
+            onSubmitEditing={isWeb ? undefined : (view.primary.submit ?? undefined)}
+            accessibilityLabel="Folder name"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="go"
+            editable={editable && view.canChooseFolderName}
+            invalid={Boolean(view.nameError)}
+          />
+        </Field>
+      ) : null}
       <LocationField
         hostId={hostId}
         location={view.location}
         destination={view.destination}
         recommendedPaths={recommendedPaths}
         onChange={onLocationChange}
+        onBrowse={onBrowseLocation}
         disabled={!editable}
         testID="add-project-flow-location"
       />
@@ -231,6 +306,7 @@ export function CloneTab({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   body: {
     flex: 1,
     minHeight: 0,
