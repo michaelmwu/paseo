@@ -1363,6 +1363,13 @@ export const ja: TranslationResources = {
       },
     },
   },
+  workspaceAssignment: {
+    managedFolders:
+      "これらの管理フォルダーは、使用している最後のワークスペースをアーカイブすると Paseo が削除します。",
+    action: "プロジェクトに割り当て…",
+    visibility:
+      "選択したプロジェクトにアクセスできる人は、このワークスペースと会話にもアクセスできるようになる場合があります。",
+  },
   workspaceLabels: {
     title: "ラベル",
     unlabelled: "ラベルなし",

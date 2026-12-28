@@ -1357,6 +1357,12 @@ export const en = {
       },
     },
   },
+  workspaceAssignment: {
+    managedFolders: "Paseo removes these managed folders when their last workspace is archived.",
+    action: "Assign to project…",
+    visibility:
+      "People with access to the selected project may gain access to this workspace and its conversations.",
+  },
   workspaceLabels: {
     title: "Labels",
     unlabelled: "Unlabelled",

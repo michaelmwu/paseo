@@ -1355,6 +1355,7 @@ export const ProjectIconSetRequestSchema = z.object({
 export const ProjectRemoveRequestSchema = z.object({
   type: z.literal("project.remove.request"),
   projectId: z.string(),
+  confirmedWorkspaceIds: z.array(z.string()).optional(),
   // COMPAT(workspaceArchiveWarnings): added in v0.22.0.
   force: z.boolean().optional(),
   requestId: z.string(),
@@ -1373,6 +1374,13 @@ export const AgentMetadataUpdateRequestSchema = z.object({
   agentId: z.string(),
   // Top-level keys replace; null removes the key.
   patch: EntityMetadataSchema,
+  requestId: z.string(),
+});
+
+export const WorkspaceAssignProjectRequestSchema = z.object({
+  type: z.literal("workspace.assign_project.request"),
+  workspaceId: z.string().min(1),
+  projectId: z.string().min(1),
   requestId: z.string(),
 });
 
@@ -2840,6 +2848,15 @@ export const AgentMetadataUpdateResponseSchema = z.object({
     agentId: z.string(),
     accepted: z.boolean(),
     metadata: EntityMetadataSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const WorkspaceAssignProjectResponseSchema = z.object({
+  type: z.literal("workspace.assign_project.response"),
+  payload: z.object({
+    requestId: z.string(),
+    accepted: z.boolean(),
     error: z.string().nullable(),
   }),
 });
@@ -4365,6 +4382,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProjectRemoveRequestSchema,
   WorkspaceTitleSetRequestSchema,
   AgentMetadataUpdateRequestSchema,
+  WorkspaceAssignProjectRequestSchema,
   WorkspaceMetadataUpdateRequestSchema,
   WorkspacePinSetRequestSchema,
   WorkspaceBaseBranchSetRequestSchema,
@@ -5042,6 +5060,7 @@ export const ServerInfoStatusPayloadSchema = z
         explicitEventSubscriptions: z.boolean().optional(),
         ownedSubscriptions: z.boolean().optional(),
         providerOptionControls: z.boolean().optional(),
+        workspaceAssignProject: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         binaryChunkingV1: z.boolean().optional(),
@@ -5418,6 +5437,7 @@ export const WorkspaceDescriptorPayloadSchema = z
     projectCustomIconRevision: z.string().nullable().optional(),
     projectRootPath: z.string().nullable(),
     workspaceDirectory: z.string().optional(),
+    isPaseoOwnedDirectory: z.boolean().optional(),
     // COMPAT(workspaceSetupObservation): added in v0.12.0, remove optional after 2027-04-19.
     setupStatus: z.enum(["running", "completed", "failed", "blocked"]).nullable().optional(),
     // COMPAT(worktreeSlug): added in v0.2.6, remove optional after 2027-01-31.
@@ -9146,6 +9166,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProjectRemoveResponseSchema,
   WorkspaceTitleSetResponseSchema,
   AgentMetadataUpdateResponseSchema,
+  WorkspaceAssignProjectResponseSchema,
   WorkspaceMetadataUpdateResponseSchema,
   WorkspacePinSetResponseSchema,
   WorkspaceBaseBranchSetResponseSchema,

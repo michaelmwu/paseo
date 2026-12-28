@@ -681,6 +681,88 @@ async function activeWorkspaceIds(client: DaemonClient): Promise<string[]> {
   return (await client.fetchWorkspaces()).entries.map((entry) => entry.id);
 }
 
+test("assignment adopts the existing workspace and includes it in project removal", async () => {
+  const client = await connectCapableClient();
+  try {
+    const { workspaceId, directory } = await createProjectlessWorkspace(
+      client,
+      "Release checklist",
+    );
+    const { project } = await client.addProject(makeTempDir("assign-destination-"));
+    const { project: other } = await client.addProject(makeTempDir("assign-other-"));
+    const file = path.join(directory, "notes.txt");
+    writeFileSync(file, "keep me");
+    const terminal = await client.createTerminal(directory, "Release shell", undefined, {
+      workspaceId,
+    });
+    const terminalId = terminal.terminal!.id;
+    await Promise.all([
+      client.assignWorkspaceProject(workspaceId, project!.projectId),
+      client.assignWorkspaceProject(workspaceId, project!.projectId),
+    ]);
+    await expect(client.assignWorkspaceProject(workspaceId, other!.projectId)).rejects.toThrow(
+      "already belongs",
+    );
+    const result = await client.fetchWorkspaces({ filter: { projectId: project!.projectId } });
+    expect(result.entries).toMatchObject([
+      { id: workspaceId, workspaceDirectory: directory, isPaseoOwnedDirectory: true },
+    ]);
+    await expect(client.removeProject(project!.projectId)).rejects.toMatchObject({
+      blocked: [
+        {
+          workspaceId,
+          warnings: expect.arrayContaining([
+            expect.objectContaining({ code: "directory.not_empty" }),
+          ]),
+        },
+      ],
+    });
+    await expect(
+      client.removeProject(project!.projectId, { force: true, confirmedWorkspaceIds: [] }),
+    ).rejects.toThrow("Project membership changed");
+    expect(readFileSync(file, "utf8")).toBe("keep me");
+    expect(
+      (await client.listTerminals(directory, undefined, { workspaceId })).terminals.map(
+        (t) => t.id,
+      ),
+    ).toContain(terminalId);
+    expect(
+      (await client.removeProject(project!.projectId, { force: true })).removedWorkspaceIds,
+    ).toContain(workspaceId);
+    expect(existsSync(directory)).toBe(false);
+    expect(await client.inspectWorkspaceRecovery(workspaceId)).toMatchObject({
+      kind: "unavailable",
+      reason: "project_not_found",
+    });
+  } finally {
+    await client.close();
+  }
+}, 30_000);
+
+test("assignment racing project removal across sessions cannot strand an active workspace", async () => {
+  const client = await connectCapableClient();
+  const remover = await connectCapableClient();
+  try {
+    const { workspaceId } = await createProjectlessWorkspace(client, "Concurrent assignment");
+    const { project } = await client.addProject(makeTempDir("assign-race-"));
+    const [assigned, removed] = await Promise.allSettled([
+      client.assignWorkspaceProject(workspaceId, project!.projectId),
+      remover.removeProject(project!.projectId),
+    ]);
+    expect(removed.status).toBe("fulfilled");
+    const active = (await client.fetchWorkspaces({})).entries.find((row) => row.id === workspaceId);
+    if (assigned.status === "fulfilled") {
+      expect(active).toBeUndefined();
+      expect(removed).toMatchObject({ value: { removedWorkspaceIds: [workspaceId] } });
+    } else {
+      expect(assigned.reason.message).toContain("Project is unavailable");
+      expect(active?.projectId).toBeNull();
+    }
+  } finally {
+    await Promise.all([client.close(), remover.close()]);
+  }
+}, 30_000);
+
 test("an empty projectless workspace archives silently, and Undo and Restore recreate its folder", async () => {
   const capable = await connectCapableClient();
   try {

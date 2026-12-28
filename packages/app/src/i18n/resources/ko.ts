@@ -1361,6 +1361,13 @@ export const ko: TranslationResources = {
       },
     },
   },
+  workspaceAssignment: {
+    managedFolders:
+      "이 관리 폴더를 사용하는 마지막 작업 공간이 보관되면 Paseo가 폴더를 삭제합니다.",
+    action: "프로젝트에 할당…",
+    visibility:
+      "선택한 프로젝트에 접근할 수 있는 사용자는 이 작업 공간과 대화에도 접근할 수 있게 될 수 있습니다.",
+  },
   workspaceLabels: {
     title: "레이블",
     unlabelled: "레이블 없음",

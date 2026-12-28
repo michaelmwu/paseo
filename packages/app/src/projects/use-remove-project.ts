@@ -76,7 +76,10 @@ export function formatProjectRemoveConfirmationMessage(
               count: impact.activeAgentCount,
             }),
           });
-    return formattedWarnings.length > 0 ? `${baseMessage}\n\n${formattedWarnings}` : baseMessage;
+    const folders = impact.managedFolders?.length
+      ? [t("workspaceAssignment.managedFolders"), ...impact.managedFolders].join("\n")
+      : "";
+    return [baseMessage, folders, formattedWarnings].filter(Boolean).join("\n\n");
   }
 
   // COMPAT(workspaceArchiveWarnings): added in v0.22.0, remove after 2027-06-15 once daemon floor >= v0.22.0.
@@ -230,6 +233,7 @@ async function inspectProjectHostsForRemoval(
           serverId: host.serverId,
           projectId: host.projectId,
           force: warnings.length > 0,
+          confirmedWorkspaceIds: activeWorkspaces.map((workspace) => workspace.workspaceId),
         } satisfies ProjectRemoveTarget,
         warnings,
       };
@@ -257,19 +261,12 @@ function mergeTargetForcePolicies(
   readinessTargets: readonly ProjectRemoveTarget[],
   inspectedTargets: readonly ProjectRemoveTarget[],
 ): ProjectRemoveTarget[] {
-  const forceByTargetKey = new Map(
-    inspectedTargets.map((target) => [`${target.serverId}:${target.projectId}`, target.force]),
+  const byTarget = new Map(
+    inspectedTargets.map((target) => [`${target.serverId}:${target.projectId}`, target]),
   );
-  const targets: ProjectRemoveTarget[] = [];
-  for (const target of readinessTargets) {
-    const force = forceByTargetKey.get(`${target.serverId}:${target.projectId}`);
-    targets.push(
-      force === undefined
-        ? target
-        : { serverId: target.serverId, projectId: target.projectId, force },
-    );
-  }
-  return targets;
+  return readinessTargets.map(
+    (target) => byTarget.get(`${target.serverId}:${target.projectId}`) ?? target,
+  );
 }
 
 function confirmProjectRemoval(
@@ -343,7 +340,19 @@ async function runProjectRemovalFlow(input: {
     if (!isActive()) return "canceled";
 
     const retryTargets: ProjectRemoveTarget[] = outcome.blockedHosts.map(
-      ({ serverId, projectId }) => ({ serverId, projectId, force: true }),
+      ({ serverId, projectId, blocked }) => ({
+        serverId,
+        projectId,
+        force: true,
+        confirmedWorkspaceIds: [
+          ...new Set([
+            ...(inspected.targets.find(
+              (target) => target.serverId === serverId && target.projectId === projectId,
+            )?.confirmedWorkspaceIds ?? []),
+            ...blocked.map((workspace) => workspace.workspaceId),
+          ]),
+        ],
+      }),
     );
     const retryConfirmed = await confirmProjectRemoval(t, {
       projectName: displayName,
