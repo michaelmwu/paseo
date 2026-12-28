@@ -24,6 +24,7 @@ import {
   asTerminalManager,
   createAgentMessageDeliveryStub,
   createMessageReceiptsStub,
+  createProviderSnapshotManagerStub,
   createTestCreationService,
   createTestProjectConfigResources,
 } from "../test-utils/session-stubs.js";
@@ -260,6 +261,7 @@ describe("Session heartbeat.live sync & scoping", () => {
         onStop: () => () => {},
       }),
       agentStorage,
+      providerSnapshotManager: createProviderSnapshotManagerStub().manager,
       agentMessages: createAgentMessageDeliveryStub(),
       downloadTokenStore: asDownloadTokenStore(),
       pushNotifications: asPushNotifications(),
