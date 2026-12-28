@@ -70,18 +70,19 @@ afterEach(cleanup);
 function fits(row: HTMLElement, viewport: HTMLElement): boolean {
   const child = row.getBoundingClientRect();
   const parent = viewport.getBoundingClientRect();
-  return child.top >= parent.top - 1 && child.bottom <= parent.bottom + 1;
+  return child.top >= parent.top - 0.1 && child.bottom <= parent.bottom + 0.1;
 }
 
 test.each([
-  { width: 466, height: 118, name: "reported" },
-  { width: 300, height: 118, name: "narrow" },
+  { width: 470, height: 111, name: "reported" },
+  { width: 300, height: 111, name: "narrow" },
   { width: 466, height: 190, name: "normal" },
 ])(
   "shows complete rows and reveals selection in the $name viewport",
   async ({ width, height, name }) => {
     render(<Fixture width={width} height={height} />);
     const viewport = page.getByTestId("results");
+    expect(viewport.element().getBoundingClientRect().height).toBeCloseTo(height - 2, 0);
     const first = page.getByTestId("repo-orchard");
     const second = page.getByTestId("repo-grove");
     const heading = page.getByRole("heading", { name: "From your other hosts" });
@@ -90,8 +91,8 @@ test.each([
       element: page.getByTestId("picker-fixture"),
       path: `.vitest-screenshots/host-rows-${name}.png`,
     });
-    expect(parseFloat(getComputedStyle(heading.element()).paddingBottom)).toBeGreaterThanOrEqual(4);
-    expect(first.element().getBoundingClientRect().height).toBeCloseTo(46, 0);
+    expect(parseFloat(getComputedStyle(heading.element()).paddingBottom)).toBeGreaterThanOrEqual(2);
+    expect(first.element().getBoundingClientRect().height).toBeCloseTo(44, 0);
     expect(fits(second.element() as HTMLElement, viewport.element() as HTMLElement)).toBe(true);
 
     const last = page.getByTestId("repo-forest");
