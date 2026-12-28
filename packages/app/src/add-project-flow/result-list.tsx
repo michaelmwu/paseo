@@ -82,8 +82,13 @@ function ResultRowView({
 }) {
   const handlePress = useCallback(() => onSelect(index), [index, onSelect]);
   const style = useMemo(
-    () => [styles.row, index > 0 && settingsStyles.rowBorder, active && styles.rowActive],
-    [active, index],
+    () => [
+      styles.row,
+      row.section ? styles.sectionRow : styles.unsectionedRow,
+      index > 0 && settingsStyles.rowBorder,
+      active && styles.rowActive,
+    ],
+    [active, index, row.section],
   );
   const accessibilityState = useMemo(() => ({ selected: active, disabled }), [active, disabled]);
   return (
@@ -195,7 +200,8 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     paddingHorizontal: theme.spacing[4],
-    paddingTop: theme.spacing[2],
+    lineHeight: SUBTITLE_LINE_HEIGHT,
+    paddingVertical: theme.spacing[1],
   },
   frame: {
     flex: 1,
@@ -206,19 +212,24 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minHeight: 0,
   },
-  // Every row is as tall as a two-line row, so rows without a subtitle do not break the rhythm.
   row: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: theme.spacing[3] * 2 + TITLE_LINE_HEIGHT + SUBTITLE_LINE_HEIGHT,
     paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[3],
     justifyContent: "flex-start",
     outlineOffset: -2,
     gap: theme.spacing[3],
   },
   rowActive: {
     backgroundColor: theme.colors.surface2,
+  },
+  unsectionedRow: {
+    minHeight: TITLE_LINE_HEIGHT + SUBTITLE_LINE_HEIGHT + theme.spacing[3] * 2,
+    paddingVertical: theme.spacing[3],
+  },
+  sectionRow: {
+    minHeight: TITLE_LINE_HEIGHT + SUBTITLE_LINE_HEIGHT + theme.spacing[1.5] * 2,
+    paddingVertical: theme.spacing[1.5],
   },
   iconSlot: {
     width: 16,

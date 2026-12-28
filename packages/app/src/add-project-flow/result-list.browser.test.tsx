@@ -1,0 +1,92 @@
+import { useCallback, useMemo, type KeyboardEvent } from "react";
+import { cleanup, render } from "@testing-library/react";
+import { useState } from "react";
+import { Text, View } from "react-native";
+import { afterEach, expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { ResultList, type ResultRow } from "./result-list";
+import { moveAddProjectActiveIndex, resolveAddProjectKey } from "./model";
+
+const Icon = () => <Text>⌘</Text>;
+const rows: ResultRow[] = ["orchard", "grove", "garden", "nursery", "forest"].map((name) => ({
+  id: name,
+  section: "From your other hosts",
+  title: `example/${name}`,
+  subtitle: "Studio host",
+  icon: Icon,
+  testID: `repo-${name}`,
+}));
+
+function Fixture({ width, height }: { width: number; height: number }) {
+  const [selected, select] = useState(0);
+  const [committed, commit] = useState("");
+  const frameStyle = useMemo(() => ({ width, height }), [width, height]);
+  const handleKey = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      const command = resolveAddProjectKey(event, false);
+      if (command?.kind === "move") {
+        event.preventDefault();
+        select((index) => moveAddProjectActiveIndex(index, rows.length, command.direction));
+      } else if (command?.kind === "submit") {
+        commit(rows[selected].title);
+      }
+    },
+    [selected],
+  );
+  return (
+    <>
+      <input aria-label="Repository search" onKeyDown={handleKey} />
+      <View style={frameStyle} testID="picker-fixture">
+        <ResultList
+          rows={rows}
+          activeIndex={selected}
+          onSelect={select}
+          notice={null}
+          testID="results"
+        />
+      </View>
+      <output>{committed}</output>
+    </>
+  );
+}
+
+afterEach(cleanup);
+
+function fits(row: HTMLElement, viewport: HTMLElement): boolean {
+  const child = row.getBoundingClientRect();
+  const parent = viewport.getBoundingClientRect();
+  return child.top >= parent.top - 1 && child.bottom <= parent.bottom + 1;
+}
+
+test.each([
+  { width: 466, height: 118, name: "reported" },
+  { width: 300, height: 118, name: "narrow" },
+  { width: 466, height: 190, name: "normal" },
+])(
+  "shows complete rows and reveals selection in the $name viewport",
+  async ({ width, height, name }) => {
+    render(<Fixture width={width} height={height} />);
+    const viewport = page.getByTestId("results");
+    const first = page.getByTestId("repo-orchard");
+    const second = page.getByTestId("repo-grove");
+    const heading = page.getByRole("heading", { name: "From your other hosts" });
+    await expect.element(heading).toBeVisible();
+    await page.screenshot({
+      element: page.getByTestId("picker-fixture"),
+      path: `.vitest-screenshots/host-rows-${name}.png`,
+    });
+    expect(parseFloat(getComputedStyle(heading.element()).paddingBottom)).toBeGreaterThanOrEqual(4);
+    expect(first.element().getBoundingClientRect().height).toBeLessThanOrEqual(48);
+    expect(fits(second.element() as HTMLElement, viewport.element() as HTMLElement)).toBe(true);
+
+    const last = page.getByTestId("repo-forest");
+    await page.getByRole("textbox", { name: "Repository search" }).click();
+    await userEvent.keyboard("{ArrowDown>4/}");
+    await expect
+      .poll(() => fits(last.element() as HTMLElement, viewport.element() as HTMLElement))
+      .toBe(true);
+    expect((viewport.element() as HTMLElement).scrollTop).toBeGreaterThan(0);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("status")).toHaveTextContent("example/forest");
+  },
+);
