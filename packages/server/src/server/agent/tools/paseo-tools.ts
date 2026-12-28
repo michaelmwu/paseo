@@ -1747,7 +1747,7 @@ function createToolCatalog(
       {
         title: "Send host instruction",
         description:
-          "Send a queued instruction to a granted conversation. The receiving host may require approval.",
+          "Send a queued instruction to a granted conversation. The receiving host may require approval. Explicit replies automatically return to the sending conversation.",
         outputSchema: HostInstructionOutboxStatusSchema,
         inputSchema: {
           serverId: z.string().min(1),
@@ -1765,7 +1765,13 @@ function createToolCatalog(
       async ({ serverId, agentId, prompt, workspaceId }) => ({
         content: [],
         structuredContent: ensureValidJson(
-          await instructions.submit({ destinationId: serverId, agentId, prompt, workspaceId }),
+          await instructions.submit({
+            destinationId: serverId,
+            agentId,
+            prompt,
+            workspaceId,
+            callerAgentId,
+          }),
         ),
       }),
     );
@@ -1780,7 +1786,7 @@ function createToolCatalog(
       },
       async ({ id }) => ({
         content: [],
-        structuredContent: ensureValidJson(await instructions.outbox.status(id)),
+        structuredContent: ensureValidJson(await instructions.outbox.status(id, callerAgentId)),
       }),
     );
     registerTool(
@@ -1794,7 +1800,7 @@ function createToolCatalog(
       },
       async ({ id }) => ({
         content: [],
-        structuredContent: ensureValidJson(await instructions.outbox.cancel(id)),
+        structuredContent: ensureValidJson(await instructions.outbox.cancel(id, callerAgentId)),
       }),
     );
     if (scope === "agent") {

@@ -26,6 +26,11 @@ import { resolveCliVersion } from "../version.js";
 
 type DaemonClient = DaemonClientCore;
 
+export const cliCapabilities = {
+  [CLIENT_CAPS.projectlessWorkspaces]: true,
+  [CLIENT_CAPS.workspaceArchiveWarnings]: true,
+};
+
 export interface ConnectOptions {
   target: DaemonTarget;
   timeout?: number;
@@ -216,10 +221,7 @@ export async function connectToDaemonWithTransport(options: ConnectOptions) {
     clientType: "cli",
     clientInfo: resolveCliClientInfo(),
     appVersion: resolveCliVersion(),
-    capabilities: {
-      [CLIENT_CAPS.projectlessWorkspaces]: true,
-      [CLIENT_CAPS.workspaceArchiveWarnings]: true,
-    },
+    capabilities: cliCapabilities,
     ...(password ? { password } : {}),
     ...(legacyLocalCredential ? { legacyLocalCredential } : {}),
     connectTimeoutMs: timeout,

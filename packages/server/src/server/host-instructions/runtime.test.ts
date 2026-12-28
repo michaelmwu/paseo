@@ -1,8 +1,8 @@
-import { removeTempDir, createTempDir } from "../../test-utils/temp-dir.js";
+import { MessageReceipts } from "../message-receipts/index.js";
 import { parseHostTarget } from "@getpaseo/client/node";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
-
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { createTestLogger } from "../../test-utils/test-logger.js";
@@ -208,7 +208,17 @@ async function createDispatchFixture(provider: TestAgentClientOptions) {
     await agentManager.flush();
     await removeTempDir(paseoHome);
   };
-  return { runtime, delivery, agentManager, agentId: agent.id, sourceId, id, snapshot, close };
+  return {
+    runtime,
+    delivery,
+    receipts: new MessageReceipts(path.join(paseoHome, "agent-requests")),
+    agentManager,
+    agentId: agent.id,
+    sourceId,
+    id,
+    snapshot,
+    close,
+  };
 }
 
 it("rejects a claim if its conversation moved while waiting in the recipient queue", async () => {
@@ -219,13 +229,17 @@ it("rejects a claim if its conversation moved while waiting in the recipient que
   const release = Promise.withResolvers<void>();
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
-    runtime.start({
-      async sendDirect(direct, send) {
-        queued.resolve();
-        await release.promise;
-        return delivery.sendDirect(direct, send);
+    runtime.start(
+      {
+        enqueue: delivery.enqueue,
+        async sendDirect(direct, send) {
+          queued.resolve();
+          await release.promise;
+          return delivery.sendDirect(direct, send);
+        },
       },
-    });
+      fixture.receipts,
+    );
     await vi.advanceTimersByTimeAsync(3000);
     await withTimeout(
       queued.promise,
@@ -264,7 +278,7 @@ it("persists an admitted reply while the provider still owes its start acknowled
   const { runtime, delivery, agentId, sourceId, id } = fixture;
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
-    runtime.start(delivery);
+    runtime.start(delivery, fixture.receipts);
     await vi.advanceTimersByTimeAsync(3000);
     await withTimeout(entered.promise, 5000, "Expected provider start");
     await expect(runtime.reply("different-agent", sourceId, id, "Wrong sender")).rejects.toThrow(

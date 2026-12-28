@@ -2566,7 +2566,7 @@ async function assemblePaseoDaemon({
               relayRuntime?.setEnabled(value === true);
             });
             await hubRelationships.start();
-            hostInstructions.start(wsServer.agentMessages);
+            hostInstructions.start(wsServer.agentMessages, wsServer.messageReceipts);
           };
 
           logAndResolve().then(resolve, reject);
