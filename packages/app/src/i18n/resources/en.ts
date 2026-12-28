@@ -238,22 +238,23 @@ export const en = {
   },
   composer: {
     outbox: {
-      pending: "Saved on this device. Waiting for the host or agent to be ready.",
+      pending: "Waiting to send",
       sending: "Sending…",
-      needsReview: "Delivery is unconfirmed. Check status before taking another action.",
+      needsReview: "Delivery unconfirmed",
       retry: "Retry delivery",
       discard: "Discard saved message",
       attachmentMessage: "Message with attachments",
 
-      failed: "Not delivered. Retry this saved message.",
+      failed: "Not sent",
       missingProfile:
         "Codex could not load the saved permissions. Choose access for this conversation.",
       chooseProfile: "Choose permissions & retry",
       readOnly: "Read only",
       workspace: "Allow workspace edits",
-      inFlight: "The host is still processing this message. Checking automatically…",
+      inFlight: "Still sending…",
       checking: "Checking delivery…",
       check: "Check delivery status",
+      checkStatus: "Check status",
     },
     viewMessage: "Find message",
     placeholders: {

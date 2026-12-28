@@ -87,7 +87,9 @@ import AudioLines from "lucide-react-native/icons/audio-lines";
 import ImageIcon from "lucide-react-native/icons/image";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import Paperclip from "lucide-react-native/icons/paperclip";
-import ArrowUp from "lucide-react-native/icons/arrow-up";
+import ArrowUpRight from "lucide-react-native/icons/arrow-up-right";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronUp from "lucide-react-native/icons/chevron-up";
 import Trash2 from "lucide-react-native/icons/trash";
 import * as Clipboard from "expo-clipboard";
 import { FOOTER_HEIGHT } from "@/constants/layout";
@@ -188,7 +190,6 @@ import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit
 import {
   createPendingOutboxItem,
   discardOutboxItem,
-  updateOutboxItem,
   hydrateOutbox,
   useOutboxStore,
   type OutboxItem,
@@ -635,6 +636,54 @@ function ProfileRecovery({
   );
 }
 
+function OutboxStatus({ item, t }: { item: OutboxItem; t: TFunction }) {
+  const [expanded, setExpanded] = useState(false);
+  const toggle = useCallback(() => setExpanded((value) => !value), []);
+  const accessibilityState = useMemo(() => ({ expanded }), [expanded]);
+  const status = t(
+    (
+      {
+        pending: "composer.outbox.pending",
+        sending: "composer.outbox.sending",
+        failed: "composer.outbox.failed",
+        in_flight: "composer.outbox.inFlight",
+        checking: "composer.outbox.checking",
+        needs_review: "composer.outbox.needsReview",
+      } as const
+    )[item.status],
+  );
+  if (item.status === "needs_review" && item.error) {
+    const Chevron = expanded ? ThemedChevronUp : ThemedChevronDown;
+    return (
+      <>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={accessibilityState}
+          style={styles.outboxLink}
+          onPress={toggle}
+        >
+          <Text style={styles.outboxStatus}>{status}</Text>
+          <Chevron size={ICON_SIZE.sm} uniProps={iconForegroundMutedMapping} />
+        </Pressable>
+        {expanded ? <Text style={styles.outboxStatus}>{item.error}</Text> : null}
+      </>
+    );
+  }
+  if (item.status === "failed") {
+    if (needsProfile(item))
+      return <Text style={styles.sendErrorText}>{t("composer.outbox.missingProfile")}</Text>;
+    return (
+      <>
+        <Text style={styles.sendErrorText}>{status}</Text>
+        {item.error ? <Text style={styles.outboxStatus}>{item.error}</Text> : null}
+      </>
+    );
+  }
+  return <Text style={styles.outboxStatus}>{status}</Text>;
+}
+
+const RECEIPT_GRACE_MS = 500;
+
 function OutboxRow({
   item,
   client,
@@ -648,6 +697,18 @@ function OutboxRow({
   connected: boolean;
   t: TFunction;
 }) {
+  // Rows are keyed by message ID. Keep one deadline across checks and polling.
+  const uncertain =
+    item.status === "checking" || item.status === "in_flight" || item.status === "needs_review";
+  const [showUncertainty, setShowUncertainty] = useState(false);
+  useEffect(() => {
+    if (!uncertain) {
+      setShowUncertainty(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowUncertainty(true), RECEIPT_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [uncertain]);
   const recover = needsProfile(item);
   const retryable = ["needs_review", "in_flight", "failed"].includes(item.status);
   const retry = useCallback(() => {
@@ -668,67 +729,53 @@ function OutboxRow({
       }
       if (!found) throw new Error(t("composer.errors.messageNotFound"));
     },
-    onError: (error) =>
-      updateOutboxItem(item.id, (current) => ({ ...current, error: error.message })),
   });
   const { mutate: findSavedMessage } = findMessage;
   const find = useCallback(() => findSavedMessage(), [findSavedMessage]);
-  const status = t(
-    (
-      {
-        pending: "composer.outbox.pending",
-        sending: "composer.outbox.sending",
-        failed: "composer.outbox.failed",
-        in_flight: "composer.outbox.inFlight",
-        checking: "composer.outbox.checking",
-        needs_review: "composer.outbox.needsReview",
-      } as const
-    )[item.status],
+  if (uncertain && !showUncertainty) return null;
+  const preview = (
+    <Text style={styles.queueText} numberOfLines={1} ellipsizeMode="tail">
+      {item.text || t("composer.outbox.attachmentMessage")}
+    </Text>
   );
+  const canFind = onFindMessage && (item.status === "needs_review" || item.status === "in_flight");
   return (
     <View style={styles.queueItem}>
       <View style={styles.outboxDescription}>
-        <Text style={styles.queueText} numberOfLines={2} ellipsizeMode="tail">
-          {item.text || t("composer.outbox.attachmentMessage")}
-        </Text>
-        <Text
-          style={
-            item.status === "needs_review" || item.status === "failed"
-              ? styles.sendErrorText
-              : styles.outboxStatus
-          }
-        >
-          {recover ? t("composer.outbox.missingProfile") : status}
-        </Text>
+        {canFind ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("composer.viewMessage")}
+            style={styles.outboxLink}
+            onPress={find}
+            disabled={findMessage.isPending}
+          >
+            {preview}
+            <ThemedArrowUpRight size={ICON_SIZE.sm} uniProps={iconForegroundMutedMapping} />
+          </Pressable>
+        ) : (
+          preview
+        )}
+        <OutboxStatus item={item} t={t} />
         {recover ? (
           <ProfileRecovery item={item} client={client} connected={connected} t={t} />
         ) : null}
-        {onFindMessage && (item.status === "needs_review" || item.status === "in_flight") ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={findMessage.isPending}
-            onPress={find}
-            style={styles.viewMessageButton}
-          >
-            {t("composer.viewMessage")}
-          </Button>
+        {findMessage.error ? (
+          <Text style={styles.sendErrorText}>{findMessage.error.message}</Text>
         ) : null}
-        {item.error ? <Text style={styles.sendErrorText}>{item.error}</Text> : null}
       </View>
       <View style={styles.queueActions}>
         {retryable && !recover ? (
-          <Pressable
+          <Button
+            size="sm"
             disabled={!connected || !client}
             onPress={retry}
-            style={[styles.queueActionButton, styles.queueSendButton]}
-            accessibilityRole="button"
             accessibilityLabel={t(
               item.status === "failed" ? "composer.outbox.retry" : "composer.outbox.check",
             )}
           >
-            <ThemedArrowUp size={ICON_SIZE.sm} uniProps={iconAccentForegroundMapping} />
-          </Pressable>
+            {t(item.status === "failed" ? "common.actions.retry" : "composer.outbox.checkStatus")}
+          </Button>
         ) : null}
         {item.status !== "sending" && item.status !== "checking" ? (
           <Pressable
@@ -2690,20 +2737,16 @@ function ComposerContentImpl({
         !(isConnected && item.status === "sending" && item.queuedOnHost === false),
     );
     if (visibleItems.length === 0) return null;
-    return (
-      <View style={styles.queueTrack}>
-        {visibleItems.map((item) => (
-          <OutboxRow
-            key={item.id}
-            item={item}
-            client={client}
-            connected={isConnected}
-            t={t}
-            onFindMessage={onViewSubmittedMessage ? revealOutboxMessage : undefined}
-          />
-        ))}
-      </View>
-    );
+    return visibleItems.map((item) => (
+      <OutboxRow
+        key={item.id}
+        item={item}
+        client={client}
+        connected={isConnected}
+        t={t}
+        onFindMessage={onViewSubmittedMessage ? revealOutboxMessage : undefined}
+      />
+    ));
   }, [
     client,
     foregroundOutboxItemId,
@@ -3159,9 +3202,12 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderColor: theme.colors.border,
     gap: theme.spacing[2],
   },
-  queueTrack: {
-    flexDirection: "column",
-    gap: theme.spacing[2],
+  outboxLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    gap: theme.spacing[1],
   },
   queueItem: {
     flexDirection: "row",
@@ -3176,7 +3222,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     gap: theme.spacing[2],
   },
   queueText: {
-    flex: 1,
+    flexShrink: 1,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
   },
@@ -3200,9 +3246,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: theme.colors.surface2,
-  },
-  queueSendButton: {
-    backgroundColor: theme.colors.accent,
   },
   viewMessageButton: { alignSelf: "flex-start", paddingHorizontal: 0 },
   sendErrorText: {
@@ -3229,8 +3272,9 @@ const ThemedAudioLines = withUnistyles(AudioLines);
 const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedImageIcon = withUnistyles(ImageIcon);
 const ThemedClipboardPaste = withUnistyles(ClipboardPaste);
-const ThemedArrowUp = withUnistyles(ArrowUp);
-const iconAccentForegroundMapping = (theme: Theme) => ({ color: theme.colors.accentForeground });
+const ThemedArrowUpRight = withUnistyles(ArrowUpRight);
+const ThemedChevronDown = withUnistyles(ChevronDown);
+const ThemedChevronUp = withUnistyles(ChevronUp);
 const ThemedTrash2 = withUnistyles(Trash2);
 const iconForegroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const iconForegroundMutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
