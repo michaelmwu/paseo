@@ -2,10 +2,25 @@ import { useCallback, useMemo, type KeyboardEvent } from "react";
 import { cleanup, render } from "@testing-library/react";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { ResultList, type ResultRow } from "./result-list";
 import { moveAddProjectActiveIndex, resolveAddProjectKey } from "./model";
+
+// The shared browser stub pins integer spacing. Use the product tokens here
+// so this test also measures the fractional token used by the clone rows.
+vi.mock("react-native-unistyles", async (importOriginal) => {
+  const module = await importOriginal<typeof import("../../test-stubs/react-native-unistyles")>();
+  const { lightTheme } = await import("@/styles/theme");
+  return {
+    ...module,
+    StyleSheet: {
+      ...module.StyleSheet,
+      create: (styles: Parameters<typeof module.StyleSheet.create>[0]) =>
+        module.StyleSheet.create(typeof styles === "function" ? styles(lightTheme) : styles),
+    },
+  };
+});
 
 const Icon = () => <Text>⌘</Text>;
 const rows: ResultRow[] = ["orchard", "grove", "garden", "nursery", "forest"].map((name) => ({
@@ -76,7 +91,7 @@ test.each([
       path: `.vitest-screenshots/host-rows-${name}.png`,
     });
     expect(parseFloat(getComputedStyle(heading.element()).paddingBottom)).toBeGreaterThanOrEqual(4);
-    expect(first.element().getBoundingClientRect().height).toBeLessThanOrEqual(48);
+    expect(first.element().getBoundingClientRect().height).toBeCloseTo(46, 0);
     expect(fits(second.element() as HTMLElement, viewport.element() as HTMLElement)).toBe(true);
 
     const last = page.getByTestId("repo-forest");
