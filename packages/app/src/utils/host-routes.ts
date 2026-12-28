@@ -496,6 +496,7 @@ export function normalizeSettingsSectionSlug(value: string): SettingsSectionSlug
 }
 
 export const HOST_SECTION_SLUGS = [
+  "overview",
   "providers",
   "agent-profiles",
   "tools",
@@ -512,6 +513,7 @@ export const HOST_SECTION_SLUGS = [
 export type HostSectionSlug = (typeof HOST_SECTION_SLUGS)[number];
 
 const LEGACY_HOST_SECTION_SLUGS: Record<string, HostSectionSlug> = {
+  connections: "overview",
   "pair-device": "devices",
   agents: "tools",
   orchestration: "tools",
@@ -539,11 +541,7 @@ export function buildSettingsSectionRoute(section: SettingsSectionSlug) {
 }
 
 export function buildClientHostSettingsRoute(serverId: string) {
-  const normalized = trimNonEmpty(serverId);
-  if (!normalized) {
-    throw new Error("buildClientHostSettingsRoute requires a non-empty serverId");
-  }
-  return `/settings/device-hosts/${encodeSegment(normalized)}` as const;
+  return buildSettingsHostSectionRoute(serverId, "overview");
 }
 
 export function buildSettingsHostRoute(serverId: string) {

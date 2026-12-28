@@ -2829,6 +2829,7 @@ export const ar: TranslationResources = {
       sendFailedTitle: "تعذر إرسال إشعار الاختبار",
     },
     hostSections: {
+      overview: "نظرة عامة",
       projects: "المشاريع",
       connections: "اتصالات",
       agents: "Agents",

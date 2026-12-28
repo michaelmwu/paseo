@@ -13,12 +13,17 @@ import { getE2EDaemonPort } from "../support/helpers/daemon-port";
 import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { getServerId } from "../support/helpers/server-id";
+import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import { expectAppRoute } from "../support/helpers/route-assertions";
 import {
   expectSettingsHeader,
   expectProviderNotOnHost,
   expectProviderPageLoaded,
   gotoProviderPage,
   openClientHostSettings,
+  openSettingsHostSection,
+  openSettingsSection,
+  expectSettingsHostPickerLabel,
   openSettingsHost,
   openHostSection,
   expectHostLabelDisplayed,
@@ -53,6 +58,52 @@ import {
 } from "../support/helpers/settings";
 
 test.describe("Settings host page", () => {
+  test("host picker and directory share Overview for the selected host", async ({
+    page,
+  }, testInfo) => {
+    const primaryServerId = getServerId();
+    const offlineServerId = "srv_e2e_overview_offline";
+    await seedSavedSettingsHosts(page, [
+      {
+        serverId: primaryServerId,
+        label: TEST_HOST_LABEL,
+        endpoint: `127.0.0.1:${getE2EDaemonPort()}`,
+      },
+      { serverId: offlineServerId, label: "Build workstation", endpoint: "127.0.0.1:59999" },
+    ]);
+    await gotoAppShell(page);
+    await openSettings(page);
+    await openSettingsHostSection(page, primaryServerId, "overview");
+    await expect(page.getByTestId("client-host-detail-title")).toHaveText(TEST_HOST_LABEL);
+    const screenshot = testInfo.outputPath("host-overview-desktop.png");
+    await page.screenshot({ path: screenshot });
+    await testInfo.attach("host-overview-desktop", { path: screenshot });
+
+    await selectSettingsHost(page, offlineServerId);
+    await expectAppRoute(page, buildSettingsHostSectionRoute(offlineServerId, "overview"));
+    await expect(page.getByTestId("client-host-detail-title")).toHaveText("Build workstation");
+    await expectSettingsHostPickerLabel(page, "Build workstation");
+    await expect(page.getByTestId("host-page-connections-card")).toContainText("localhost:59999");
+
+    await openSettingsSection(page, "hosts");
+    await expect(page.getByTestId("client-hosts-add-row")).toBeVisible();
+    await openClientHostSettings(page, primaryServerId);
+    await expectSettingsHostPickerLabel(page, TEST_HOST_LABEL);
+    await expect(page.getByTestId("settings-host-section-overview")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    for (const legacyPath of [
+      `/settings/device-hosts/${offlineServerId}`,
+      `/settings/hosts/${offlineServerId}/connections`,
+    ]) {
+      await page.goto(legacyPath);
+      await expectAppRoute(page, buildSettingsHostSectionRoute(offlineServerId, "overview"));
+      await expect(page.getByTestId("client-host-detail-title")).toHaveText("Build workstation");
+    }
+  });
+
   test("visits host settings and opens the label editor", async ({ page }) => {
     const serverId = getServerId();
     const port = getE2EDaemonPort();
@@ -383,7 +434,7 @@ test("Settings Add host opens the saved host detail", async ({ page }) => {
   await openSettings(page);
   await addDirectHostFromSettings(page, { host: "127.0.0.1", port: Number(getE2EDaemonPort()) });
   await expect(page.getByTestId("host-page-connections-card")).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/settings/device-hosts/${getServerId()}$`));
+  await expectAppRoute(page, buildSettingsHostSectionRoute(getServerId(), "overview"));
 });
 
 test("New workspace Add host preserves the prompt after connecting", async ({ page }) => {

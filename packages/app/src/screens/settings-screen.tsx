@@ -226,6 +226,7 @@ interface HostSectionItem {
 }
 
 const HOST_SECTION_ITEMS: HostSectionItem[] = [
+  { id: "overview", labelKey: "settings.hostSections.overview", icon: Info },
   { id: "providers", labelKey: "settings.hostSections.providers", icon: Boxes },
   { id: "agent-profiles", labelKey: "settings.hostSections.agentProfiles", icon: Layers },
   { id: "tools", labelKey: "settings.hostSections.tools", icon: Sparkles },
@@ -245,6 +246,8 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
 
 function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>): ReactNode {
   switch (view.section) {
+    case "overview":
+      return null;
     case "providers":
       return <HostProvidersPage serverId={view.serverId} />;
     case "agent-profiles":
@@ -1168,12 +1171,7 @@ function SettingsSidebar({
     () => [{ flex: 1 }, isDesktop ? { paddingTop: insets.top } : null],
     [insets.top, isDesktop],
   );
-  let selectedSectionId: SettingsSectionSlug | null = null;
-  if (view.kind === "section") {
-    selectedSectionId = view.section;
-  } else if (view.kind === "clientHost") {
-    selectedSectionId = "hosts";
-  }
+  const selectedSectionId = view.kind === "section" ? view.section : null;
   let selectedHostSection: HostSectionSlug | null = null;
   if (view.kind === "host") selectedHostSection = view.section;
   if (view.kind === "project") selectedHostSection = "projects";
@@ -1380,9 +1378,9 @@ function SettingsDetailPane({
   content: React.ReactNode;
 }) {
   const isStandaloneAgentProfilesView = view.kind === "host" && view.section === "agent-profiles";
+  const isOverview = view.kind === "host" && view.section === "overview";
   const pageTitle =
-    !isCompactLayout &&
-    (view.kind === "project" || view.kind === "provider" || view.kind === "clientHost")
+    !isCompactLayout && (view.kind === "project" || view.kind === "provider" || isOverview)
       ? undefined
       : detailTitle;
 
@@ -1602,13 +1600,9 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
 
   const handleBackFromDetail = useCallback(() => {
     guardNavigation(() => {
-      if (view.kind === "clientHost" && !isCompactLayout) {
-        router.replace(buildSettingsSectionRoute("hosts"));
-        return;
-      }
       returnFromSettings(view);
     });
-  }, [guardNavigation, isCompactLayout, router, view]);
+  }, [guardNavigation, view]);
 
   const handleBackToWorkspace = useCallback(() => {
     const canOpenSidebar = isCompactLayout && sortedHosts.length > 0;
@@ -1636,9 +1630,6 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
     if (view.kind === "section") {
       const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === view.section);
       return item ? t(item.labelKey) : undefined;
-    }
-    if (view.kind === "clientHost") {
-      return t("settings.sections.hosts");
     }
     if (view.kind === "project") {
       return t("settings.projects");
@@ -1677,11 +1668,12 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
           onBack={handleBackFromDetail}
         />
       );
-    if (view.kind === "clientHost") {
+    if (view.kind === "host" && view.section === "overview") {
       return (
         <ClientHostDetailPage
+          key={view.serverId}
           serverId={view.serverId}
-          onBack={handleBackFromDetail}
+          onBackToHosts={() => handleSelectSection("hosts")}
           onAddHost={handleAddHost}
           onHostRemoved={handleHostRemoved}
         />
