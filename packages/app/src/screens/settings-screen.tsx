@@ -1581,6 +1581,10 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
     [activeHostServerId, guardNavigation, handleAddHost, navigateRoute, view],
   );
 
+  const handleBackToHosts = useCallback(() => {
+    handleSelectSection("hosts");
+  }, [handleSelectSection]);
+
   const handleSelectClientHost = useCallback(
     (serverId: string) => {
       const target = buildClientHostSettingsRoute(serverId);
@@ -1673,7 +1677,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
         <ClientHostDetailPage
           key={view.serverId}
           serverId={view.serverId}
-          onBackToHosts={() => handleSelectSection("hosts")}
+          onBackToHosts={handleBackToHosts}
           onAddHost={handleAddHost}
           onHostRemoved={handleHostRemoved}
         />
