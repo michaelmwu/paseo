@@ -236,7 +236,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
       const record = PersistedWorkspaceRecordSchema.parse(updater(structuredClone(existing)));
       const changed = !isStoredAlike(existing, record);
       if (changed) this.writeRows([record]);
-      return { record, changed };
+      return { record, changed, projectChanged: existing.projectId !== record.projectId };
     });
     if (!updated) return null;
     const { record, changed } = updated;
@@ -244,7 +244,13 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
       this.clearAllDeferredHolds(workspaceId);
     }
     if (!this.isBroadcastDeferred(workspaceId)) {
-      if (changed) await this.notifyMutation({ kind: "upsert", workspaceId, workspace: record });
+      if (changed)
+        await this.notifyMutation({
+          kind: "upsert",
+          workspaceId,
+          workspace: record,
+          ...(updated.projectChanged ? { projectChanged: true } : {}),
+        });
       this.resolveDeferredWaitersIfSettled(workspaceId);
     }
     return record;

@@ -3705,6 +3705,7 @@ export class VoiceAssistantWebSocketServer {
           ? { frameCodecs: this.frameCodecs.map((codec) => codec.id) }
           : {}),
         agentRequestReceipts: true,
+        workspaceAssignProject: true,
         workspaceRequestReceipts: true,
         creationLifecycle: true,
         // COMPAT(terminalCreateWithId): added in v0.23.0, remove gate after 2027-06-26.

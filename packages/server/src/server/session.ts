@@ -267,6 +267,7 @@ import {
   type PersistedProjectRecord,
   type PersistedWorkspaceRecord,
   type ProjectRegistry,
+  withProjectMembershipLock,
   type WorkspaceMutation,
   type WorkspaceRegistry,
 } from "./workspace-registry.js";
@@ -2476,6 +2477,15 @@ export class Session {
   }
 
   private refreshWorkspaceProducers(observing: boolean): void {
+    if (observing || this.delivery.hasDemand("agents")) {
+      this.unsubscribeWorkspaceMutations ??=
+        this.workspaceRegistry.subscribeToMutations?.((mutation) =>
+          this.enqueueRegistryMutation(() => this.handleWorkspaceMutation(mutation)),
+        ) ?? null;
+    } else {
+      this.unsubscribeWorkspaceMutations?.();
+      this.unsubscribeWorkspaceMutations = null;
+    }
     if (observing) {
       this.subscribeWorkspaceProducers();
     } else {
@@ -2487,10 +2497,6 @@ export class Session {
     this.unsubscribeProjectMutations ??=
       this.projectRegistry.subscribeToMutations?.((mutation) =>
         this.enqueueRegistryMutation(() => this.workspaceUpdates.applyProjectMutation(mutation)),
-      ) ?? null;
-    this.unsubscribeWorkspaceMutations ??=
-      this.workspaceRegistry.subscribeToMutations?.((mutation) =>
-        this.enqueueRegistryMutation(() => this.handleWorkspaceMutation(mutation)),
       ) ?? null;
     this.unsubscribeBeforeWorkspacePublish ??=
       this.workspaceRegistry.subscribeBeforePublish?.(() =>
@@ -2524,8 +2530,6 @@ export class Session {
   private unsubscribeWorkspaceProducers(): void {
     this.unsubscribeProjectMutations?.();
     this.unsubscribeProjectMutations = null;
-    this.unsubscribeWorkspaceMutations?.();
-    this.unsubscribeWorkspaceMutations = null;
     this.unsubscribeBeforeWorkspacePublish?.();
     this.unsubscribeBeforeWorkspacePublish = null;
     this.unsubscribeTerminalWorkspaceContributionEvents?.();
@@ -2574,6 +2578,16 @@ export class Session {
       if (this.isCleanedUp) {
         return;
       }
+      if (mutation.projectChanged && this.agentUpdates.hasSubscription()) {
+        const records = await this.agentStorage.listByWorkspaces([mutation.workspaceId]);
+        await Promise.all(records.map((record) => this.agentUpdates.forwardStoredAgent(record)));
+      }
+      if (
+        !this.delivery.hasLegacySources() &&
+        !this.delivery.hasDemand("workspaces") &&
+        !this.wantsEvent("checkout_status_update")
+      )
+        return;
       const removedOrArchived =
         mutation.kind === "archive" ||
         mutation.kind === "remove" ||
@@ -3164,7 +3178,13 @@ export class Session {
    * Main entry point for processing session messages
    */
   public async handleMessage(msg: SessionInboundMessage, source?: object): Promise<void> {
-    return this.delivery.request(source, msg, () => this.handleRequest(msg, source));
+    return this.delivery.request(source, msg, () => {
+      const handle = () => this.handleRequest(msg, source);
+      return msg.type === "workspace.assign_project.request" ||
+        msg.type === "project.remove.request"
+        ? withProjectMembershipLock(this.projectRegistry, msg.projectId, handle)
+        : handle();
+    });
   }
 
   private async handleRequest(msg: SessionInboundMessage, source?: object): Promise<void> {
@@ -3688,7 +3708,7 @@ export class Session {
   private dispatchWorkspaceLifecycleMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     return (
       this.dispatchWorkspaceStateMessage(msg) ??
-      this.dispatchWorkspaceLabelMessage(msg) ??
+      this.dispatchWorkspaceOrganizationMessage(msg) ??
       this.dispatchWorkspaceSetupMessage(msg) ??
       this.dispatchMetadataMessage(msg) ??
       this.dispatchWorkspaceAndProjectMessage(msg)
@@ -4550,8 +4570,12 @@ export class Session {
     return undefined;
   }
 
-  private dispatchWorkspaceLabelMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+  private dispatchWorkspaceOrganizationMessage(
+    msg: SessionInboundMessage,
+  ): Promise<void> | undefined {
     switch (msg.type) {
+      case "workspace.assign_project.request":
+        return this.handleWorkspaceAssignProjectRequest(msg);
       case "workspace.label.list.request":
         return this.handleWorkspaceLabelList(msg);
       case "workspace.label.assignment.set.request":
@@ -5370,6 +5394,31 @@ export class Session {
     }
   }
 
+  private async handleWorkspaceAssignProjectRequest(
+    request: Extract<SessionInboundMessage, { type: "workspace.assign_project.request" }>,
+  ): Promise<void> {
+    const { projectId, workspaceId, requestId } = request;
+    let error: string | null = null;
+    try {
+      const project = await this.projectRegistry.get(projectId);
+      if (!project || project.archivedAt) throw new Error("Project is unavailable");
+      const updated = await this.workspaceRegistry.update(workspaceId, (current) => {
+        if (current.archivedAt || this.workspaceArchiveOperations.getArchivingAt(workspaceId))
+          throw new Error("Workspace is archived or being archived");
+        if (current.projectId === projectId) return current;
+        if (current.projectId !== null) throw new Error("Workspace already belongs to a project");
+        return { ...current, projectId, updatedAt: new Date().toISOString() };
+      });
+      if (!updated) throw new Error("Workspace is unavailable");
+    } catch (cause) {
+      error = getErrorMessage(cause);
+    }
+    this.emit({
+      type: "workspace.assign_project.response",
+      payload: { requestId, accepted: error === null, error },
+    });
+  }
+
   private async handleProjectRemoveRequest(
     request: Extract<SessionInboundMessage, { type: "project.remove.request" }>,
   ): Promise<void> {
@@ -5386,6 +5435,14 @@ export class Session {
       );
       const activeWorkspaces = projectWorkspaces.filter((workspace) => !workspace.archivedAt);
 
+      if (request.confirmedWorkspaceIds) {
+        const confirmed = new Set(request.confirmedWorkspaceIds);
+        if (activeWorkspaces.some((workspace) => !confirmed.has(workspace.workspaceId))) {
+          throw new Error(
+            "Project membership changed. Review the workspaces before removing the project.",
+          );
+        }
+      }
       // COMPAT(workspaceArchiveWarnings): added in v0.22.0, remove after 2027-06-15 once client floor >= v0.22.0.
       // Clients without workspace_archive_warnings keep the legacy flow (records archived, directories untouched).
       if (!this.supports(CLIENT_CAPS.workspaceArchiveWarnings)) {
