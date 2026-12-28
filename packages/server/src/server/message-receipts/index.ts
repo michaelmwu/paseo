@@ -79,7 +79,19 @@ export class MessageReceipts {
           message: "agent_request_outcome_unknown",
         });
       }
-      await input.admit();
+      try {
+        await input.admit();
+      } catch (error) {
+        if (error instanceof MessageDeliveryError && error.deliveryOutcome === "not_submitted") {
+          await writeJsonFileAtomic(this.file(key), {
+            agentId: input.agentId,
+            fingerprint: messageFingerprint(input.request),
+            state: "pending",
+            failure: { outcome: "not_submitted" },
+          });
+        }
+        throw error;
+      }
     });
   }
 

@@ -244,17 +244,18 @@ export const fr: TranslationResources = {
       chooseProfile: "Choisir les droits et réessayer",
       readOnly: "Lecture seule",
       workspace: "Autoriser les modifications dans l’espace de travail",
-      pending: "Enregistré sur cet appareil. En attente de l’hôte ou de l’agent.",
+      pending: "En attente d’envoi",
       sending: "Envoi en cours…",
-      needsReview: "Livraison non confirmée. Vérifiez son état avant toute autre action.",
+      needsReview: "Envoi non confirmé",
       retry: "Réessayer l’envoi",
       discard: "Supprimer le message enregistré",
       attachmentMessage: "Message avec pièces jointes",
 
-      failed: "Non livré. Réessayez ce message enregistré.",
-      inFlight: "L’hôte traite encore ce message. Vérification automatique…",
+      failed: "Non envoyé",
+      inFlight: "Envoi en cours…",
       checking: "Vérification de la livraison…",
       check: "Vérifier la livraison",
+      checkStatus: "Vérifier",
     },
     viewMessage: "Rechercher le message",
     placeholders: {
@@ -1487,6 +1488,13 @@ export const fr: TranslationResources = {
         generic: "Configurez {{brand}} sur cet hôte pour utiliser ses fonctionnalités.",
       },
     },
+  },
+  workspaceAssignment: {
+    managedFolders:
+      "Paseo supprime ces dossiers gérés lorsque le dernier espace de travail qui les utilise est archivé.",
+    action: "Affecter à un projet…",
+    visibility:
+      "Les personnes ayant accès au projet sélectionné pourront éventuellement accéder à cet espace de travail et à ses conversations.",
   },
   workspaceLabels: {
     title: "Étiquettes",

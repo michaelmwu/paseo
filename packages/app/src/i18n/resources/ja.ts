@@ -243,17 +243,18 @@ export const ja: TranslationResources = {
       chooseProfile: "権限を選んで再試行",
       readOnly: "読み取り専用",
       workspace: "ワークスペースの編集を許可",
-      pending: "この端末に保存済みです。ホストまたはエージェントの準備を待っています。",
+      pending: "送信待ち",
       sending: "送信中…",
-      needsReview: "配信は未確認です。操作する前に状態を確認してください。",
+      needsReview: "送信未確認",
       retry: "送信を再試行",
       discard: "保存したメッセージを破棄",
       attachmentMessage: "添付ファイル付きメッセージ",
 
-      failed: "未配信です。このメッセージを再試行できます。",
-      inFlight: "ホストが処理中です。自動確認しています…",
+      failed: "未送信",
+      inFlight: "送信中…",
       checking: "配信を確認中…",
       check: "配信状態を確認",
+      checkStatus: "状態を確認",
     },
     viewMessage: "メッセージを探す",
     placeholders: {
@@ -1472,6 +1473,13 @@ export const ja: TranslationResources = {
         generic: "このホストで {{brand}} をセットアップすると、その機能を使えます。",
       },
     },
+  },
+  workspaceAssignment: {
+    managedFolders:
+      "これらの管理フォルダーは、使用している最後のワークスペースをアーカイブすると Paseo が削除します。",
+    action: "プロジェクトに割り当て…",
+    visibility:
+      "選択したプロジェクトにアクセスできる人は、このワークスペースと会話にもアクセスできるようになる場合があります。",
   },
   workspaceLabels: {
     title: "ラベル",

@@ -302,3 +302,14 @@ describe("SessionAuthorization", () => {
     ]);
   });
 });
+
+test("projectless visibility does not grant workspace assignment", () => {
+  const request = inboundMessage("workspace.assign_project.request");
+  const response = outboundMessage("workspace.assign_project.response");
+  const writer = new SessionAuthorization(["workspace.read", "workspace.write"]);
+  const manager = new SessionAuthorization(["workspace.manage"]);
+  expect(writer.allowsInbound(request)).toBe(false);
+  expect(writer.allowsOutbound(response)).toBe(false);
+  expect(manager.allowsInbound(request)).toBe(true);
+  expect(manager.allowsOutbound(response)).toBe(true);
+});

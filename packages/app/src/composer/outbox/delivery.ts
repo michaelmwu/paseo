@@ -9,6 +9,7 @@ import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { encodeAttachmentsForSend, prepareImageAttachmentsForSend } from "@/attachments/service";
 import { withDeliveryLock } from "./lock";
 import {
+  awaitingDeliveryLock,
   enqueueOutboxItem,
   refreshOutbox,
   removeOutboxItem,
@@ -115,8 +116,18 @@ export async function checkOutboxItem(input: {
   if (inFlight.has(item.id) || !client.isConnected) return;
   inFlight.add(item.id);
   try {
+    await reconcileReceipt(item, client);
+  } finally {
+    inFlight.delete(item.id);
+  }
+}
+
+async function reconcileReceipt(item: OutboxItem, client: OutboxDeliveryClient) {
+  try {
     await updateOutboxItem(item.id, (current) => ({
       ...current,
+      error: item.error,
+      recovery: item.recovery,
       status: "checking",
     }));
     if (!client.getAgentMessageDeliveryStatus)
@@ -152,8 +163,6 @@ export async function checkOutboxItem(input: {
       status: "needs_review",
       error: error instanceof Error ? error.message : String(error),
     }));
-  } finally {
-    inFlight.delete(item.id);
   }
 }
 
@@ -281,18 +290,34 @@ async function deliverLocked(input: DeliveryInput): Promise<boolean> {
     const failed = !invoked || definitelyUnsent(error);
     if (failed) submission?.reject(item.agentId, item.id);
     else submission?.release?.(item.agentId, item.id);
-    await updateOutboxItem(item.id, (current) => ({
-      ...current,
-      status: failed ? "failed" : "needs_review",
-      recovery: profileRecovery(error, failed),
-      error: error instanceof Error ? error.message : String(error),
-    }));
+    await resolveDeliveryFailure(item, client, failed, error);
   } finally {
     inFlight.delete(item.id);
     activeAgents.delete(agentKey);
   }
-  await checkLatestUncertainItem(item.id, client);
   return true;
+}
+
+async function resolveDeliveryFailure(
+  item: OutboxItem,
+  client: OutboxDeliveryClient,
+  failed: boolean,
+  error: unknown,
+) {
+  const failure = {
+    recovery: profileRecovery(error, failed),
+    error: error instanceof Error ? error.message : String(error),
+  };
+  // Keep ownership through the first lookup. Only publish review if the receipt cannot resolve it.
+  if (!failed && client.isConnected && client.getAgentMessageDeliveryStatus) {
+    await reconcileReceipt({ ...item, ...failure }, client);
+  } else {
+    await updateOutboxItem(item.id, (current) => ({
+      ...current,
+      ...failure,
+      status: failed ? "failed" : "needs_review",
+    }));
+  }
 }
 
 function settleOutboxSubmission(
@@ -303,16 +328,6 @@ function settleOutboxSubmission(
   // A host can defer even a direct send. Only its queue should represent that message.
   if (isQueuedDeliveryResult(result)) submission?.reject(item.agentId, item.id);
   else submission?.accept(item.agentId, item.id);
-}
-
-async function checkLatestUncertainItem(id: string, client: OutboxDeliveryClient): Promise<void> {
-  const latest = useOutboxStore.getState().items.find((current) => current.id === id);
-  if (
-    latest?.status === "needs_review" &&
-    client.isConnected &&
-    client.getAgentMessageDeliveryStatus
-  )
-    await checkOutboxItem({ item: latest, client });
 }
 
 export async function submitOutboxMessage({
@@ -345,52 +360,64 @@ export async function submitOutboxMessage({
   onSaved?.();
   if (!client) return false;
 
-  await drainPendingOutbox({ serverId: item.serverId, client });
+  await drainAgentOutbox({ serverId: item.serverId, agentId: item.agentId, client });
   const saved = useOutboxStore.getState().items.find((pending) => pending.id === item.id);
   if (saved?.status === "pending") optimisticSubmission?.reject(item.agentId, item.id);
   return saved === undefined;
 }
 
-export async function drainPendingOutbox(input: {
+interface DrainInput {
   serverId: string;
   client: OutboxDeliveryClient;
   checkUnknown?: boolean;
-}): Promise<void> {
-  if (drains.has(input.serverId)) return;
-  drains.add(input.serverId);
+}
+
+export async function drainPendingOutbox(input: DrainInput): Promise<void> {
+  const agents = new Set(
+    useOutboxStore
+      .getState()
+      .items.filter((item) => item.serverId === input.serverId)
+      .map((item) => item.agentId),
+  );
+  for (const agentId of agents) await drainAgentOutbox({ ...input, agentId });
+}
+
+async function drainAgentOutbox(input: DrainInput & { agentId: string }): Promise<void> {
+  const key = JSON.stringify([input.serverId, input.agentId]);
+  if (drains.has(key)) return;
+  drains.add(key);
+  const matches = (item: OutboxItem) =>
+    item.serverId === input.serverId && item.agentId === input.agentId;
   try {
-    // On reconnect, reconcile uncertain attempts before considering new pending messages.
+    // Reconcile earlier sends before dispatching anything else for this agent.
     const uncertain = useOutboxStore
       .getState()
       .items.filter(
         (item) =>
-          item.serverId === input.serverId &&
-          (item.status === "in_flight" ||
+          matches(item) &&
+          (awaitingDeliveryLock(item) ||
+            item.status === "in_flight" ||
             (input.checkUnknown !== false && item.status === "needs_review")),
       );
     for (const item of uncertain)
       await withDeliveryLock(item, async () => {
         await refreshOutbox();
         const latest = useOutboxStore.getState().items.find((row) => row.id === item.id);
-        if (latest && (latest.status === "in_flight" || latest.status === "needs_review"))
+        if (
+          latest &&
+          (awaitingDeliveryLock(latest) ||
+            latest.status === "in_flight" ||
+            latest.status === "needs_review")
+        )
           await checkOutboxItem({ item: latest, client: input.client });
       });
-    const deferredAgents = new Set<string>();
     while (input.client.isConnected) {
-      const consideredAgents = new Set<string>();
-      const next = useOutboxStore.getState().items.find((item) => {
-        if (item.serverId !== input.serverId || consideredAgents.has(item.agentId)) return false;
-        consideredAgents.add(item.agentId);
-        return (
-          item.status === "pending" && !inFlight.has(item.id) && !deferredAgents.has(item.agentId)
-        );
-      });
-      if (!next) break;
+      const next = useOutboxStore.getState().items.find(matches);
+      if (!next || next.status !== "pending" || inFlight.has(next.id)) break;
       const attempted = await deliverOutboxItem({ item: next, client: input.client });
-      if (!attempted || !next.sendBehavior || next.sendBehavior === "queue")
-        deferredAgents.add(next.agentId);
+      if (!attempted || !next.sendBehavior || next.sendBehavior === "queue") break;
     }
   } finally {
-    drains.delete(input.serverId);
+    drains.delete(key);
   }
 }

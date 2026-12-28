@@ -5390,8 +5390,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     )
       throw new AgentTurnStartCanceledError();
     let deliveryOutcome: "unknown" | "rejected" | "not_submitted" = "not_submitted";
-    if (pendingStart.submitted)
-      deliveryOutcome = error instanceof CodexAppServerRpcError ? "rejected" : "unknown";
+    if (error instanceof MessageDeliveryError) throw error;
+    if (pendingStart.submitted) deliveryOutcome = "unknown";
     throw new CodexMessageDeliveryError({
       message: error instanceof Error ? error.message : String(error),
       deliveryOutcome,
@@ -5411,7 +5411,17 @@ export class CodexAppServerAgentSession implements AgentSession {
     try {
       response = await client.request("turn/start", params, TURN_START_TIMEOUT_MS);
     } catch (error) {
-      // An RPC error rejects this turn. A lost acknowledgement can leave it running.
+      // Only method/parameter validation proves the request could not run. A native
+      // start notification clears the pending identification and takes precedence.
+      if (
+        !review &&
+        this.pendingForegroundTurnIdentification?.foregroundTurnId ===
+          this.activeForegroundTurnId &&
+        error instanceof CodexAppServerRpcError &&
+        (error.code === -32601 || error.code === -32602)
+      ) {
+        throw new MessageDeliveryError({ outcome: "rejected", cause: error });
+      }
       if (review && !(error instanceof CodexAppServerRpcError)) {
         this.finishPlanReview(review, "unconfirmed");
       }

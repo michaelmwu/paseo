@@ -15,6 +15,13 @@ export class MessageDeliveryError extends Error {
   }
 }
 
+/** Only use before the provider or queue can have taken ownership. */
+export function beforeAdmissionError(cause: unknown): MessageDeliveryError {
+  return cause instanceof MessageDeliveryError
+    ? cause
+    : new MessageDeliveryError({ outcome: "not_submitted", cause });
+}
+
 export function deliveryFailureOutcome(
   error: unknown,
   fallback: DeliveryFailureOutcome = "unknown",

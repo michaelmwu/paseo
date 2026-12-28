@@ -1,4 +1,4 @@
-import { MessageDeliveryError } from "../message-receipts/outcome.js";
+import { beforeAdmissionError, MessageDeliveryError } from "../message-receipts/outcome.js";
 import { requireProfileApplied } from "./providers/codex-resume-profile.js";
 import { resolveAgentTitle } from "./agent-projections.js";
 import {
@@ -567,6 +567,10 @@ export async function sendPromptToAgent(
   );
 }
 
+function classifyPreparationFailure(error: unknown, tracked: boolean) {
+  return tracked ? beforeAdmissionError(error) : error;
+}
+
 async function prepareReceiptDispatch(
   agent: Awaited<ReturnType<typeof ensureAgentLoaded>>,
   params: Pick<SendPromptToAgentParams, "agentId" | "beforeDispatch" | "agentManager">,
@@ -622,7 +626,7 @@ export async function sendPreparedPromptToAgent(
     if (archivedAtToRestore) {
       await params.agentManager.archiveSnapshot(params.agentId, archivedAtToRestore);
     }
-    throw error;
+    throw classifyPreparationFailure(error, params.beforeDispatch !== undefined);
   }
 
   const isRunning = () => params.agentManager.hasInFlightRun(params.agentId);

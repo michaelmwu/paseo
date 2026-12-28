@@ -517,8 +517,8 @@ class FakeAgentSession implements AgentSession {
     }
 
     const turnId = `fake-turn-${this.nextTurnOrdinal++}`;
-    this.activeForegroundTurnId = turnId;
     this.onStartTurn?.(prompt, this.config);
+    this.activeForegroundTurnId = turnId;
     if (this.beforeStartAcknowledged) await this.beforeStartAcknowledged();
 
     void this.emitTurnEvents(prompt);

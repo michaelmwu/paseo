@@ -2764,6 +2764,7 @@ export class VoiceAssistantWebSocketServer {
         providerInstallation: true,
         ownedSubscriptions: true,
         providerOptionControls: true,
+        workspaceAssignProject: true,
         entityMetadata: true,
         diffSubscription: true,
         latestTurnChanges: this.agentManager.latestTurnChangesEnabled,

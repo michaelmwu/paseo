@@ -1,4 +1,5 @@
 import { messageFingerprint } from "../../message-receipts/fingerprint.js";
+import { MessageDeliveryError } from "../../message-receipts/outcome.js";
 import {
   AgentModeUnavailableError,
   AgentTurnBusyError,
@@ -1262,7 +1263,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       });
       if (result.status === "conflict") throw new Error("agent_request_key_conflict");
       if (result.status === "full")
-        throw new Error(`Agent ${recipientId} already has ${result.limit} queued messages`);
+        throw new MessageDeliveryError({
+          outcome: "not_submitted",
+          message: `Agent ${recipientId} already has ${result.limit} queued messages`,
+        });
       item.persisted = true;
       if (isWithdrawn(item)) {
         // Withdrawn while an async store.enqueue was in flight; clean up so it cannot replay.

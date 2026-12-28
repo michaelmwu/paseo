@@ -241,17 +241,18 @@ export const ko: TranslationResources = {
       chooseProfile: "권한 선택 후 다시 시도",
       readOnly: "읽기 전용",
       workspace: "작업 공간 편집 허용",
-      pending: "기기에 저장되었습니다. 호스트 또는 에이전트를 기다리는 중입니다.",
+      pending: "전송 대기 중",
       sending: "전송 중…",
-      needsReview: "전송 결과가 확인되지 않았습니다. 먼저 상태를 확인하세요.",
+      needsReview: "전송 미확인",
       retry: "전송 다시 시도",
       discard: "저장된 메시지 삭제",
       attachmentMessage: "첨부 파일이 있는 메시지",
 
-      failed: "전송되지 않았습니다. 이 메시지를 다시 시도하세요.",
-      inFlight: "호스트가 처리 중입니다. 자동으로 확인 중…",
+      failed: "전송 실패",
+      inFlight: "전송 중…",
       checking: "전송 확인 중…",
       check: "전송 상태 확인",
+      checkStatus: "상태 확인",
     },
     viewMessage: "메시지 찾기",
     placeholders: {
@@ -1463,6 +1464,13 @@ export const ko: TranslationResources = {
         generic: "해당 기능을 사용하려면 이 호스트에 {{brand}}를 설정하세요.",
       },
     },
+  },
+  workspaceAssignment: {
+    managedFolders:
+      "이 관리 폴더를 사용하는 마지막 작업 공간이 보관되면 Paseo가 폴더를 삭제합니다.",
+    action: "프로젝트에 할당…",
+    visibility:
+      "선택한 프로젝트에 접근할 수 있는 사용자는 이 작업 공간과 대화에도 접근할 수 있게 될 수 있습니다.",
   },
   workspaceLabels: {
     title: "레이블",

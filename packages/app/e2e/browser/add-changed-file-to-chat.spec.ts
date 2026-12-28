@@ -91,7 +91,9 @@ test("keeps a file added from Changes when an earlier send fails", async ({ page
 
     gate.accept();
     await expect(
-      page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
+      page.getByText("Delivery unconfirmed", {
+        exact: true,
+      }),
     ).toBeVisible();
     await expectFollowUpAttachment(page);
     await expectComposerDraft(page, "");

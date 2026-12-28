@@ -243,17 +243,18 @@ export const es: TranslationResources = {
       chooseProfile: "Elegir permisos y reintentar",
       readOnly: "Solo lectura",
       workspace: "Permitir cambios en el espacio de trabajo",
-      pending: "Guardado en este dispositivo. Esperando al host o al agente.",
+      pending: "Pendiente de envío",
       sending: "Enviando…",
-      needsReview: "Entrega sin confirmar. Comprueba el estado antes de otra acción.",
+      needsReview: "Entrega sin confirmar",
       retry: "Reintentar envío",
       discard: "Descartar mensaje guardado",
       attachmentMessage: "Mensaje con archivos adjuntos",
 
-      failed: "No entregado. Reintenta este mensaje guardado.",
-      inFlight: "El host sigue procesando el mensaje. Comprobando automáticamente…",
+      failed: "No enviado",
+      inFlight: "Enviando…",
       checking: "Comprobando la entrega…",
       check: "Comprobar la entrega",
+      checkStatus: "Comprobar",
     },
     viewMessage: "Buscar mensaje",
     placeholders: {
@@ -1493,6 +1494,13 @@ export const es: TranslationResources = {
         generic: "Configura {{brand}} en este host para usar sus funciones.",
       },
     },
+  },
+  workspaceAssignment: {
+    managedFolders:
+      "Paseo elimina estas carpetas administradas cuando se archiva el último espacio de trabajo que las usa.",
+    action: "Asignar a un proyecto…",
+    visibility:
+      "Quienes tengan acceso al proyecto seleccionado podrían acceder a este espacio de trabajo y a sus conversaciones.",
   },
   workspaceLabels: {
     title: "Etiquetas",

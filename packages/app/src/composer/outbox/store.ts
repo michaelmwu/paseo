@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { withDeliveryLock } from "./lock";
+import { hasDeliveryLocks, withDeliveryLock } from "./lock";
 import { create } from "zustand";
 import { z } from "zod";
 import { AgentAttachmentSchema } from "@getpaseo/protocol/messages";
@@ -46,6 +46,10 @@ export const useOutboxStore = create<OutboxState>(() => ({ items: [], hydrated: 
 let hydration: Promise<void> | null = null;
 let mutation: Promise<unknown> = Promise.resolve();
 
+export function awaitingDeliveryLock(item: OutboxItem) {
+  return item.status === "checking" && !ownedSending.has(item.id);
+}
+
 async function readItems(): Promise<OutboxItem[]> {
   const allKeys = await AsyncStorage.getAllKeys();
   const keys = allKeys.filter((key) => key.startsWith(ITEM_PREFIX));
@@ -56,7 +60,8 @@ async function readItems(): Promise<OutboxItem[]> {
       const item = OutboxItemSchema.parse(JSON.parse(raw));
       if (allKeys.includes(recoveryKey(item.id))) item.recovery = "choose_codex_permissions";
       if ((item.status === "sending" || item.status === "checking") && !ownedSending.has(item.id))
-        item.status = "needs_review";
+        // A peer may still own the request. Wait for its lock and reread before deciding.
+        item.status = hasDeliveryLocks() ? "checking" : "needs_review";
       return [item];
     })
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));

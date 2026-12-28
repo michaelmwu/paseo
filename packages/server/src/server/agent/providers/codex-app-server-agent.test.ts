@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { CodexAppServerRpcError } from "./codex/app-server-transport.js";
 import { CodexInstructionSnapshot } from "./codex/instruction-snapshot.js";
 
 import type {
@@ -10244,6 +10245,39 @@ describe("Codex app-server provider", () => {
 
     expect(session.getPendingPermissions()).toEqual([]);
   });
+
+  test.each([
+    { code: -32601, observed: false, rejected: true },
+    { code: -32602, observed: false, rejected: true },
+    { code: -32602, observed: true, rejected: false },
+    { code: -32600, observed: false, rejected: false },
+    { code: null, observed: false, rejected: false },
+  ])(
+    "turn/start refusal evidence $code observed=$observed",
+    async ({ code, observed, rejected }) => {
+      const session = createSession();
+      session.activeForegroundTurnId = null;
+      const error =
+        code === null
+          ? new Error("timeout")
+          : new CodexAppServerRpcError("refusal", code, undefined);
+      session.client = createStub<CodexClientLike>({
+        request: async (method) => {
+          if (method === "thread/loaded/list") return { data: ["test-thread"] };
+          if (method !== "turn/start") throw new Error("unexpected request");
+          if (observed)
+            await asInternals(session).handleNotification("turn/started", {
+              turn: { id: "native-turn" },
+            });
+          throw error;
+        },
+      });
+      const start = session.startTurn("hello");
+      if (rejected)
+        await expect(start).rejects.toMatchObject({ deliveryOutcome: "rejected", cause: error });
+      else await expect(start).rejects.toMatchObject({ deliveryOutcome: "unknown", cause: error });
+    },
+  );
 
   test("emits imageView paths with spaces as valid assistant markdown images", async () => {
     const session = createSession();

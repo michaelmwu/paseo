@@ -333,3 +333,31 @@ export default function contribute(server) {
   expect(forced.archivedAt).toBeTruthy();
   expect(await activeWorkspaceIds(client)).not.toContain(workspaceId);
 }, 60_000);
+
+test("plugins can opt in to projectless workspaces through the stable RPC client", async () => {
+  const { client } = await startDaemon();
+  const created = await client.createWorkspace({ source: { kind: "managed_directory" } });
+  const workspaceId = created.workspace!.id;
+  for (const enabled of [false, true]) {
+    const id = enabled ? "managed-reader" : "legacy-reader";
+    await client.installDirectoryPlugin(
+      writePlugin({
+        id,
+        source: `
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+const read = defineRpc({ name:"lookup", input:z.object({id:z.string()}), output:z.unknown() });
+export default function contribute(server) {
+  server.handle(read, async ({id}, {paseo}) => {
+    const visible = async api => (await api.workspaces.ref(id).refresh())?.id === id;
+    return visible(paseo);
+  });
+  return () => {};
+}
+${enabled ? "contribute.projectlessWorkspaces = true;" : ""}
+`,
+      }),
+    );
+    expect(await client.invokePluginRpc(id, "lookup", { id: workspaceId })).toBe(enabled);
+  }
+}, 60000);
