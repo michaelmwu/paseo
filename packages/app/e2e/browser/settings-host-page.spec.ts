@@ -603,7 +603,7 @@ test("Settings Add host opens the saved host detail", async ({ page }) => {
   await openSettings(page);
   await addDirectHostFromSettings(page, { host: "127.0.0.1", port: Number(getE2EDaemonPort()) });
   await expect(page.getByTestId("host-page-connections-card")).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/settings/device-hosts/${getServerId()}$`));
+  await expect(page).toHaveURL(new RegExp(`/settings/hosts/${getServerId()}/overview$`));
 });
 
 test("New workspace Add host preserves the prompt after connecting", async ({ page }) => {
