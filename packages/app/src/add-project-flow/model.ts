@@ -16,6 +16,7 @@ export interface GithubRepositoryChoice {
   cloneProtocol?: "https" | "ssh";
   description: string | null;
   updatedAt: string | null;
+  sourceHosts?: string[];
 }
 
 /** The three ways to add a project, in the order the segmented control and Mod+1/2/3 walk them. */
@@ -59,6 +60,7 @@ export interface AddProjectFlowState {
 export interface OpenAddProjectFlowInput {
   hosts: AddProjectHost[];
   preferredHostId?: string;
+  cloneRepo?: string;
 }
 
 const IDLE: AddProjectSubmission = { status: "idle" };
@@ -74,10 +76,13 @@ function pickHostId(hosts: AddProjectHost[], preferredHostId?: string | null): s
 export function openAddProjectFlow(input: OpenAddProjectFlowInput): AddProjectFlowState {
   return {
     hosts: input.hosts,
-    hostId: pickHostId(input.hosts, input.preferredHostId),
-    tab: "existing",
+    hostId:
+      input.cloneRepo && input.preferredHostId
+        ? input.preferredHostId
+        : pickHostId(input.hosts, input.preferredHostId),
+    tab: input.cloneRepo ? "clone" : "existing",
     existing: { query: "", selectedId: null },
-    clone: { query: "", selectedId: null, location: null },
+    clone: { query: input.cloneRepo ?? "", selectedId: null, location: null },
     newFolder: { name: "", location: null },
     submission: IDLE,
   };

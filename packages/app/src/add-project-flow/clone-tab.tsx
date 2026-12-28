@@ -1,3 +1,5 @@
+import { useHostProjects } from "@/projects/host-projects";
+import { missingRemoteRepo } from "./missing-remote";
 import { useMemo } from "react";
 import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -73,10 +75,39 @@ export function useCloneTab(input: {
     enabled: state.tab === "clone" && canClone && host?.canSearchGithubRepositories === true,
   });
 
-  const choices = useMemo(
-    () => (canClone ? buildCloneChoices(query, search.items) : []),
-    [canClone, query, search.items],
-  );
+  const hostIds = useMemo(() => state.hosts.map((item) => item.serverId), [state.hosts]);
+  const projects = useHostProjects(hostIds);
+  const choices = useMemo(() => {
+    if (!canClone || !host) return [];
+    const normalized = query.trim().toLowerCase();
+    const labels = new Map(state.hosts.map((item) => [item.serverId, item.label]));
+    const suggestions = new Map<string, GithubRepositoryChoice>();
+    for (const project of projects) {
+      const repo = missingRemoteRepo(project, projects, host.serverId);
+      if (!repo) continue;
+      const key = repo.toLowerCase();
+      if (!key.includes(normalized) && !`https://github.com/${key}.git`.includes(normalized))
+        continue;
+      const previous = suggestions.get(key);
+      const sourceHosts = new Set(previous?.sourceHosts);
+      for (const source of project.hosts) {
+        const label = labels.get(source.serverId);
+        if (label) sourceHosts.add(label);
+      }
+      suggestions.set(key, {
+        id: `remote:${key}`,
+        nameWithOwner: repo,
+        cloneUrl: `https://github.com/${repo}.git`,
+        description: [...sourceHosts].join(", "),
+        sourceHosts: [...sourceHosts],
+        updatedAt: null,
+      });
+    }
+    const github = buildCloneChoices(query, search.items).filter(
+      (item) => !suggestions.has(item.nameWithOwner.toLowerCase()),
+    );
+    return [...suggestions.values(), ...github];
+  }, [canClone, host, projects, query, search.items, state.hosts]);
   const rows = useMemo<ResultRow[]>(
     () =>
       choices.map((repository) => ({
@@ -85,6 +116,7 @@ export function useCloneTab(input: {
           ? `${repository.nameWithOwner} via ${repository.cloneProtocol.toUpperCase()}`
           : repository.nameWithOwner,
         subtitle: repository.description,
+        section: repository.sourceHosts ? "From your other hosts" : "GitHub",
         icon: GitHubIcon,
         testID: `add-project-flow-repository-${repository.id}`,
       })),
@@ -93,7 +125,10 @@ export function useCloneTab(input: {
   // While the search for new text runs, the rows on screen answer the old text. None of them is
   // picked until the new answer arrives or the user picks one, unless it is the typed URL.
   const awaitingRows =
-    search.pending && state.clone.selectedId === null && !isTypedChoice(choices[0]);
+    search.pending &&
+    state.clone.selectedId === null &&
+    !isTypedChoice(choices[0]) &&
+    !choices[0]?.sourceHosts;
   const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.clone.selectedId);
   const repository = choices[activeIndex] ?? null;
   const location = state.clone.location ?? defaultLocation;
