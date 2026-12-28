@@ -145,7 +145,20 @@ export interface SubmittedMessageFingerprint {
   promptFingerprint: string;
 }
 
+export interface PlanReviewTurn {
+  mode: "plan" | "implement";
+  permissionRequestId: string;
+  signal: AbortSignal;
+}
+
+export interface AgentPermissionResolutionOptions {
+  /** Release a blocking native plan prompt while retaining the proposal for a separate turn. */
+  deferPlanApproval?: true;
+}
+
 export interface AgentRunOptions extends ProtocolAgentRunOptions {
+  validateBeforeProviderPrompt?: () => void;
+  planReview?: PlanReviewTurn;
   submittedMessages?: readonly SubmittedMessageFingerprint[];
   clientMessageId?: string;
 }
@@ -162,6 +175,8 @@ export type SteerResult =
   | { status: "unavailable" };
 
 export interface SteerActiveTurnOptions extends AgentSteerOptions {
+  planPermissionRequestId?: string;
+  deferredOnly?: boolean;
   expectedTurnId: string;
 }
 
@@ -213,6 +228,7 @@ export type AgentStreamEvent =
       error: string;
       code?: string;
       diagnostic?: string;
+      quotaResetAt?: string;
       turnId?: string;
     }
   | {
@@ -303,8 +319,8 @@ export function isTurnTerminalEvent(event: AgentStreamEvent): event is TurnTermi
 
 /** A requested turn was canceled before the provider accepted it. */
 export class AgentTurnStartCanceledError extends Error {
-  constructor() {
-    super("Turn was canceled before starting");
+  constructor(message = "Turn was canceled before starting") {
+    super(message);
     this.name = "AgentTurnStartCanceledError";
   }
 }
@@ -598,6 +614,12 @@ export interface AgentSession {
   /** New provider-owned rows to commit on registration. streamHistory must also
    * replay them at their original timestamps; restored sessions omit old rows. */
   readonly initialTimeline?: ImportedTimelineEntry[];
+  prepareForDispatch?(): Promise<void>;
+  getResolvedModelId?(): string | null;
+  canSteerDeferredTurn?(turnId: string): boolean;
+  matchesConfiguredModel?(modelId: string): boolean | undefined;
+  matchesObservedMode?(modeId: string | null): boolean;
+  hasPendingInterruptRecovery?(): boolean;
   run(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<AgentRunResult>;
   /** Returns an ID unique across the agent lifetime, including resumed sessions and daemon restarts. */
   startTurn(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<{ turnId: string }>;
@@ -616,6 +638,7 @@ export interface AgentSession {
   respondToPermission(
     requestId: string,
     response: AgentPermissionResponse,
+    options?: AgentPermissionResolutionOptions,
   ): Promise<AgentPermissionResult | void>;
   /**
    * Null until a new provider process could resume this session. Reload, idle runtime collection
@@ -789,6 +812,7 @@ export interface NativeSessionStoreInstance {
 }
 
 export interface AgentClient {
+  readonly readsHistoryWithoutSideEffects?: boolean;
   /**
    * Internal identity of a native session store shared across provider profiles. Pass `instance`
    * for one with its own directory: its launch is not resolved yet, so the settings do not show it.

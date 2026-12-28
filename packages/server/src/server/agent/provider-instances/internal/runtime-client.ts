@@ -58,6 +58,7 @@ type MemberPhase<K extends keyof AgentClient> =
  * member, so a new `AgentClient` member fails to compile until classified.
  */
 const MEMBER_PHASE: { [K in keyof AgentClient]-?: MemberPhase<K> } = {
+  readsHistoryWithoutSideEffects: "static",
   createSession: "runtime",
   resumeSession: "runtime",
   fetchCatalog: "runtime",
