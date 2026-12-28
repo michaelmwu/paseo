@@ -1,3 +1,4 @@
+import { HostInstructionsCommandSchema } from "@getpaseo/protocol/messages";
 import type { PluginAccount, PluginCallOrigin } from "@getpaseo/plugin/server";
 import type { SessionOutboundMessage } from "../messages.js";
 import { DAEMON_PERMISSIONS, type DaemonPermission } from "@getpaseo/protocol/messages";
@@ -190,7 +191,25 @@ export class SessionAuthorization {
     message: InboundOperationMessage,
   ): { allowed: true } | { allowed: false; requirement: PermissionRequirement } {
     const requirement = requiredPermissionForInbound(message);
-    return this.allows(requirement) ? { allowed: true } : { allowed: false, requirement };
+    if (!this.allows(requirement)) return { allowed: false, requirement };
+    if (message.type !== "host.instructions.manage.request") return { allowed: true };
+    const parsed = HostInstructionsCommandSchema.safeParse(message.command);
+    if (!parsed.success) return { allowed: false, requirement };
+    const command = parsed.data;
+    if (command.action === "set_policy" || command.action === "grant_summary") {
+      const read = requiredPermissionForInbound({ type: "fetch_agents_request" });
+      if (!this.allows(read)) return { allowed: false, requirement: read };
+    }
+    if (
+      command.action === "grant" ||
+      command.action === "set_policy" ||
+      (command.action === "decide" && command.approve) ||
+      (command.action === "revoke" && command.keepConversationGrants)
+    ) {
+      const send = requiredPermissionForInbound({ type: "send_agent_message_request" });
+      if (!this.allows(send)) return { allowed: false, requirement: send };
+    }
+    return { allowed: true };
   }
 
   allowsOutbound(message: SessionOutboundMessage): boolean {
