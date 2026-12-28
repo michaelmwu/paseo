@@ -1358,6 +1358,8 @@ export const en = {
     },
   },
   workspaceAssignment: {
+    suggested: "Suggested",
+    otherProjects: "Other projects",
     managedFolders: "Paseo removes these managed folders when their last workspace is archived.",
     action: "Assign to project…",
     visibility:

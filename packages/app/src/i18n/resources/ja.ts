@@ -1364,6 +1364,8 @@ export const ja: TranslationResources = {
     },
   },
   workspaceAssignment: {
+    suggested: "候補",
+    otherProjects: "その他のプロジェクト",
     managedFolders:
       "これらの管理フォルダーは、使用している最後のワークスペースをアーカイブすると Paseo が削除します。",
     action: "プロジェクトに割り当て…",

@@ -1362,6 +1362,8 @@ export const ptBR: TranslationResources = {
     },
   },
   workspaceAssignment: {
+    suggested: "Sugeridos",
+    otherProjects: "Outros projetos",
     managedFolders:
       "O Paseo remove estas pastas gerenciadas quando o último espaço de trabalho que as usa é arquivado.",
     action: "Atribuir a um projeto…",

@@ -1381,6 +1381,8 @@ export const ru: TranslationResources = {
     },
   },
   workspaceAssignment: {
+    suggested: "Рекомендуемые",
+    otherProjects: "Другие проекты",
     managedFolders:
       "Paseo удаляет эти управляемые папки при архивации последнего рабочего пространства, которое их использует.",
     action: "Назначить проект…",

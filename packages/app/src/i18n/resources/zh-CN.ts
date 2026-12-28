@@ -1354,6 +1354,8 @@ export const zhCN: TranslationResources = {
     },
   },
   workspaceAssignment: {
+    suggested: "推荐",
+    otherProjects: "其他项目",
     managedFolders: "使用这些托管文件夹的最后一个工作区归档后，Paseo 会删除相应的文件夹。",
     action: "分配到项目…",
     visibility: "有权访问所选项目的人可能也能访问此工作区及其对话。",
