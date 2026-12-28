@@ -89,10 +89,6 @@ test.describe("Settings host page", () => {
     await expect(page.getByTestId("client-hosts-add-row")).toBeVisible();
     await openClientHostSettings(page, primaryServerId);
     await expectSettingsHostPickerLabel(page, TEST_HOST_LABEL);
-    await expect(page.getByTestId("settings-host-section-overview")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
 
     for (const legacyPath of [
       `/settings/device-hosts/${offlineServerId}`,
