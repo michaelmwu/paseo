@@ -14225,7 +14225,9 @@ test.each([
           events.filter((event) => event.type === "turn_canceled" || event.type === "turn_failed"),
         ).toEqual([expect.objectContaining({ type: "turn_canceled", reason: "interrupted" })]);
         expect(
-          (await manager.getTimeline(agent.id)).filter((item) => item.type === "assistant_message"),
+          (await readAllAgentTimelineItems(manager, agent.id)).filter(
+            (item) => item.type === "assistant_message",
+          ),
         ).toEqual([]);
       }
       await manager.reviewPlan(input, delivery);
@@ -14290,7 +14292,7 @@ test.each([
         await planning;
         expect(manager.wasTurnNotificationOnly(agent.id, "planning")).toBe(false);
         await expectQueuedScreenshot();
-        expect(await manager.getTimeline(agent.id)).toContainEqual(
+        expect(await readAllAgentTimelineItems(manager, agent.id)).toContainEqual(
           expect.objectContaining({
             type: "user_message",
             text: expect.stringContaining("Use a smaller migration."),
@@ -14351,7 +14353,7 @@ test.each([
       ]);
       expect(calls[1]).toContain("Use the replacement text.");
       await expectQueuedScreenshot();
-      expect(await manager.getTimeline(agent.id)).toContainEqual(
+      expect(await readAllAgentTimelineItems(manager, agent.id)).toContainEqual(
         expect.objectContaining({
           type: "user_message",
           text: expect.stringContaining("Use the replacement text."),
