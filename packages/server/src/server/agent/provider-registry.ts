@@ -555,6 +555,9 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     getCurrentMode: () => inner.getCurrentMode(),
     setMode: (modeId) => inner.setMode(modeId),
     getPendingPermissions: () => inner.getPendingPermissions(),
+    get getDeferredPlanApprovalId() {
+      return inner.getDeferredPlanApprovalId?.bind(inner);
+    },
     respondToPermission: (requestId, response, options) =>
       inner.respondToPermission(requestId, response, options),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),

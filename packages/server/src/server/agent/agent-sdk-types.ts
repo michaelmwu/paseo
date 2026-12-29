@@ -154,6 +154,7 @@ export interface PlanReviewTurn {
 export interface AgentPermissionResolutionOptions {
   /** Release a blocking native plan prompt while retaining the proposal for a separate turn. */
   deferPlanApproval?: true;
+  planApprovalSignal?: AbortSignal;
 }
 
 export interface AgentRunOptions extends ProtocolAgentRunOptions {
@@ -635,6 +636,7 @@ export interface AgentSession {
   getCurrentMode(): Promise<string | null>;
   setMode(modeId: string): Promise<void | AgentProviderNotice>;
   getPendingPermissions(): AgentPermissionRequest[];
+  getDeferredPlanApprovalId?(): string | undefined;
   respondToPermission(
     requestId: string,
     response: AgentPermissionResponse,

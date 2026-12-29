@@ -1,3 +1,5 @@
+import { requireProfileApplied } from "./providers/codex-resume-profile.js";
+import { MessageDeliveryError } from "../message-receipts/outcome.js";
 import { isCommandPrompt as isCommand } from "./agent-messages/envelope.js";
 import { resolveAgentTitle } from "./agent-projections.js";
 import {
@@ -99,7 +101,7 @@ function toSubmissionOptions(
   };
 }
 
-type PromptTurnOutcome = "completed" | "failed" | "cancelled" | "outcome_unknown";
+export type PromptTurnOutcome = "completed" | "failed" | "cancelled" | "outcome_unknown";
 export type PromptDispatchDisposition = AgentMessageDisposition;
 
 /** A dispatched prompt. A started turn carries its sender's start outcome. */
@@ -198,7 +200,7 @@ async function startOrReplaceRun(
   return { iterator, replaced };
 }
 
-async function drainAgentRunIterator(
+export async function drainAgentRunIterator(
   iterator: AsyncGenerator<import("./agent-sdk-types.js").AgentStreamEvent>,
 ): Promise<PromptTurnOutcome> {
   let outcome: PromptTurnOutcome = "outcome_unknown";
@@ -598,6 +600,23 @@ export async function sendPromptToAgent(
   );
 }
 
+async function prepareReceiptDispatch(
+  agent: Awaited<ReturnType<typeof ensureAgentLoaded>>,
+  params: Pick<SendPromptToAgentParams, "agentId" | "beforeDispatch" | "agentManager">,
+) {
+  if (!params.beforeDispatch) return;
+  if (
+    agent.session?.prepareForDispatch &&
+    !(await params.agentManager.prepareSessionForDispatch(agent.session))
+  ) {
+    throw new MessageDeliveryError({
+      outcome: "not_submitted",
+      message: "Stopped while preparing the message.",
+    });
+  }
+  requireProfileApplied(params.agentId);
+}
+
 /** Dispatch daemon-prepared context without reclassifying it as human input. */
 export async function sendPreparedPromptToAgent(
   params: Omit<SendPromptToAgentParams, "source" | "messageId">,
@@ -621,13 +640,14 @@ export async function sendPreparedPromptToAgent(
   }
 
   try {
-    await ensureAgentLoaded(params.agentId, {
+    const loaded = await ensureAgentLoaded(params.agentId, {
       agentManager: params.agentManager,
       agentStorage: params.agentStorage,
       purpose: "interactive",
       caller: params.caller,
       logger: params.logger,
     });
+    await prepareReceiptDispatch(loaded, params);
   } catch (error) {
     // A send that could not load the agent leaves it where it was: still archived.
     // Concurrent sends share this load, so none of them holds a live session.
