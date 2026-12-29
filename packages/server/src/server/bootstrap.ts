@@ -133,6 +133,7 @@ import { AgentManager } from "./agent/agent-manager.js";
 import { AgentProjector } from "./agent/agent-projections.js";
 import {
   createStoredAgentTimeline,
+  TimelineMessageIndex,
   timelineSchema,
   type AgentTimeline,
 } from "./agent/timeline/index.js";
@@ -1345,6 +1346,7 @@ async function assemblePaseoDaemon({
     providerDefinitions: initialAgentManagerState.providerDefinitions,
     registry: agentStorage,
     timeline,
+    messageIndex: new TimelineMessageIndex(database, logger.child({ module: "message-index" })),
     appendSystemPrompt: config.appendSystemPrompt,
     defaultSystemPromptEnabled: config.defaultSystemPrompt,
     resolvePaseoToolsConfig: () => resolveDaemonToolsFromMutableConfig(daemonConfigStore.get()),
