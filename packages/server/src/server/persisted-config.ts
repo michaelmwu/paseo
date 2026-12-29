@@ -1,3 +1,4 @@
+import { LoopPresenceEnrollmentSchema } from "./loop-presence.js";
 import { readFile } from "node:fs/promises";
 import { PluginRegistriesSchema } from "@getpaseo/protocol/plugin-registry";
 import { existsSync, readFileSync } from "node:fs";
@@ -340,6 +341,7 @@ export const PersistedConfigSchema = z
     // v1 config layout
     daemon: z
       .object({
+        loopPresence: LoopPresenceEnrollmentSchema.optional(),
         listen: z.string().optional(),
         hostnames: z.union([z.literal(true), z.array(z.string())]).optional(),
         allowedHosts: z.union([z.literal(true), z.array(z.string())]).optional(),

@@ -1,3 +1,8 @@
+import {
+  canReadLoopPresence,
+  UNKNOWN_LOOP_PRESENCE,
+  type LoopPresenceConfig,
+} from "./loop-presence.js";
 import { MessageAcceptanceStore } from "./message-receipts/acceptance.js";
 import { HostInstructionsRuntime } from "./host-instructions/runtime.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
@@ -241,6 +246,7 @@ import { terminateWithTreeKill } from "../utils/tree-kill.js";
 import { withTimeout } from "../utils/promise-timeout.js";
 import { isHostnameAllowed, type HostnamesConfig } from "./hostnames.js";
 import {
+  extractHttpBearerToken,
   createRequireBearerMiddleware,
   passwordSourceKeyForHttpRequest,
   resolveAgentMcpCaller,
@@ -456,6 +462,7 @@ export interface PaseoDaemonConfig {
     distDir: string | null;
   };
   appBaseUrl?: string;
+  loopPresence?: LoopPresenceConfig;
   auth?: DaemonAuthConfig;
   openai?: PaseoOpenAIConfig;
   speech?: PaseoSpeechConfig;
@@ -1135,6 +1142,22 @@ async function assemblePaseoDaemon({
       };
     },
   };
+  const loopPresence = config.loopPresence;
+  if (loopPresence) {
+    app.get("/api/loop-presence", (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      if (
+        !passwordStore.getStatus().configured ||
+        !isLoopbackRemoteAddress(req.socket.remoteAddress) ||
+        req.get("origin") !== undefined ||
+        !canReadLoopPresence(loopPresence, extractHttpBearerToken(req.get("authorization")))
+      ) {
+        res.status(404).end();
+        return;
+      }
+      res.json(wsServer?.getLoopPresence() ?? UNKNOWN_LOOP_PRESENCE);
+    });
+  }
   app.use(
     createRequireBearerMiddleware(daemonAuth, (context) => {
       logger.warn(context, "Rejected HTTP request with invalid daemon password");
@@ -2507,6 +2530,7 @@ async function assemblePaseoDaemon({
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
+                loopPresenceClientIds: loopPresence?.clientIds,
                 hostInstructions,
                 workspaceFileObserver,
                 projectConfigStore,

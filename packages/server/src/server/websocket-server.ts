@@ -1,3 +1,10 @@
+import {
+  readLoopPresenceSample,
+  summarizeLoopPresence,
+  UNKNOWN_LOOP_PRESENCE,
+  type LoopPresenceSample,
+  type LoopPresenceSummary,
+} from "./loop-presence.js";
 import type { HostInstructionsRuntime } from "./host-instructions/runtime.js";
 import {
   FrameTransport,
@@ -389,6 +396,7 @@ interface WebSocketServerConfig {
   daemonStatusRpc?: boolean;
   relayConfig?: boolean;
   startPaused?: boolean;
+  loopPresenceClientIds?: readonly string[];
   hostInstructions?: HostInstructionsRuntime;
   monotonicNow?: () => number;
   suspendGapDetector?: SuspendGapDetector;
@@ -1012,6 +1020,9 @@ export class VoiceAssistantWebSocketServer {
   private readonly workspaceAutoName: WorkspaceAutoName;
   private readonly downloadTokenStore: DownloadTokenStore;
   private readonly paseoHome: string;
+  private readonly loopPresenceOwnerSockets = new WeakSet<WebSocketLike>();
+  private readonly loopPresenceBySocket = new WeakMap<WebSocketLike, LoopPresenceSample>();
+  private readonly loopPresenceClientIds: ReadonlySet<string>;
   private readonly hostInstructions: HostInstructionsRuntime | undefined;
   private readonly connectedHosts: ConnectedHosts;
   private readonly connectedClientsNotifier = createConnectedClientsNotifier();
@@ -1150,6 +1161,7 @@ export class VoiceAssistantWebSocketServer {
     projectIconStore?: ProjectIconStore,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
+    this.loopPresenceClientIds = new Set(wsConfig.loopPresenceClientIds);
     this.hostInstructions = wsConfig.hostInstructions;
     this.workspaceFileObserver = wsConfig.workspaceFileObserver;
     this.projectConfigStore = wsConfig.projectConfigStore;
@@ -2082,6 +2094,7 @@ export class VoiceAssistantWebSocketServer {
     // server_info goes out before chunking or a codec applies, as a plain text frame. The client
     // learns our support from it, so it cannot decode an encoded server_info, and the relay E2EE
     // downgrade check reads it as text. frame-compression.e2e.test.ts guards this.
+    if (this.isLoopPresenceClient(connection)) this.loopPresenceOwnerSockets.add(ws);
     this.sendToClient(ws, this.createServerInfoMessage(connection));
     const transport = this.frameSocket(ws);
     transport.enabled = hello.capabilities?.[CLIENT_CAPS.binaryChunkingV1] === true;
@@ -3682,6 +3695,7 @@ export class VoiceAssistantWebSocketServer {
       features: {
         connectedHosts: true,
         messageDeliveryStatus: true,
+        loopPresence: this.isLoopPresenceClient(connection),
         hostInstructions: this.hostInstructions !== undefined,
         hostInstructionWorkspacePolicies: this.hostInstructions !== undefined,
         hostInstructionRegistrationRecovery: this.hostInstructions !== undefined,
@@ -5433,6 +5447,14 @@ export class VoiceAssistantWebSocketServer {
         "ws_control_rpc_received",
       );
     }
+    if (
+      message.message.type === "client_heartbeat" &&
+      this.loopPresenceOwnerSockets.has(ws) &&
+      this.isLoopPresenceClient(activeConnection)
+    ) {
+      this.loopPresenceBySocket.set(ws, readLoopPresenceSample(message.message, Date.now()));
+    }
+
     const session = activeConnection.session;
     const sessionInflightAtStart = (this.sessionInflightCounts.get(session) ?? 0) + 1;
     this.sessionInflightCounts.set(session, sessionInflightAtStart);
@@ -5629,6 +5651,36 @@ export class VoiceAssistantWebSocketServer {
       ...loggedMetrics,
     };
     this.logger.info(loggedMetrics, "ws_runtime_metrics");
+  }
+
+  private isLoopPresenceClient(connection: SessionConnection): boolean {
+    return (
+      this.loopPresenceClientIds.has(connection.clientId) &&
+      this.passwordStore.getStatus().configured &&
+      connection.lifecycle === "reconnectable" &&
+      connection.principalId === "owner" &&
+      (connection.authMethod === "password" ||
+        connection.authMethod === "header_bearer" ||
+        connection.authMethod === "local_credential") &&
+      (connection.clientType === "browser" || connection.clientType === "mobile") &&
+      !connection.servesHostLink &&
+      connection.viaSessionId === null &&
+      connection.permissionCeiling === undefined
+    );
+  }
+
+  public getLoopPresence(): LoopPresenceSummary {
+    const seen = new Set<string>();
+    const samples: LoopPresenceSample[] = [];
+    for (const [socket, connection] of this.sessions) {
+      if (socket.readyState !== 1 || !this.isLoopPresenceClient(connection)) continue;
+      if (seen.has(connection.clientId)) return UNKNOWN_LOOP_PRESENCE;
+      seen.add(connection.clientId);
+      if (!this.loopPresenceOwnerSockets.has(socket)) continue;
+      const sample = this.loopPresenceBySocket.get(socket);
+      if (sample) samples.push(sample);
+    }
+    return summarizeLoopPresence(samples, Date.now());
   }
 
   private getClientActivityState(session: Session, source: object): ClientPresenceState {

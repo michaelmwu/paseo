@@ -1,3 +1,4 @@
+import { loadLoopPresenceConfig } from "./loop-presence.js";
 import { configurationEnvironment } from "./config-environment.js";
 import { DEFAULT_DAEMON_PORT } from "./daemon-config-layout.js";
 import { existsSync } from "node:fs";
@@ -747,6 +748,7 @@ export function resolveConfigFromPersisted(
     agentClients: {},
     deprecatedConfigWarnings: collectDeprecatedConfigWarnings(env, persisted),
     webUi: resolveWebUiConfig(paseoHome, env, cli, persisted),
+    loopPresence: loadLoopPresenceConfig(env, persisted.daemon?.loopPresence),
     auth: resolveAuthConfig(env, persisted),
     openai,
     speech,
