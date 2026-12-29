@@ -344,6 +344,8 @@ describe("canonical CLI surface", () => {
       "ls",
       "reads",
       "read",
+      "commands",
+      "run",
       "status",
       "logs",
       "install",

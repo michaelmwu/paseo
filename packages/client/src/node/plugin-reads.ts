@@ -48,6 +48,7 @@ export async function describePluginReads(client: ReadClient, pluginId: string) 
     if (!isObject(entry)) throw new Error("Invalid plugin read descriptor");
     const { id, description, inputSchema, outputSchema } = entry;
     if (
+      (entry.effect !== undefined && entry.effect !== "read") ||
       typeof id !== "string" ||
       !/^[a-z][a-z0-9_.-]{0,95}\.v[1-9]\d{0,3}$/.test(id) ||
       reads.some((read) => read.id === id) ||
