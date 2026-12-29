@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import { z } from "zod";
 import {
   DaemonAuthenticationError,
@@ -12796,5 +12796,152 @@ test("listProviderSubagents passes includeArchived and archiveProviderSubagents 
     archived: [{ subagentId: "child-1", archivedAt: "2026-12-16T00:00:00.000Z" }],
     skippedIds: [],
     error: null,
+  });
+});
+
+describe("mobile recovery", () => {
+  beforeEach(useHeartbeatClock);
+
+  async function setup(receipts = true) {
+    const transports = Array.from({ length: 4 }, () => createMockTransport());
+    let next = 0;
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "mobile",
+      mobileRecovery: true,
+      logger: noopLogger,
+      transportFactory: () => transports[next++]!.transport,
+    });
+    clients.push(client);
+    const ready = client.connect();
+    transports[0]!.triggerOpen({ features: { agentRequestReceipts: receipts } });
+    await ready;
+    return { client, transports };
+  }
+
+  test("opens a replacement after two silent mobile checks", async () => {
+    const first = new FakeDaemon();
+    const second = new FakeDaemon();
+    first.daemonGoesSilent();
+    let attempts = 0;
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "mobile-resume",
+      mobileRecovery: true,
+      logger: noopLogger,
+      transportFactory: () => (++attempts === 1 ? first : second).transport,
+    });
+    clients.push(client);
+    const ready = client.connect();
+    first.openConnection();
+    await ready;
+    client.ensureConnected({ verify: true });
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(attempts).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(attempts).toBe(2);
+    second.openConnection();
+    expect(client.isConnected).toBe(true);
+  });
+
+  test.each(["abort", "timeout"])(
+    "replays a lost %s receipt with one identity and a new request",
+    async (cause) => {
+      const { client, transports } = await setup();
+      const first = transports[0]!;
+      const send = client.sendAgentMessage("a", "hello", { activeTurnBehavior: "steer" });
+      const request = parseSentFrame(first.sent[0]);
+      const replacement = cause === "abort" ? transports[1]! : first;
+      if (cause === "abort") {
+        first.triggerClose({ reason: "Software caused connection abort" });
+        await vi.advanceTimersByTimeAsync(1);
+        replacement.triggerOpen({ features: { agentRequestReceipts: true } });
+        await vi.advanceTimersByTimeAsync(1);
+      } else {
+        await vi.advanceTimersByTimeAsync(12000);
+      }
+      const replay = parseSentFrame(replacement.sent.at(-1));
+      expect(replay.requestId).not.toBe(request.requestId);
+      expect(replay).toEqual({ ...request, requestId: replay.requestId });
+      replacement.triggerMessage(
+        wrapSessionMessage({
+          type: "send_agent_message_response",
+          payload: { agentId: "a", requestId: replay.requestId, accepted: true, error: null },
+        }),
+      );
+      await expect(send).resolves.toEqual({ recovered: true });
+    },
+  );
+
+  test("never replays onto a different host or a host without receipts", async () => {
+    for (const changedHost of [true, false]) {
+      const { client, transports } = await setup();
+      const failed = client.sendAgentMessage("a", "hello").catch((error: unknown) => error);
+      transports[0]!.triggerClose();
+      await vi.advanceTimersByTimeAsync(1);
+      const next = transports[1]!;
+      next.triggerOpen({ skipServerInfo: changedHost, features: { agentRequestReceipts: false } });
+      if (changedHost) next.triggerMessage(serverInfoFrame({ agentRequestReceipts: true }));
+      expect(await failed).toMatchObject({ code: "DAEMON_CONNECTION_LOST" });
+      expect(next.sent).toHaveLength(0);
+    }
+  });
+
+  test("keeps daemon rejection terminal", async () => {
+    const { client, transports } = await setup();
+    const first = transports[0]!;
+    const send = client.sendAgentMessage("a", "hello");
+    first.triggerMessage(
+      wrapSessionMessage({
+        type: "send_agent_message_response",
+        payload: {
+          agentId: "a",
+          requestId: parseSentFrame(first.sent[0]).requestId,
+          accepted: false,
+          error: "agent_request_outcome_unknown",
+        },
+      }),
+    );
+    await expect(send).rejects.toThrow("agent_request_outcome_unknown");
+    expect(first.sent).toHaveLength(1);
+  });
+
+  test("stops after two replacement attempts", async () => {
+    const { client, transports } = await setup();
+    const failed = client.sendAgentMessage("a", "hello").catch((error: unknown) => error);
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) transports[i]!.triggerOpen({ features: { agentRequestReceipts: true } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(transports[i]!.sent).toHaveLength(1);
+      transports[i]!.triggerClose();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(await failed).toMatchObject({ code: "DAEMON_CONNECTION_LOST" });
+  });
+
+  test("does not replay when the original host lacks receipts", async () => {
+    const { client, transports } = await setup(false);
+    const failed = client.sendAgentMessage("a", "hello").catch((error: unknown) => error);
+    transports[0]!.triggerClose();
+    expect(await failed).toMatchObject({ code: "DAEMON_CONNECTION_LOST" });
+  });
+
+  test("releases a pending send if the host stays offline beyond the recovery window", async () => {
+    const { client, transports } = await setup();
+    const failed = client.sendAgentMessage("a", "hello").catch((error: unknown) => error);
+    transports[0]!.triggerClose();
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect(await failed).toMatchObject({ code: "DAEMON_CONNECTION_LOST" });
+    for (const transport of transports.slice(1)) expect(transport.sent).toHaveLength(0);
+  });
+
+  test("closing a host cancels an outstanding replay", async () => {
+    const { client, transports } = await setup();
+    const failed = client.sendAgentMessage("a", "hello").catch((error: unknown) => error);
+    transports[0]!.triggerClose();
+    await vi.advanceTimersByTimeAsync(1);
+    await client.close();
+    expect(await failed).toMatchObject({ code: "DAEMON_CONNECTION_LOST" });
+    expect(transports[1]!.sent).toHaveLength(0);
   });
 });

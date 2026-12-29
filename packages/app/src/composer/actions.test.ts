@@ -446,6 +446,48 @@ describe("pickAndPersistImages", () => {
 });
 
 describe("dispatchComposerAgentMessage", () => {
+  it.each([true, false])(
+    "refreshes only recovered deliveries (recovered=%s)",
+    async (recovered) => {
+      const refresh = vi.fn(async () => {});
+      const submission = createFakeStream();
+      await dispatchComposerAgentMessage({
+        client: {
+          ...createFakeSendClient(),
+          sendAgentMessage: async () => (recovered ? { recovered: true } : {}),
+        },
+        agentId: "agent",
+        text: "resume",
+        attachments: [],
+        submission,
+        onDeliveryRecovered: refresh,
+      });
+      expect(refresh.mock.calls).toEqual(recovered ? [["agent"]] : []);
+    },
+  );
+
+  it("does not restore accepted text when a post-recovery read fails", async () => {
+    const submission = createFakeStream();
+    const reject = vi.spyOn(submission, "reject");
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await dispatchComposerAgentMessage({
+        client: { ...createFakeSendClient(), sendAgentMessage: async () => ({ recovered: true }) },
+        agentId: "agent",
+        text: "resume",
+        attachments: [],
+        submission,
+        onDeliveryRecovered: async () => {
+          throw new Error("offline");
+        },
+      });
+      expect(reject).not.toHaveBeenCalled();
+      expect(warning).toHaveBeenCalled();
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it("awaits waitForAgentArchiveSettled before calling sendAgentMessage", async () => {
     const events: string[] = [];
     const baseClient = createFakeSendClient();

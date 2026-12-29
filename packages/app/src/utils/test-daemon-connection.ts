@@ -1,3 +1,4 @@
+import { is508Android } from "@/constants/build-profile";
 import {
   DaemonClient,
   createHelloRejectedError,
@@ -205,6 +206,8 @@ export async function buildClientConfig(
     clientInfo: appIdentity.clientInfo,
     appVersion: deps.resolveAppVersion() ?? undefined,
     suppressSendErrors: true,
+    // A successful probe can become the active client without another handshake.
+    mobileRecovery: is508Android,
     webSocketFactory: createAppWebSocketFactory(),
     frameCodecs: createAppFrameCodecs(),
     reconnect: { enabled: false },

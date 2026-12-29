@@ -50,6 +50,50 @@ and the [chat after returning](android-508/resumed.png). This fixture uses an is
 daemon and a fake agent over a direct ADB connection. Test cellular handoff and relay
 recovery separately on a physical phone.
 
+### Reproducing unreliable connections
+
+The 508 build keeps the existing WebSocket protocol. A host advertising
+`agentRequestReceipts` can recognize the same chat message across different
+requests. Keep the message ID, payload and active-turn behavior unchanged when
+recovering a lost acknowledgement. The client retries a send at most twice,
+starting retries only in the first 30 seconds. It checks again after 12 seconds
+without a receipt and retains the original 150-second overall response budget.
+A rejection or uncertain provider outcome is terminal. Recovery is in memory
+and ends when the client closes. A separate manual submission has a new ID.
+
+After a recovered receipt the app refreshes the conversation to pick up missed
+replies. The [emulator screenshot](android-508/recovered.png) shows recovery
+after losing the outbound send (Recovery0) and its acknowledgement (Recovery1).
+
+From a checkout with `npm run build:server` complete, start the isolated lab:
+
+```sh
+node --import tsx scripts/android-network-lab.mts
+```
+
+Select an emulator with `ANDROID_SERIAL`. Run the printed `adb reverse` command,
+pair via Direct connection to the printed address, and open the Network lab
+workspace. The fake agent starts with one turn. The lab prints elapsed milliseconds
+for connection changes and a counter for provider turns. Use only synthetic data.
+
+| Lab command | Test                                                                                         |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| `delay 750` | Add 750 ms each way. Send a prompt and check for a single new turn.                          |
+| `up`        | Drop phone traffic. Tap Send, then enter `cut` within one second.                            |
+| `down`      | Drop daemon replies. Tap Send, wait for the turn count to advance, then enter `cut`.         |
+| `stale`     | Drop both directions until the next socket opens. Return from Home and time the replacement. |
+| `blackhole` | Drop both directions including new connections. Use `cut` to restore service.                |
+| `cut`       | Close all proxied sockets and restore normal traffic for replacements.                       |
+| `message`   | Send from a separate healthy client while Android is in the background.                      |
+| `normal`    | Restore traffic without closing sockets.                                                     |
+| `quit`      | Stop the proxy and test daemon.                                                              |
+
+Each send should result in one new turn, one visible prompt, and an empty
+composer without a send error. Compare the timestamps of the foreground action
+and next connection separately from the time the UI takes to catch up. The proxy
+drops stream data to model a broken path. It does not model TCP packet recovery,
+carrier handoff, or the encrypted relay. Remove the ADB reverse mapping afterward.
+
 ### Internal testing
 
 Create a dedicated Expo project with slug `paseo-508`. Configure `EXPO_OWNER_508`

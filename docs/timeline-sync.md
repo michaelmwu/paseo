@@ -210,8 +210,9 @@ obligation too, so a reopened chat starts from authoritative state instead of a 
 one; disconnect and backgrounding keep it.
 
 Foregrounding probes a nominally connected session immediately. A healthy response preserves the
-socket; a failed three-second probe starts reconnecting without waiting for the background heartbeat
-or retry backoff. This cannot keep a mobile socket alive after the operating system suspends it.
+socket; two silent checks start reconnecting without waiting for the background heartbeat
+or retry backoff. Each check lasts five seconds by default and 1.5 seconds in the
+[508 Android preview](android.md#reproducing-unreliable-connections). This cannot keep a mobile socket alive after the operating system suspends it.
 
 - The same epoch and `window.maxSeq` is an exact display no-op. The app advances synchronization
   bookkeeping without replacing timeline arrays, preserving an upward-scrolled viewport.
