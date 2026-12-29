@@ -1,3 +1,5 @@
+import { is508Android } from "@/constants/build-profile";
+import { addNetworkStateListener } from "expo-network";
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
 import { WindowLayoutSurface, WindowLayoutDivisionGap } from "@/window-layout";
@@ -98,6 +100,7 @@ import {
   resolveStartupBlocker,
   resolveStartupNavigationReady,
   bindHostRuntimeAppState,
+  bindHostRuntimeNetworkState,
   type StartupBlocker,
 } from "@/navigation/host-runtime-bootstrap";
 import {
@@ -342,6 +345,10 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const store = getHostRuntimeStore();
     return bindHostRuntimeAppState(store, AppState);
+  }, []);
+  useEffect(() => {
+    if (is508Android)
+      return bindHostRuntimeNetworkState(getHostRuntimeStore(), AppState, addNetworkStateListener);
   }, []);
 
   const isWaitingForHost = useSyncExternalStore(

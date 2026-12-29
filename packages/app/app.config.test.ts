@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Load the copies the Expo CLI uses for prebuild, not older hoisted ones.
 const requireFromExpo = createRequire(require.resolve("expo/package.json"));
@@ -48,6 +48,34 @@ async function resolveAndroidAppThemeItems(): Promise<Record<string, string>> {
   const appTheme = styles.find((style) => style.$.name === "AppTheme");
   return Object.fromEntries((appTheme?.item ?? []).map((item) => [item.$.name, item._]));
 }
+
+describe("508 Android identity", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps local previews separate from production services and links", () => {
+    vi.stubEnv("APP_VARIANT", "508");
+    vi.stubEnv("EAS_PROJECT_ID_508", undefined);
+    vi.stubEnv("EXPO_OWNER_508", undefined);
+    vi.stubEnv("GOOGLE_SERVICES_FILE_508", undefined);
+    vi.stubEnv("EAS_BUILD_PROFILE", undefined);
+    const config = require("./app.config.js")();
+    expect(config.name).toBe("Paseo 508");
+    expect(config.android.package).toBe("dev.co508.paseo");
+    expect(config.scheme).toBe("paseo508");
+    expect(config.owner).toBeUndefined();
+    expect(config.extra.eas).toBeUndefined();
+    expect(config.android.googleServicesFile).toBeUndefined();
+  });
+
+  it("requires a dedicated Expo project for the Play profile", () => {
+    vi.stubEnv("APP_VARIANT", "508");
+    vi.stubEnv("EAS_BUILD_PROFILE", "play-508");
+    vi.stubEnv("EAS_PROJECT_ID_508", undefined);
+    expect(() => require("./app.config.js")()).toThrow("EAS_PROJECT_ID_508");
+  });
+});
 
 describe("Android app config", () => {
   afterEach(() => {

@@ -276,11 +276,18 @@ describe("offline message outbox", () => {
     const restored = await import("./store");
     await restored.hydrateOutbox();
     expect(restored.useOutboxStore.getState().items[0]?.status).toBe("needs_review");
+    const { getHostRuntimeStore } = await import("@/runtime/host-runtime");
+    const reload = vi
+      .spyOn(getHostRuntimeStore(), "replaceAgentTimeline")
+      .mockRejectedValueOnce(new Error("offline again"));
     const retried = await import("./delivery");
     await retried.deliverOutboxItem({
       item: restored.useOutboxStore.getState().items[0]!,
       client,
     });
+    expect(reload).toHaveBeenCalledWith("host-1", "agent-1");
+    reload.mockRestore();
+    expect(sendAgentMessage.mock.calls[0]?.[2]).toMatchObject({ outboxManaged: true });
     expect(sendAgentMessage.mock.calls.map((call) => call[2].messageId)).toEqual(["message-2"]);
     expect(client.getAgentMessageDeliveryStatus).toHaveBeenCalledWith(
       expect.objectContaining({ messageId: "message-2", text: "Continue" }),

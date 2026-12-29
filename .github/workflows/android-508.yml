@@ -1,0 +1,75 @@
+name: Paseo 508 Android
+on:
+  push:
+    branches: [android/508-delivery]
+  workflow_dispatch:
+    inputs:
+      artifact:
+        description: Android output (no publication)
+        type: choice
+        options: [preview-apk, play-bundle]
+        default: preview-apk
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'michaelmwu/paseo' || github.repository_owner == '508-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: ${{ inputs.artifact == 'play-bundle' && 'android-508-play' || 'android-508-preview' }}
+    env:
+      APP_VARIANT: "508"
+    steps:
+      - name: Require a reviewed default branch for signing
+        if: inputs.artifact == 'play-bundle' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        run: exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.20.0"
+      - name: Check that the selected ref contains the 508 variant
+        run: test -f packages/app/plugins/with-508-license.js
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:app-deps
+      - name: Assemble emulator and sideload preview
+        if: github.event_name == 'push' || inputs.artifact == 'preview-apk'
+        working-directory: packages/app
+        env:
+          NODE_ENV: production
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          npx --no-install expo prebuild --platform android --no-install
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=3
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='dev.co508.paseo'" "$RUNNER_TEMP/badging"
+          cp "$apk" "$RUNNER_TEMP/paseo-508-preview.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push' || inputs.artifact == 'preview-apk'
+        with:
+          name: paseo-508-test-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/paseo-508-preview.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build a signed bundle with dedicated EAS credentials
+        if: inputs.artifact == 'play-bundle' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        working-directory: packages/app
+        env:
+          EAS_PROJECT_ID_508: ${{ vars.EAS_PROJECT_ID_508 }}
+          EXPO_OWNER_508: ${{ vars.EXPO_OWNER_508 }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN_508 }}
+          EAS_BUILD_PROFILE: play-508
+        run: |
+          : "${EXPO_TOKEN:?Missing 508 Expo token}"
+          : "${EXPO_OWNER_508:?Missing 508 Expo owner}"
+          : "${EAS_PROJECT_ID_508:?Missing 508 project}"
+          node -e 'const c=require("./app.config.js")(); if(c.android.package!=="dev.co508.paseo" || c.slug!=="paseo-508" || c.owner==="getpaseo" || c.extra.eas.projectId!==process.env.EAS_PROJECT_ID_508) process.exit(1)'
+          npx --no-install eas build --platform android --profile play-508 --non-interactive --wait

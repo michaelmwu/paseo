@@ -1,3 +1,4 @@
+import { is508Android } from "@/constants/build-profile";
 import {
   DaemonClient,
   createHelloRejectedError,
@@ -214,6 +215,7 @@ function buildBaseClientConfig(input: BaseClientConfigInput): Omit<DaemonClientC
     clientType: input.appIdentity.clientType,
     clientInfo: input.appIdentity.clientInfo,
     appVersion: input.appVersion ?? undefined,
+    mobileRecovery: is508Android,
     suppressSendErrors: true,
     webSocketFactory: createAppWebSocketFactory(),
     frameCodecs: createAppFrameCodecs(),

@@ -124,6 +124,15 @@ export async function checkOutboxItem(input: {
     if (result.status === "accepted") {
       settleOutboxSubmission(createMessageSubmissionWriter(item.serverId), item, result);
       await removeOutboxItem(item.id);
+      // The missing acknowledgement may have taken the reply stream with it.
+      // A failed read must never change an accepted delivery back to uncertain.
+      if (!isQueuedDeliveryResult(result)) {
+        void getHostRuntimeStore()
+          .replaceAgentTimeline(item.serverId, item.agentId)
+          .catch(() => {
+            // The next normal catch-up will retry the read.
+          });
+      }
     } else {
       const checks = (item.statusChecks ?? 0) + 1;
       let status: OutboxItem["status"] = "needs_review";
@@ -257,7 +266,10 @@ async function deliverLocked(input: DeliveryInput): Promise<boolean> {
     }
     if (!item.queuedOnHost) submission = beginOutboxSubmission(item);
     invoked = true;
-    const result = await client.sendAgentMessage(item.agentId, item.text, requestOptions(item));
+    const result = await client.sendAgentMessage(item.agentId, item.text, {
+      ...requestOptions(item),
+      outboxManaged: true,
+    });
     settleOutboxSubmission(submission, item, result);
     await removeOutboxItem(item.id);
   } catch (error) {

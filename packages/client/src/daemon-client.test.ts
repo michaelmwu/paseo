@@ -11147,36 +11147,47 @@ test("sending a message preserves the daemon's run-start error", async () => {
   expect(client.isConnected).toBe(true);
 });
 
-test("sending a message times out after 150 seconds without a response", async () => {
-  useHeartbeatClock();
-  const transport = createMockTransport();
-  const client = new DaemonClient({
-    url: "ws://test",
-    clientId: "agent_message_timeout",
-    transportFactory: () => transport.transport,
-    reconnect: { enabled: false },
-  });
-  clients.push(client);
-  const connecting = client.connect();
-  transport.triggerOpen();
-  await connecting;
+test.each([
+  { mobileRecovery: false, outboxManaged: false, supported: false, timeout: 150000 },
+  { mobileRecovery: true, outboxManaged: true, supported: false, timeout: 150000 },
+  { mobileRecovery: true, outboxManaged: false, supported: true, timeout: 150000 },
+  { mobileRecovery: true, outboxManaged: true, supported: true, timeout: 12000 },
+])(
+  "send timeout $timeout with mobile=$mobileRecovery outbox=$outboxManaged status=$supported",
+  async ({ mobileRecovery, outboxManaged, supported, timeout }) => {
+    useHeartbeatClock();
+    const transport = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "agent_message_timeout",
+      mobileRecovery,
+      transportFactory: () => transport.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(client);
+    const connecting = client.connect();
+    transport.triggerOpen({ features: { messageDeliveryStatus: supported } });
+    await connecting;
 
-  let settled = false;
-  const outcome = client.sendAgentMessage("recipient", "continue").catch((error: unknown) => error);
-  void outcome.then(() => {
-    settled = true;
-    return undefined;
-  });
-  await vi.advanceTimersByTimeAsync(149_999);
-  expect(settled).toBe(false);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(await outcome).toMatchObject({
-    name: "DaemonConnectionError",
-    code: "DAEMON_REQUEST_TIMEOUT",
-    message: "No response to send_agent_message_request after 150000ms",
-  });
-  expect(client.isConnected).toBe(true);
-});
+    let settled = false;
+    const outcome = client
+      .sendAgentMessage("recipient", "continue", { messageId: "stable", outboxManaged })
+      .catch((error: unknown) => error);
+    void outcome.then(() => {
+      settled = true;
+      return undefined;
+    });
+    await vi.advanceTimersByTimeAsync(timeout - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await outcome).toMatchObject({
+      name: "DaemonConnectionError",
+      code: "DAEMON_REQUEST_TIMEOUT",
+      message: `No response to send_agent_message_request after ${timeout}ms`,
+    });
+    expect(client.isConnected).toBe(true);
+  },
+);
 
 test.each([false, true])(
   "agent provenance requires host support=%s while human sends remain compatible",
@@ -14289,4 +14300,30 @@ test("message rejections retain the daemon's machine-readable outcome", async ()
     }),
   );
   await rejected;
+});
+
+test("opens a replacement after two silent mobile checks", async () => {
+  useHeartbeatClock();
+  const first = new FakeDaemon();
+  const second = new FakeDaemon();
+  first.daemonGoesSilent();
+  let attempts = 0;
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "mobile-resume",
+    mobileRecovery: true,
+    logger: noopLogger,
+    transportFactory: () => (++attempts === 1 ? first : second).transport,
+  });
+  clients.push(client);
+  const ready = client.connect();
+  first.openConnection();
+  await ready;
+  client.ensureConnected({ verify: true });
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(attempts).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(attempts).toBe(2);
+  second.openConnection();
+  expect(client.isConnected).toBe(true);
 });
