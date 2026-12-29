@@ -215,6 +215,7 @@ export interface DispatchComposerAgentMessageInput {
   currentModel?: string | null;
   stagedProviderSwitch?: StagedProviderSwitch | null;
   waitForAgentArchiveSettled?: () => Promise<void>;
+  onDeliveryRecovered?: (agentId: string) => Promise<void>;
   onProviderSwitchCommitted?: (agent: AgentSnapshotPayload | undefined) => void | Promise<void>;
   onProviderSwitchQueued?: () => void;
 }
@@ -239,6 +240,23 @@ function buildPendingProviderSwitch(
     fromModel: input.currentModel ?? null,
     toModel: input.stagedProviderSwitch.model,
     timestamp,
+  });
+}
+
+function refreshRecoveredDelivery(
+  input: Pick<DispatchComposerAgentMessageInput, "agentId" | "onDeliveryRecovered">,
+  result: unknown,
+): void {
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("recovered" in result) ||
+    result.recovered !== true
+  )
+    return;
+  // A refresh failure must never restore an already accepted prompt as a failed draft.
+  void input.onDeliveryRecovered?.(input.agentId).catch((error) => {
+    console.warn("[Composer] Unable to refresh recovered chat", error);
   });
 }
 
@@ -303,6 +321,7 @@ export async function dispatchComposerAgentMessage(
       ...(imagePayload.images ? { images: imagePayload.images } : {}),
       attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
     });
+    refreshRecoveredDelivery(input, result);
     if (isQueuedDeliveryResult(result)) {
       input.submission.reject(input.agentId, clientMessageId);
       return;
@@ -442,7 +461,8 @@ export async function enqueueComposerAgentMessage(
       input.onProviderSwitchQueued?.();
       return;
     }
-    await input.client.sendAgentMessage(input.agentId, text, queued);
+    const result = await input.client.sendAgentMessage(input.agentId, text, queued);
+    refreshRecoveredDelivery(input, result);
     optimistic?.commit();
   } catch (error) {
     optimistic?.rollback();

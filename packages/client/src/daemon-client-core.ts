@@ -642,6 +642,8 @@ export interface PluginClientBundleStore {
 export type RelaySecurityMode = "legacy" | "protected";
 
 export interface DaemonClientConfig {
+  /** Opt in to faster silent-socket detection and receipt-backed mobile chat recovery. */
+  mobileRecovery?: boolean;
   /** Deliver compact bodies/hash references to a caller-owned snapshot cache.
    * The default keeps public SDK snapshot entries expanded. */
   providerSnapshots?: "wire";
@@ -710,6 +712,8 @@ export interface DaemonClientTrace {
 
 /** A queued agent message carries the applied behavior and what happens next. */
 export interface AgentMessageReceipt {
+  /** Local only. The reply stream may have been missed along with the first acknowledgement. */
+  recovered?: true;
   deliveryStatus?: "queued";
   activeTurnBehavior?: AgentActiveTurnBehavior;
   guidance?: string;
@@ -1490,6 +1494,9 @@ const LIVENESS_HEARTBEAT_TIMEOUT_MS = 15_000;
 // Window of each check after the app returns to the foreground. A socket that silently died
 // while the app was suspended stays OPEN and accepts sends, so only inbound frames prove it.
 const FOREGROUND_LIVENESS_TIMEOUT_MS = 5_000;
+const MOBILE_FOREGROUND_WINDOW_MS = 1_500;
+const MOBILE_SEND_RECOVERY_MS = 30_000;
+const MOBILE_ACK_CHECK_MS = 12_000;
 // A foreground window whose timer fires this much later than scheduled (wall clock) spanned
 // another suspension or a blocked JS thread, so its silence is no evidence either way.
 const SUSPENDED_WINDOW_SLACK_MS = 2_000;
@@ -3209,7 +3216,7 @@ export class DaemonClientCore {
 
   /**
    * The app came back to the foreground. Start a fresh verification cycle: two
-   * FOREGROUND_LIVENESS_TIMEOUT_MS windows back to back, then teardown and an immediate
+   * silent windows back to back, then teardown and an immediate
    * reconnect. Misses recorded before the app was suspended do not count, and a heartbeat
    * probe that straddled the suspension measured the suspension, not the socket, so it is
    * dropped without a miss. Latency measurements wait for the next pong, so replacing the
@@ -3232,9 +3239,11 @@ export class DaemonClientCore {
     this.stopLivenessHeartbeat();
     const transport = this.transport;
     if (this.connectionState.status !== "connected" || !transport) return;
+    const foregroundTimeout = this.config.mobileRecovery
+      ? MOBILE_FOREGROUND_WINDOW_MS
+      : FOREGROUND_LIVENESS_TIMEOUT_MS;
     const probe = this.ensurePingProbe({
-      timeoutMs:
-        check === "foreground" ? FOREGROUND_LIVENESS_TIMEOUT_MS : LIVENESS_HEARTBEAT_TIMEOUT_MS,
+      timeoutMs: check === "foreground" ? foregroundTimeout : LIVENESS_HEARTBEAT_TIMEOUT_MS,
       role: check,
     });
     void probe.promise
@@ -5055,9 +5064,97 @@ export class DaemonClientCore {
     ) {
       throw new Error("Update the Paseo host to send messages with a qualified agent address.");
     }
-    const activeTurnBehavior = this.activeTurnBehaviorForHost(options);
+    const prepared = {
+      ...options,
+      activeTurnBehavior: this.activeTurnBehaviorForHost(options),
+      messageId: options.messageId ?? crypto.randomUUID(),
+    };
+    const info = this.lastServerInfoMessage;
+    if (
+      !this.config.mobileRecovery ||
+      !info?.features?.agentRequestReceipts ||
+      !prepared.messageId ||
+      options.sourceAgentId
+    ) {
+      return this.sendMessageAttempt(agentId, text, prepared, SEND_AGENT_MESSAGE_TIMEOUT_MS);
+    }
+    return this.sendWithReceipt(info.serverId, agentId, text, prepared);
+  }
+
+  // Every attempt gets a fresh RPC id. Keep the message id and delivery behavior fixed so
+  // the host can join an in-flight operation or return its completed receipt after a lost ACK.
+  private async sendWithReceipt(
+    serverId: string,
+    agentId: string,
+    text: string,
+    options: SendMessageOptions,
+  ): Promise<AgentMessageReceipt> {
+    const started = Date.now();
+    for (let attempt = 0; ; attempt++) {
+      const timeout =
+        attempt === 0
+          ? MOBILE_ACK_CHECK_MS
+          : Math.max(1, SEND_AGENT_MESSAGE_TIMEOUT_MS - (Date.now() - started));
+      // A send can land on an apparently open socket even without an AppState transition.
+      const probe = setTimeout(() => {
+        if (this.isConnected) this.verifyConnectionOnForeground();
+      }, 3_000);
+      try {
+        const receipt = await this.sendMessageAttempt(agentId, text, options, timeout);
+        return attempt === 0 ? receipt : { ...receipt, recovered: true };
+      } catch (error) {
+        if (
+          !(error instanceof DaemonConnectionError) ||
+          attempt >= 2 ||
+          !this.shouldReconnect ||
+          this.config.reconnect?.enabled === false
+        )
+          throw error;
+        const remaining = MOBILE_SEND_RECOVERY_MS - (Date.now() - started);
+        if (remaining <= 0) throw error;
+        clearTimeout(probe);
+        if (!this.isConnected) await this.waitForMobileReconnect(remaining, error);
+        const info = this.lastServerInfoMessage;
+        if (
+          !this.isConnected ||
+          info?.serverId !== serverId ||
+          !info.features?.agentRequestReceipts ||
+          Date.now() - started >= MOBILE_SEND_RECOVERY_MS
+        )
+          throw error;
+      } finally {
+        clearTimeout(probe);
+      }
+    }
+  }
+
+  private async waitForMobileReconnect(timeout: number, error: Error): Promise<void> {
+    this.ensureConnected();
+    let unsubscribe: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        timer = setTimeout(() => reject(error), timeout);
+        unsubscribe = this.subscribeConnectionStatus((state) => {
+          if (state.status === "connected") resolve();
+          if (state.status === "disposed" || !this.shouldReconnect || this.helloRejectionValue)
+            reject(error);
+        });
+      });
+    } finally {
+      unsubscribe?.();
+      clearTimeout(timer);
+    }
+  }
+
+  private async sendMessageAttempt(
+    agentId: string,
+    text: string,
+    options: SendMessageOptions,
+    timeout: number,
+  ): Promise<AgentMessageReceipt> {
     const requestId = this.createRequestId();
-    const messageId = options.messageId ?? crypto.randomUUID();
+    const { activeTurnBehavior, messageId } = options;
     const message = this.codec.parseInbound({
       type: "send_agent_message_request",
       requestId,
@@ -5074,7 +5171,7 @@ export class DaemonClientCore {
     const payload = await this.sendRequest({
       requestId,
       message,
-      timeout: SEND_AGENT_MESSAGE_TIMEOUT_MS,
+      timeout,
       options: { skipQueue: true },
       select: (msg) => {
         if (msg.type !== "send_agent_message_response") {

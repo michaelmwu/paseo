@@ -7,6 +7,8 @@ import {
 import type { DaemonConnectionDependencies, DaemonProbeClient } from "./test-daemon-connection";
 import { createHostLogger } from "@/runtime/host-logger";
 
+vi.mock("@/constants/build-profile", () => ({ is508Android: true }));
+
 class FakeDaemonClient implements DaemonProbeClient {
   readonly lastError: string | null;
   private connected = false;
@@ -133,6 +135,7 @@ describe("test-daemon-connection connectToDaemon", () => {
     const result = await connectToDaemon(connection, { serverId: "srv_probe_test" }, probe.deps);
     try {
       expect(result.client.config.webSocketFactory).toBe(createAppWebSocketFactory());
+      expect(result.client.config.mobileRecovery).toBe(true);
     } finally {
       await result.client.close();
     }

@@ -68,6 +68,7 @@ import { ConnectionOfferSchema, type ConnectionOffer } from "@getpaseo/protocol/
 import { HostConfirmations, type HostConfirmationRequest } from "./host-confirmation";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { isWeb } from "@/constants/platform";
+import { is508Android } from "@/constants/build-profile";
 import { connectToDaemon, getConnectionHelloRejection } from "@/utils/test-daemon-connection";
 import { isPasswordRefusal } from "@/hosts/host-refusal";
 import { getOrCreateClientId } from "@/utils/client-id";
@@ -641,6 +642,7 @@ export async function buildRoutedProbeClientConfig(params: {
   const appIdentity = (params.resolveClientIdentity ?? resolveAppClientIdentity)();
   return {
     url: "ws://routed-host/ws",
+    mobileRecovery: is508Android,
     clientId,
     clientType: appIdentity.clientType,
     clientInfo: appIdentity.clientInfo,
@@ -683,6 +685,7 @@ function createDefaultDeps(
       const appIdentity = resolveAppClientIdentity();
       const base = {
         suppressSendErrors: true,
+        mobileRecovery: is508Android,
         clientId,
         clientType: appIdentity.clientType,
         clientInfo: appIdentity.clientInfo,

@@ -6,6 +6,7 @@ import {
 import type { ComposerTextSource } from "./text-source";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
+import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Alert } from "@/components/ui/alert";
@@ -223,6 +224,10 @@ type AttachmentListUpdater =
 
 const EMPTY_ATTACHMENT_SCOPE_KEYS: readonly string[] = [];
 const NO_PLUGIN_CLIENT_SLASH_COMMANDS: PluginClientSlashCommand[] = [];
+
+async function refreshRecoveredChat(serverId: string, agentId: string): Promise<void> {
+  await getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelineTailFetch());
+}
 
 function resolveIsComposerLocked(
   submitBehavior: "clear" | "preserve-and-lock",
@@ -1420,6 +1425,7 @@ function ComposerContentImpl({
       }
       try {
         await dispatchComposerAgentMessage({
+          onDeliveryRecovered: (id) => refreshRecoveredChat(serverId, id),
           client,
           agentId: targetAgentId,
           text,
@@ -1507,6 +1513,7 @@ function ComposerContentImpl({
       const targetAgentId = agentIdRef.current;
       const { stagedProviderSwitch: sent } = captureComposerTarget(serverId, targetAgentId);
       await enqueueComposerAgentMessage({
+        onDeliveryRecovered: (id) => refreshRecoveredChat(serverId, id),
         client,
         agentId: targetAgentId,
         text,
