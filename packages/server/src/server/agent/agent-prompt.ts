@@ -49,6 +49,7 @@ export interface StartAgentRunOptions {
   idleOnly?: boolean;
   allowOutOfBand?: boolean;
   admit?: () => boolean;
+  skipPluginReload?: boolean;
   /** Called after selecting the run, before consuming its events. */
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
   replaceRunning?: boolean;
@@ -218,7 +219,7 @@ async function startAgentRunWithPluginRecovery(
   promptStart: ForegroundPromptStart,
 ): Promise<PromptDispatchResult> {
   try {
-    await agentManager.reloadStalePluginSession(agentId);
+    if (!options?.skipPluginReload) await agentManager.reloadStalePluginSession(agentId);
     return await startAgentRunInner(agentManager, agentId, prompt, logger, options, promptStart);
   } catch (error) {
     if (!isStaleProviderSessionError(error)) throw error;

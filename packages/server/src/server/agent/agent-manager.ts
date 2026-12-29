@@ -2846,6 +2846,10 @@ export class AgentManager {
     await this.messageAcceptanceStore?.forget(input);
   }
 
+  getLatestTimelineItem(id: string): Promise<AgentTimelineItem | null> {
+    return this.timeline.lastItem({ agentId: id });
+  }
+
   async findDeliveryEvidence(id: string, keys: DeliveryKeys): Promise<DeliveryEvidence> {
     await this.requireHistory(id);
     return await this.timeline.findDeliveryEvidence({ agentId: id }, keys);
@@ -5899,11 +5903,12 @@ export class AgentManager {
     agentId: string,
     prompt: AgentPromptInput,
     options?: AgentPromptSubmissionOptions,
+    promptStart?: ForegroundPromptStart,
   ): Promise<AgentRunResult> {
     try {
-      return await this.runAgentOnce(agentId, prompt, options);
+      return await this.runAgentOnce(agentId, prompt, options, promptStart);
     } catch (error) {
-      if (!isStaleProviderSessionError(error)) {
+      if (promptStart || !isStaleProviderSessionError(error)) {
         throw error;
       }
       this.logger.info(
@@ -5911,7 +5916,7 @@ export class AgentManager {
         "Provider session went stale during runAgent; reopening from persistence",
       );
       await this.reloadAgentSession(agentId);
-      return await this.runAgentOnce(agentId, prompt, options);
+      return await this.runAgentOnce(agentId, prompt, options, promptStart);
     }
   }
 
@@ -5919,8 +5924,9 @@ export class AgentManager {
     agentId: string,
     prompt: AgentPromptInput,
     options?: AgentPromptSubmissionOptions,
+    promptStart?: ForegroundPromptStart,
   ): Promise<AgentRunResult> {
-    const events = this.streamAgent(agentId, prompt, options);
+    const events = this.streamAgent(agentId, prompt, options, promptStart);
     const timeline: AgentTimelineItem[] = [];
     let finalText = "";
     let usage: AgentUsage | undefined;
@@ -6138,6 +6144,44 @@ export class AgentManager {
     return JSON.stringify([agentId, clientMessageId]);
   }
 
+  private startPreparedForegroundTurn(
+    agent: ActiveManagedAgent,
+    pendingRun: PendingForegroundRun,
+    prompt: AgentPromptInput,
+    options?: AgentPromptSubmissionOptions,
+    promptStart?: ForegroundPromptStart,
+  ) {
+    if (pendingRun.cancelRequested) throw new AgentTurnStartCanceledError();
+    const start = () => {
+      this.trackPendingSubmittedPrompt(agent.id, options, prompt);
+      return agent.session.startTurn(prompt, toProviderRunOptions(options));
+    };
+    const validate = promptStart?.validateBeforeStart;
+    if (!validate) return start();
+
+    // A settings mutation can be waiting for this pending run to settle.
+    if (this.lifecycleMutationTails.has(agent.id)) {
+      throw new Error(`Agent ${agent.id} has a settings mutation in progress`);
+    }
+    const validateStart = () => {
+      if (pendingRun.settled || this.agents.get(agent.id) !== agent) {
+        throw new Error(`Agent ${agent.id} became unavailable before the guarded run started`);
+      }
+      if (pendingRun.cancelRequested || this.runs.getPendingRun(agent.id) !== pendingRun)
+        throw new AgentTurnStartCanceledError();
+      options?.planReview?.signal.throwIfAborted();
+      validate();
+    };
+    return this.runLifecycleMutation(agent.id, async () => {
+      validateStart();
+      this.trackPendingSubmittedPrompt(agent.id, options, prompt);
+      return agent.session.startTurn(prompt, {
+        ...toProviderRunOptions(options),
+        validateBeforeProviderPrompt: validateStart,
+      });
+    });
+  }
+
   private trackPendingSubmittedPrompt(
     agentId: string,
     options: AgentPromptSubmissionOptions | undefined,
@@ -6179,6 +6223,31 @@ export class AgentManager {
     }
   }
 
+  private queueRejectedGuardedStartControls(
+    agent: ActiveManagedAgent,
+    pendingRun: PendingForegroundRun,
+    promptStart: ForegroundPromptStart | undefined,
+  ): void {
+    if (!promptStart?.validateBeforeStart || this.agents.get(agent.id) !== agent) {
+      return;
+    }
+
+    // Queue before yielding to preserve provider event order, but wait for the
+    // rejected turn's terminal handling, which clears old pending permissions.
+    this.enqueueSessionQueueItem(agent.id, { kind: "barrier", wait: pendingRun.settledPromise });
+
+    // These updates belong to the session independently of the rejected prompt.
+    for (const { event, delivery } of pendingRun.stagedEvents.splice(0)) {
+      if (
+        event.type === "mode_changed" ||
+        event.type === "permission_requested" ||
+        event.type === "permission_resolved"
+      ) {
+        this.enqueueSessionEvent(agent.id, event, delivery);
+      }
+    }
+  }
+
   private async startPendingForegroundTurn(params: {
     agent: ActiveManagedAgent;
     agentId: string;
@@ -6197,8 +6266,13 @@ export class AgentManager {
       // A rewind still open from an earlier failure must settle before the conversation moves on.
       await this.settleOpenRewind(agent, { judge: false });
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
-      this.trackPendingSubmittedPrompt(agentId, options, effectivePrompt);
-      const result = await agent.session.startTurn(effectivePrompt, toProviderRunOptions(options));
+      const result = await this.startPreparedForegroundTurn(
+        agent,
+        pendingRun,
+        effectivePrompt,
+        options,
+        promptStart,
+      );
       await this.persistMessageAcceptances({ agentId, prompt, options });
       if (pendingRun.settled) {
         this.clearPendingSubmittedPrompt(agentId, options);
@@ -6257,6 +6331,7 @@ export class AgentManager {
         error: errorMsg,
         cause,
       });
+      this.queueRejectedGuardedStartControls(agent, pendingRun, promptStart);
       try {
         // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
         if (options?.clientMessageId) {
@@ -6351,6 +6426,9 @@ export class AgentManager {
     options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
+    if (promptStart?.validateBeforeStart) {
+      throw new Error(`Agent ${agentId} became unavailable before the guarded run started`);
+    }
     await this.waitForAgentClose(agentId);
     await ensureAgentLoaded(agentId, {
       agentManager: this,
@@ -7346,6 +7424,7 @@ export class AgentManager {
         ? { status: "refused" }
         : { status: "not_running" };
     }
+    if (run.kind === "foreground") run.cancelRequested = true;
     if (cause === "stop") {
       for (const listener of this.stopListeners) listener(agentId);
       if (stopEntry && typeof agent.session.forceInterrupt === "function") {
@@ -10427,7 +10506,9 @@ export class AgentManager {
     }
   }
 
-  private async resolveDefaultModelId(config: AgentSessionConfig): Promise<string | undefined> {
+  async resolveDefaultModelId(
+    config: Pick<AgentSessionConfig, "provider" | "cwd">,
+  ): Promise<string | undefined> {
     const client = this.clients.get(config.provider);
     if (!client) {
       return undefined;
