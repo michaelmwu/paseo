@@ -5,6 +5,11 @@ import {
 } from "./terminal-worker-protocol.js";
 
 describe("classifyTerminalWorkerProtocol", () => {
+  it("drains v8 workers when v9 adds workspace runtime lease metadata", () => {
+    expect(TERMINAL_WORKER_PROTOCOL_VERSION).toBe(9);
+    expect(classifyTerminalWorkerProtocol(8)).toBe("previous");
+    expect(classifyTerminalWorkerProtocol(7)).toBe("obsolete");
+  });
   it("rejects the unreleased cell protocol without a draining adapter", () => {
     expect(classifyTerminalWorkerProtocol(1, 2)).toBe("obsolete");
     expect(classifyTerminalWorkerProtocol(2, 3)).toBe("obsolete");
@@ -28,8 +33,7 @@ describe("classifyTerminalWorkerProtocol", () => {
   });
 });
 
-it("drains v8 terminals while v9 removes legacy activity token plumbing", () => {
-  expect(TERMINAL_WORKER_PROTOCOL_VERSION).toBe(9);
-  expect(classifyTerminalWorkerProtocol(8)).toBe("previous");
-  expect(classifyTerminalWorkerProtocol(7)).toBe("obsolete");
+it("drains v5 terminals while v6 supplies creation timestamps", () => {
+  expect(classifyTerminalWorkerProtocol(6, 6)).toBe("current");
+  expect(classifyTerminalWorkerProtocol(5, 6)).toBe("previous");
 });

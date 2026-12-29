@@ -478,7 +478,7 @@ export type AgentTimelineItem =
       /** The account that sent it, stamped by the daemon and never taken from a client. */
       author?: UserMessageAuthor;
     }
-  | { type: "assistant_message"; text: string; messageId?: string }
+  | { type: "assistant_message"; text: string; messageId?: string; quotaResetAt?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
@@ -522,6 +522,7 @@ export type AgentStreamEvent =
       error: string;
       code?: string;
       diagnostic?: string;
+      quotaResetAt?: string;
       turnId?: string;
     }
   | {

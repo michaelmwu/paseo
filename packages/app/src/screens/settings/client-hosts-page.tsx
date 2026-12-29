@@ -250,9 +250,11 @@ function ClientHostRouteRow({
     <SettingsRow label={title} labelAccessory={activeBadge} hint={endpoint}>
       <View style={styles.routeTrailing}>
         <Text style={latencyError ? styles.latencyError : styles.latencyText}>{latencyText}</Text>
-        <Button variant="ghost" textStyle={styles.destructiveText} onPress={handlePressRemove}>
-          {t("settings.host.connections.removeAction")}
-        </Button>
+        {connection.type !== "directTcp" || !connection.learnedFromConnectionId ? (
+          <Button variant="ghost" textStyle={styles.destructiveText} onPress={handlePressRemove}>
+            {t("settings.host.connections.removeAction")}
+          </Button>
+        ) : null}
       </View>
     </SettingsRow>
   );
@@ -563,12 +565,12 @@ function RemoveClientHostSection({
 
 export function ClientHostDetailPage({
   serverId,
-  onBack,
+  onBackToHosts,
   onAddHost,
   onHostRemoved,
 }: {
   serverId: string;
-  onBack: () => void;
+  onBackToHosts: () => void;
   onAddHost: () => void;
   onHostRemoved?: () => void;
 }) {
@@ -585,10 +587,10 @@ export function ClientHostDetailPage({
     () => ({
       label: t("settings.sections.hosts"),
       accessibilityLabel: t("settings.clientHosts.backToHosts"),
-      onPress: onBack,
+      onPress: onBackToHosts,
       testID: "client-host-detail-back",
     }),
-    [onBack, t],
+    [onBackToHosts, t],
   );
 
   const resolvedIcon = host

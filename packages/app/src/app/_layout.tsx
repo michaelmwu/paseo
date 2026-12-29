@@ -33,6 +33,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
+  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -63,6 +65,7 @@ import { AppearanceStyleBoundary } from "@/components/appearance-style-boundary"
 import { LeftSidebar } from "@/components/left-sidebar";
 import { WindowSidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { DesktopWindowControls } from "@/components/desktop/window-controls";
+import { useSidebarJump } from "@/components/sidebar/sidebar-jump";
 import { SidebarModelProvider } from "@/components/sidebar/workspaces/model";
 import { WorkspacePinShortcutHandler } from "@/components/workspace-pin-shortcut-handler";
 import { WorkspaceArchiveShortcutHandler } from "@/components/workspace-archive-shortcut-handler";
@@ -105,6 +108,7 @@ import { registerWorkspaceRouteNavigationRef } from "@/navigation/workspace-rout
 import {
   RouteLocationProvider,
   useAppChromeRouteSlice,
+  useActiveWorkspaceSelection,
   useIsSettingsRootRoute,
   useIsSettingsRoute,
   useIsWorkspaceRoute,
@@ -158,8 +162,10 @@ import {
   type LeftSidebarPresentation,
 } from "@/stores/panel-store";
 import { flushDraftPersistStorage } from "@/stores/draft-store";
-import { getNextThemePreference } from "@/styles/theme";
 import { iconStrokeWidthForLayout } from "@/components/ui/control-geometry";
+import { ITEM_PREFIX, refreshOutbox, useOutboxStore } from "@/composer/outbox/store";
+import { drainPendingOutbox } from "@/composer/outbox/delivery";
+import { getNextThemePreference } from "@/styles/theme";
 import { useSessionStore } from "@/stores/session-store";
 import { installWebScrollbarStyles } from "@/styles/install-web-scrollbar-styles";
 import type { HostProfile } from "@/types/host-connection";
@@ -203,9 +209,56 @@ function ManagedDaemonSession({ daemon }: { daemon: HostProfile }) {
 
   return (
     <SessionProvider key={daemon.serverId} serverId={daemon.serverId} client={client}>
+      <OutboxDrain serverId={daemon.serverId} client={client} />
       <LegacyFavoriteProfileMigrationBootstrap serverId={daemon.serverId} client={client} />
     </SessionProvider>
   );
+}
+
+function OutboxDrain({
+  serverId,
+  client,
+}: {
+  serverId: string;
+  client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
+}) {
+  const connected = useHostRuntimeIsConnected(serverId);
+  const hasPending = useOutboxStore((state) =>
+    state.items.some(
+      (item) =>
+        item.serverId === serverId &&
+        (item.status === "pending" || item.status === "in_flight" || item.status === "checking"),
+    ),
+  );
+  useEffect(() => {
+    if (!connected) return;
+    const drain = (checkUnknown = true) =>
+      void refreshOutbox()
+        .then(() => drainPendingOutbox({ serverId, client, checkUnknown }))
+        .catch((error) => console.warn("[Outbox] Could not resume pending messages", error));
+    drain();
+    const onStorage = (event: StorageEvent) => {
+      if (
+        event.key?.startsWith(ITEM_PREFIX) &&
+        (event.oldValue === null || event.newValue === null)
+      )
+        drain(false);
+    };
+    if (isWeb) window.addEventListener("storage", onStorage);
+    return () => {
+      if (isWeb) window.removeEventListener("storage", onStorage);
+    };
+  }, [client, connected, serverId]);
+  useEffect(() => {
+    if (!connected || !hasPending) return;
+    const timer = setInterval(() => {
+      void drainPendingOutbox({ serverId, client, checkUnknown: false }).catch((error) =>
+        console.warn("[Outbox] Drain failed", error),
+      );
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [client, connected, hasPending, serverId]);
+  return null;
 }
 
 function LegacyFavoriteProfileMigrationBootstrap({
@@ -566,6 +619,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <UpdateCalloutSource />
         <LegacyAgentSkillsMigration />
         <WorktreeSetupCalloutSource />
+        <WorkspaceSidebarJumpObserver />
         <CommandCenterRootActions />
         <CommandCenterWorkspaceActions />
         <PluginCommandCenterActions />
@@ -573,7 +627,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
         <WorkspaceArchiveUndoShortcutHost />
-        <CommandCenter />
+        <CommandCenter canRevealProjects={chromeEnabled} />
         <WorkspaceSwitcherHud />
         <AddProjectFlowHost />
         <HostChooserModal />
@@ -856,6 +910,22 @@ function WorkspaceRouteNavigationBridge() {
 
 function SettingsRouteEntryBridge() {
   useSettingsRouteEntry();
+  return null;
+}
+
+function WorkspaceSidebarJumpObserver(): null {
+  const activeWorkspace = useActiveWorkspaceSelection();
+  const activeKey = activeWorkspace
+    ? `${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
+    : null;
+  // Reloading a workspace or returning from Settings restores the user's folded sections and scroll.
+  const lastWorkspace = useRef(activeKey);
+  useLayoutEffect(() => {
+    if (activeKey && activeKey !== lastWorkspace.current) {
+      useSidebarJump.setState({ pending: { kind: "workspace", key: activeKey } });
+      lastWorkspace.current = activeKey;
+    }
+  }, [activeKey]);
   return null;
 }
 

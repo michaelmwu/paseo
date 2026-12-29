@@ -127,6 +127,7 @@ interface FakeAgentSessionOptions {
   memoryMarker?: string | null;
   closeSession?: () => Promise<void>;
   onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
+  beforeStartAcknowledged?: () => Promise<void>;
   beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void>;
   beforePermissionResolve?: (requestId: string, response: AgentPermissionResponse) => Promise<void>;
   onPermissionResolvedDelivered?: (requestId: string) => void;
@@ -147,6 +148,7 @@ export interface TestAgentClientOptions {
   beforeResumeSession?: (handle: AgentPersistenceHandle) => Promise<void>;
   closeSession?: () => Promise<void>;
   onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
+  beforeStartAcknowledged?: () => Promise<void>;
   beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void>;
   beforePermissionResolve?: (requestId: string, response: AgentPermissionResponse) => Promise<void>;
   onPermissionResolvedDelivered?: (requestId: string) => void;
@@ -417,7 +419,7 @@ function buildLargeTimelineItem(input: {
   };
 }
 
-class FakeAgentSession implements AgentSession {
+export class FakeAgentSession implements AgentSession {
   readonly capabilities: AgentCapabilityFlags;
   readonly id: string;
   private readonly providerName: string;
@@ -436,6 +438,7 @@ class FakeAgentSession implements AgentSession {
   private readonly beforeSetMode: ((modeId: string) => Promise<void>) | undefined;
   private readonly closeSession: (() => Promise<void>) | undefined;
   private readonly onStartTurn: TestAgentClientOptions["onStartTurn"];
+  private readonly beforeStartAcknowledged: TestAgentClientOptions["beforeStartAcknowledged"];
   private readonly beforeTurnComplete: ((prompt: AgentPromptInput) => Promise<void>) | undefined;
   private readonly beforePermissionResolve:
     | ((requestId: string, response: AgentPermissionResponse) => Promise<void>)
@@ -468,6 +471,7 @@ class FakeAgentSession implements AgentSession {
     this.beforeSetMode = options.beforeSetMode;
     this.closeSession = options.closeSession;
     this.onStartTurn = options.onStartTurn;
+    this.beforeStartAcknowledged = options.beforeStartAcknowledged;
     this.beforeTurnComplete = options.beforeTurnComplete;
     this.beforePermissionResolve = options.beforePermissionResolve;
     this.onPermissionResolvedDelivered = options.onPermissionResolvedDelivered;
@@ -563,6 +567,7 @@ class FakeAgentSession implements AgentSession {
     // A hook that throws stands for a provider refusing the turn, which leaves none active.
     this.onStartTurn?.(prompt, this.config);
     this.activeForegroundTurnId = turnId;
+    if (this.beforeStartAcknowledged) await this.beforeStartAcknowledged();
 
     void this.emitTurnEvents(prompt);
 
@@ -627,7 +632,7 @@ class FakeAgentSession implements AgentSession {
     this.notifySubscribers(completed);
   }
 
-  private async emitEvent(event: AgentStreamEvent): Promise<void> {
+  async emitEvent(event: AgentStreamEvent): Promise<void> {
     await this.appendHistoryEvent(event);
     this.notifySubscribers(event);
   }
@@ -1432,6 +1437,7 @@ class FakeAgentClient implements AgentClient {
       memoryMarker: params.memoryMarker,
       closeSession: this.options.closeSession,
       onStartTurn: this.options.onStartTurn,
+      beforeStartAcknowledged: this.options.beforeStartAcknowledged,
       beforeTurnComplete: this.options.beforeTurnComplete,
       beforePermissionResolve: this.options.beforePermissionResolve,
       onPermissionResolvedDelivered: this.options.onPermissionResolvedDelivered,

@@ -94,7 +94,7 @@ import { z } from "zod";
 
 const create = defineRpc({
   name: "create",
-  input: z.object({ path: z.string() }),
+  input: z.object({ path: z.string().optional() }),
   output: z.object({ workspaceId: z.string(), agentId: z.string() }),
 });
 
@@ -102,6 +102,12 @@ const list = defineRpc({
   name: "list",
   input: z.object({}),
   output: z.object({ agentIds: z.array(z.string()) }),
+});
+
+const lookup = defineRpc({
+  name: "lookup",
+  input: z.object({ workspaceId: z.string() }),
+  output: z.unknown(),
 });
 
 const append = defineRpc({
@@ -122,7 +128,8 @@ const patchWorkspaceMetadata = defineRpc({
 export default function contribute(server: PluginServerContext) {
   server.handle(create, async ({ path }, { paseo }) => {
     const workspace = await paseo.workspaces.create({
-      source: { kind: "directory", path },
+      source: path ? { kind: "directory", path } : { kind: "managed_directory" },
+      idempotencyKey: path ? undefined : "plugin-create",
       title: "Plugin workspace",
       metadata: {
         issues: ["https://github.com/getpaseo/paseo/issues/1"],
@@ -138,6 +145,18 @@ export default function contribute(server: PluginServerContext) {
   server.handle(list, async (_input, { paseo }) => {
     const result = await paseo.agents.list({ page: { limit: 100 } });
     return { agentIds: result.entries.map((entry) => entry.agent.id) };
+  });
+  server.handle(lookup, async ({ workspaceId }, { paseo }) => {
+    const read = async (api: typeof paseo) => {
+      const workspace = await api.workspaces.ref(workspaceId).refresh();
+      const result = await api.agents.list({ page: { limit: 100 } });
+      return {
+        id: workspace?.id,
+        projectId: workspace?.projectId,
+        agentIds: result.entries.map((entry) => entry.agent.id),
+      };
+    };
+    return { service: await read(server.paseo), scoped: await read(paseo) };
   });
   server.handle(append, ({ agentId, status }, { paseo }) =>
     paseo.agents.ref(agentId).timeline.append({
@@ -172,10 +191,21 @@ export default function contribute(server: PluginServerContext) {
   const client = new DaemonClient({
     url: `ws://127.0.0.1:${daemon.port}/ws`,
     appVersion: "0.4.0",
+    capabilities: { projectless_workspaces: true },
   });
 
   try {
     await client.connect();
+    const existing = await client.createWorkspace({
+      source: { kind: "managed_directory" },
+      idempotencyKey: "before-plugin-load",
+    });
+    const scratch = existing.workspace!;
+    const existingAgent = await client.createAgent({
+      workspaceId: scratch.id,
+      cwd: scratch.workspaceDirectory!,
+      provider: "pi",
+    });
     await client.patchDaemonConfig({ pluginsEnabled: true });
     await expect(client.installDirectoryPlugin(pluginDirectory)).resolves.toMatchObject({
       id: "paseo-api",
@@ -193,10 +223,28 @@ export default function contribute(server: PluginServerContext) {
     if (typeof created !== "object" || created === null) {
       throw new Error("Plugin returned an invalid creation result");
     }
+    const managed = z
+      .object({ workspaceId: z.string(), agentId: z.string() })
+      .parse(await client.invokePluginRpc("paseo-api", "create", {}));
+    expect((await client.fetchWorkspaces()).entries).toContainEqual(
+      expect.objectContaining({ id: managed.workspaceId, projectId: null }),
+    );
     const listed = await client.invokePluginRpc("paseo-api", "list", {});
     expect(listed).toEqual({
-      agentIds: expect.arrayContaining([Reflect.get(created, "agentId")]),
+      agentIds: expect.arrayContaining([Reflect.get(created, "agentId"), managed.agentId]),
     });
+    const expected = {
+      id: scratch.id,
+      projectId: null,
+      agentIds: expect.arrayContaining([
+        existingAgent.id,
+        managed.agentId,
+        Reflect.get(created, "agentId"),
+      ]),
+    };
+    await expect(
+      client.invokePluginRpc("paseo-api", "lookup", { workspaceId: scratch.id }),
+    ).resolves.toEqual({ service: expected, scoped: expected });
     const agentId = Reflect.get(created, "agentId");
     await expect(
       client.invokePluginRpc("paseo-api", "append", { agentId, status: "running" }),

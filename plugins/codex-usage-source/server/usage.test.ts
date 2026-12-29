@@ -2,7 +2,7 @@ import { UsageSourceRegistry } from "../../../packages/server/src/server/plugins
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { fetchUsage, discover } from "./usage.js";
 
 import { inputSchema, type CodexUsageInput } from "../shared/input.js";
@@ -833,6 +833,25 @@ test("suppresses local Codex credentials for env-token overrides and wrapper com
       JSON.stringify({ tokens: { access_token: "work-token", account_id: "work-acct" } }),
     );
     const lookup = { home, env: { HOME: home }, platform: "linux" as const };
+
+    const wrapper = join(home, "codex-safe");
+    vi.stubEnv("PASEO_508_CODEX_USAGE_WRAPPER", wrapper);
+    try {
+      const env = { HOME: home };
+      const launch = { command: wrapper, args: [], env };
+      expect(await discover({ kind: "global", launch }, lookup)).toEqual([
+        expect.objectContaining({ key: "default-acct" }),
+      ]);
+      const session = { kind: "session" as const, provider: "codex", env, launch };
+      expect(await discover(session, lookup)).toEqual([
+        expect.objectContaining({ key: "default-acct" }),
+      ]);
+      expect(
+        await discover({ ...session, env: { ...env, CODEX_API_KEY: "fixture" } }, lookup),
+      ).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
 
     // Legitimate custom CODEX_HOME with custom binary path still works.
     expect(
