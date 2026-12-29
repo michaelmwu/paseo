@@ -32,11 +32,14 @@ export function ViewMenu({
   comparison,
   view,
 }: {
-  comparison: ChangesComparison;
-  view: ChangesPanelView;
+  comparison: Pick<
+    ChangesComparison,
+    "mode" | "onSelectMode" | "committedDescription" | "latestTurn"
+  >;
+  view?: ChangesPanelView;
 }) {
   const { t } = useTranslation();
-  const { mode, onSelectMode, committedDescription } = comparison;
+  const { mode, onSelectMode, latestTurn, committedDescription } = comparison;
   const modeLabels: Record<WorkingDiffComparison, string> = {
     all: t("workspace.git.diff.all"),
     uncommitted: t("workspace.git.diff.uncommitted"),
@@ -56,7 +59,7 @@ export function ViewMenu({
               style={toolbarLabelTriggerTextStyle(isToolbarLabelTriggerHighlighted(state))}
               numberOfLines={1}
             >
-              {modeLabels[mode]}
+              {latestTurn?.active ? t("workspace.git.diff.latestTurn") : modeLabels[mode]}
             </Text>
             <ToolbarLabelTriggerIcon>
               <ThemedChevronDown size={12} uniProps={extraMutedIconColorMapping} />
@@ -68,14 +71,14 @@ export function ViewMenu({
         <DiffModeItem
           mode="all"
           label={modeLabels.all}
-          current={mode}
+          current={latestTurn?.active ? null : mode}
           testID="changes-diff-mode-all"
           onSelect={onSelectMode}
         />
         <DiffModeItem
           mode="uncommitted"
           label={modeLabels.uncommitted}
-          current={mode}
+          current={latestTurn?.active ? null : mode}
           testID="changes-diff-mode-uncommitted"
           onSelect={onSelectMode}
         />
@@ -83,13 +86,22 @@ export function ViewMenu({
           mode="base"
           label={modeLabels.base}
           description={committedDescription}
-          current={mode}
+          current={latestTurn?.active ? null : mode}
           testID="changes-diff-mode-committed"
           onSelect={onSelectMode}
         />
-        {view.diffOptions ? <DiffDisplayItems options={view.diffOptions} /> : null}
-        {view.diffPlacement ? <DiffPlacementItems placement={view.diffPlacement} /> : null}
-        {view.refresh ? <RefreshItem refresh={view.refresh} /> : null}
+        {latestTurn ? (
+          <DropdownMenuItem
+            testID="changes-diff-mode-latest-turn"
+            selected={latestTurn.active}
+            onSelect={latestTurn.onSelect}
+          >
+            {t("workspace.git.diff.latestTurn")}
+          </DropdownMenuItem>
+        ) : null}
+        {view?.diffOptions ? <DiffDisplayItems options={view?.diffOptions} /> : null}
+        {view?.diffPlacement ? <DiffPlacementItems placement={view?.diffPlacement} /> : null}
+        {view?.refresh ? <RefreshItem refresh={view?.refresh} /> : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -106,7 +118,7 @@ function DiffModeItem({
   mode: WorkingDiffComparison;
   label: string;
   description?: string;
-  current: WorkingDiffComparison;
+  current: WorkingDiffComparison | null;
   testID: string;
   onSelect: (mode: WorkingDiffComparison) => void;
 }) {

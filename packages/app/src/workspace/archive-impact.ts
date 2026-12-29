@@ -1,7 +1,8 @@
 import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
 import { normalizeWorkspaceOpaqueId } from "@/utils/workspace-identity";
 
-type WorkspaceImpactEntry = Pick<WorkspaceDescriptor, "id" | "projectId" | "archivingAt">;
+type WorkspaceImpactEntry = Pick<WorkspaceDescriptor, "id" | "projectId" | "archivingAt"> &
+  Partial<Pick<WorkspaceDescriptor, "workspaceDirectory" | "isPaseoOwnedDirectory">>;
 
 type AgentImpactEntry = Pick<Agent, "id" | "workspaceId" | "status" | "turn" | "archivedAt">;
 
@@ -19,6 +20,7 @@ export interface WorkspaceArchiveImpact {
 
 export interface ProjectRemoveImpact {
   workspaceCount: number;
+  managedFolders?: string[];
   activeAgentCount: number;
   runningAgentCount: number;
 }
@@ -89,6 +91,7 @@ export function summarizeProjectRemoveImpact(
     projectIds.add(host.projectId);
   }
 
+  const managedFolders = new Set<string>();
   let workspaceCount = 0;
   let activeAgentCount = 0;
   let runningAgentCount = 0;
@@ -104,6 +107,8 @@ export function summarizeProjectRemoveImpact(
       const workspaceId = normalizeWorkspaceOpaqueId(workspace.id);
       if (workspaceId) {
         matchedWorkspaceIds.add(workspaceId);
+        if (workspace.isPaseoOwnedDirectory && workspace.workspaceDirectory)
+          managedFolders.add(workspace.workspaceDirectory);
       }
     }
 
@@ -121,7 +126,12 @@ export function summarizeProjectRemoveImpact(
     }
   }
 
-  return { workspaceCount, activeAgentCount, runningAgentCount };
+  return {
+    workspaceCount,
+    activeAgentCount,
+    runningAgentCount,
+    ...(managedFolders.size ? { managedFolders: [...managedFolders].sort() } : {}),
+  };
 }
 
 export function getCurrentProjectRemoveImpact(

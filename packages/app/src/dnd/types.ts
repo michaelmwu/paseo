@@ -189,6 +189,7 @@ export interface SortableListProps<T, K extends keyof DragPayloadMap = keyof Dra
    * outer `FlatList` virtualize rows near the viewport.
    */
   virtualized?: boolean;
+  retainedIndex?: number;
   /** Optional typed payload factory for items that can also drop onto external `<DropZone>`s or sibling lists. */
   getItemPayload?: (item: T, index: number) => DragPayload;
   /** Optional cross-container drop target configuration for external payloads dropped into this list. */

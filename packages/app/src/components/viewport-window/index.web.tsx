@@ -41,19 +41,21 @@ export function ViewportWindow({ scrollRef, children }: ViewportWindowProps): Re
  * window, such as in a drag preview, contents are always mounted.
  */
 export function ViewportWindowCell({
+  retained,
   estimatedHeight,
   children,
 }: ViewportWindowCellProps): ReactNode {
   const model = use(WindowContext);
   if (!model) return children;
   return (
-    <WindowedCell model={model} estimatedHeight={estimatedHeight}>
+    <WindowedCell model={model} estimatedHeight={estimatedHeight} retained={retained}>
       {children}
     </WindowedCell>
   );
 }
 
 function WindowedCell({
+  retained,
   model,
   estimatedHeight,
   children,
@@ -65,6 +67,7 @@ function WindowedCell({
 
   useLayoutEffect(() => cell.setEstimate(estimatedHeight), [cell, estimatedHeight]);
   useLayoutEffect(() => cell.attach(ref.current as unknown as HTMLElement), [cell]);
+  useLayoutEffect(() => (retained ? cell.hold() : undefined), [cell, retained]);
 
   const height = measured ? measured.height + estimatedHeight - measured.estimate : estimatedHeight;
   const spaceStyle = useMemo(() => ({ height: Math.max(0, height) }), [height]);

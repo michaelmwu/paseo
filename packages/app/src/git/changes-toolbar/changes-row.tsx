@@ -12,6 +12,7 @@ import { ViewMenu } from "./view-menu";
 
 /** Which changes the panel lists, and how many lines they touch. */
 export interface ChangesComparison {
+  latestTurn?: { active: boolean; onSelect: () => void };
   mode: WorkingDiffComparison;
   onSelectMode: (mode: WorkingDiffComparison) => void;
   /** The branch the committed changes are measured against. */

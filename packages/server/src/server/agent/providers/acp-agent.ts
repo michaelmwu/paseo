@@ -1089,6 +1089,8 @@ function resolveAcpClientInfo(): { name: string; title: string; version: string 
 }
 
 export class ACPAgentClient implements AgentClient {
+  // Audited: a history resume replays the stored conversation and releases what it started.
+  readonly readsHistoryWithoutSideEffects = true;
   readonly provider: string;
   readonly catalogRefresh: ProviderCatalogRefreshMode = "on_demand";
   private readonly usageProvider?: string;
@@ -2180,6 +2182,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private streamFailurePromise: Promise<never> | null = null;
   private historyPending = false;
   private historyRuntimeReleased = false;
+  /** The child a history resume is terminating: its exit is the release, not a failure. */
+  private releasingHistoryChild: ChildProcess | null = null;
   private replayingHistory = false;
   private bootstrapThreadEventPending = false;
   private readonly interruptGraceMs: number;
@@ -2347,6 +2351,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private async releaseHistoryRuntime(): Promise<void> {
     const child = this.child;
     if (child) {
+      // The child exits while termination is awaited, before the release is recorded below.
+      this.releasingHistoryChild = child;
       const result = await this.terminateProcess(child, {
         gracefulTimeoutMs: 2_000,
         forceTimeoutMs: 2_000,
@@ -2521,12 +2527,20 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return this.runtimeInfo();
   }
 
+  matchesConfiguredModel(modelId: string): boolean | undefined {
+    return this.currentModel === null ? undefined : this.currentModel === modelId;
+  }
+
   async getAvailableModes(): Promise<AgentMode[]> {
     return [...this.availableModes];
   }
 
   async getCurrentMode(): Promise<string | null> {
     return this.currentMode;
+  }
+
+  matchesObservedMode(modeId: string | null): boolean {
+    return this.currentMode === modeId;
   }
 
   get controls(): AgentOptionControl[] {
@@ -3626,6 +3640,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       if (
         this.closed ||
         this.historyRuntimeReleased ||
+        this.releasingHistoryChild === child ||
         this.retiringForInterrupt ||
         this.child !== child
       ) {

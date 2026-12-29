@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyStreamEvent,
   createUserMessage,
+  findSubmittedUserMessage,
   handoffCreatedAgentUserMessageToStream,
   hydrateStreamState,
   finalizeActiveThoughts,
@@ -3261,4 +3262,20 @@ describe("batched tool-call history hydration", () => {
     expect((first[0] as AgentToolCallItem).payload.data.status).toBe("running");
     expect(live[1]).toBe(first[1]);
   });
+});
+
+it("locates a submitted message by identity across both timeline lanes", () => {
+  const first = createUserMessage({
+    clientMessageId: "first",
+    text: "same text",
+    timestamp: new Date(0),
+  });
+  const second = createUserMessage({
+    clientMessageId: "second",
+    text: "same text",
+    timestamp: new Date(1),
+  });
+  expect(findSubmittedUserMessage([first], [second], "second")).toBe(second);
+  expect(findSubmittedUserMessage([first], [second], "first")).toBe(first);
+  expect(findSubmittedUserMessage([first], [second], "absent")).toBeUndefined();
 });

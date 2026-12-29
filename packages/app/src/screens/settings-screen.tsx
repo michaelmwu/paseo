@@ -156,7 +156,6 @@ import {
   useEnableBuiltInDaemonOption,
 } from "@/desktop/hooks/use-enable-built-in-daemon-option";
 import {
-  buildClientHostSettingsRoute,
   buildPluginsRoute,
   buildSettingsHostSectionRoute,
   buildSettingsSectionRoute,
@@ -244,6 +243,7 @@ interface HostSectionItem {
 }
 
 const HOST_SECTION_ITEMS: HostSectionItem[] = [
+  { id: "overview", labelKey: "settings.hostSections.overview", icon: Info },
   { id: "providers", labelKey: "settings.hostSections.providers", icon: Boxes },
   { id: "agent-profiles", labelKey: "settings.hostSections.agentProfiles", icon: Layers },
   { id: "tools", labelKey: "settings.hostSections.tools", icon: Sparkles },
@@ -273,6 +273,7 @@ function hostSectionOf(view: SettingsView): HostSectionSlug | null {
 
 function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>): ReactNode {
   switch (view.section) {
+    case "overview":
     case "providers":
     case "projects":
     case "agent-profiles":
@@ -1241,12 +1242,7 @@ function SettingsSidebar({
     () => [{ flex: 1 }, isDesktop ? { paddingTop: insets.top } : null],
     [insets.top, isDesktop],
   );
-  let selectedSectionId: SettingsSectionSlug | null = null;
-  if (view.kind === "section") {
-    selectedSectionId = view.section;
-  } else if (view.kind === "clientHost") {
-    selectedSectionId = "hosts";
-  }
+  const selectedSectionId = view.kind === "section" ? view.section : null;
   const selectedHostSection = hostSectionOf(view);
 
   const sidebarBody = (
@@ -1480,11 +1476,12 @@ function SettingsDetailPane({
   /** A section with item pages lays itself out; `content` covers every other page. */
   listAndItem: React.ReactNode;
 }) {
-  const pageTitle = !isCompactLayout && view.kind === "clientHost" ? undefined : detailTitle;
+  const isOverview = view.kind === "host" && view.section === "overview";
+  const pageTitle = !isCompactLayout && isOverview ? undefined : detailTitle;
 
   const page = listAndItem ?? (
     <PageLayout
-      // A client host page draws its own title on desktop, naming the list it came from.
+      // Overview uses the host name as its desktop title.
       title={pageTitle}
       onBack={isCompactLayout ? onBack : undefined}
       actions={detailActions}
@@ -1600,7 +1597,7 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
   const handleHostAdded = useCallback(
     (serverId: string) => {
       selectSettingsHost(serverId);
-      const target = buildClientHostSettingsRoute(serverId);
+      const target = buildSettingsHostSectionRoute(serverId, "overview");
       if (isCompactLayout) {
         router.push(target);
       } else {
@@ -1659,13 +1656,9 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
 
   const handleBackFromDetail = useCallback(() => {
     confirmLeave(() => {
-      if (view.kind === "clientHost" && !isCompactLayout) {
-        router.replace(buildSettingsSectionRoute("hosts"));
-        return;
-      }
       returnFromSettings(view);
     });
-  }, [confirmLeave, isCompactLayout, router, view]);
+  }, [confirmLeave, view]);
 
   // A provider removed from its row may be the one whose page is open beside the list. Both are
   // stable, so each reads the view of its own moment: the answer arrives late, and the leave waits
@@ -1716,9 +1709,13 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
     [activeHostServerId, confirmLeave, handleAddHost, handleBackFromDetail, navigateRoute, view],
   );
 
+  const handleBackToHosts = useCallback(() => {
+    handleSelectSection("hosts");
+  }, [handleSelectSection]);
+
   const handleSelectClientHost = useCallback(
     (serverId: string) => {
-      const target = buildClientHostSettingsRoute(serverId);
+      const target = buildSettingsHostSectionRoute(serverId, "overview");
       confirmLeave(() => navigateRoute(target));
     },
     [confirmLeave, navigateRoute],
@@ -1797,9 +1794,6 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
       const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === view.section);
       return item ? t(item.labelKey) : undefined;
     }
-    if (view.kind === "clientHost") {
-      return t("settings.sections.hosts");
-    }
     if (view.kind === "project") {
       return t("settings.projects");
     }
@@ -1825,11 +1819,12 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
   );
 
   const content: ReactNode = (() => {
-    if (view.kind === "clientHost") {
+    if (view.kind === "host" && view.section === "overview") {
       return (
         <ClientHostDetailPage
+          key={view.serverId}
           serverId={view.serverId}
-          onBack={handleBackFromDetail}
+          onBackToHosts={handleBackToHosts}
           onAddHost={handleAddHost}
           onHostRemoved={handleHostRemoved}
         />
