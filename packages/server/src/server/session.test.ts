@@ -1,3 +1,4 @@
+import type { WorkspaceLaunchContext, WorkspaceLaunchService } from "./workspace-launch-manager.js";
 import { createFixedRelayControl } from "./test-utils/relay-control.js";
 import { createTerminalManager } from "../terminal/terminal-manager.js";
 import {
@@ -369,6 +370,7 @@ interface SessionForTestBaseOptions {
   };
   workspaceRegistry?: { get: ReturnType<typeof vi.fn> };
   projectRegistry?: Partial<SessionOptions["projectRegistry"]>;
+  workspaceLaunchManager?: SessionOptions["workspaceLaunchManager"];
   terminalManager?: SessionOptions["terminalManager"];
   scriptRuntimeStore?: SessionOptions["scriptRuntimeStore"];
   getDaemonTcpPort?: () => number | null;
@@ -543,7 +545,11 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     liveHeartbeats: asLiveHeartbeats(),
     checkoutDiffManager: asCheckoutDiffManager(checkoutDiffManager),
     github: asGitHubService(github),
-    workspaceGitService: asWorkspaceGitService(workspaceGitService),
+    workspaceLaunchManager: options.workspaceLaunchManager,
+    workspaceGitService: asWorkspaceGitService({
+      peekSnapshot: () => null,
+      ...workspaceGitService,
+    }),
     daemonConfigStore: asDaemonConfigStore({
       readServicePorts: async () => undefined,
       get: vi.fn(() => ({
@@ -5541,6 +5547,171 @@ describe("session workspace script handling", () => {
         scriptName: "api",
         terminalId: "terminal-1",
         error: null,
+      },
+    });
+  });
+});
+
+describe("session workspace launch handling", () => {
+  test("blocks fork workspace launches until setup clears the automation block", async () => {
+    const messages: unknown[] = [];
+    const workspaceId = "fork-workspace";
+    const untrustedSource = {
+      kind: "change_request",
+      forge: "github",
+      number: 42,
+      headRepository: "contributor/project",
+    } as const;
+    const project = createPersistedProjectRecord({
+      projectId: "project-1",
+      rootPath: "/tmp/project",
+      kind: "git",
+      displayName: "project",
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    });
+    const trustedWorkspace = createPersistedWorkspaceRecord({
+      workspaceId,
+      projectId: project.projectId,
+      cwd: "/tmp/fork-workspace",
+      kind: "worktree",
+      displayName: "fork",
+      branch: "fork",
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    });
+    let workspace: typeof trustedWorkspace = { ...trustedWorkspace, untrustedSource };
+    const getWorkspace = vi.fn(async () => workspace);
+    const launch = {
+      launchName: "dev",
+      lifecycle: "running" as const,
+      active: true,
+      portBase: 41000,
+      portEnd: 41099,
+      portCount: 100,
+      composeProjectName: "paseo-test",
+      endpoints: [],
+      exitCode: null,
+      terminalId: "launch-terminal",
+    };
+    const starts: Array<{ context: WorkspaceLaunchContext; launchName: string }> = [];
+    const workspaceLaunchManager: WorkspaceLaunchService = {
+      buildSnapshot: async () => [],
+      async start(context, launchName) {
+        starts.push({ context, launchName });
+        return launch;
+      },
+      async stop() {
+        return launch;
+      },
+      runWorkspaceOperation: (_workspaceId, operation) => operation(),
+      async disposeWorkspace() {},
+    };
+    const session = createSessionForTest({
+      messages,
+      workspaceRegistry: { get: getWorkspace },
+      projectRegistry: { get: vi.fn(async () => project) },
+      workspaceLaunchManager,
+    });
+    const context = {
+      workspaceId,
+      workspaceDirectory: "/tmp/fork-workspace",
+      projectConfigDirectory: "/tmp/project",
+      projectSlug: "project-a33e35d3",
+      branchName: "fork",
+    };
+    const request = {
+      type: "workspace.launch.start.request" as const,
+      requestId: "start-launch",
+      workspaceId,
+      launchName: "dev",
+    };
+
+    await session.handleMessage(request);
+    expect(starts).toEqual([]);
+    expect(messages).toContainEqual({
+      type: "workspace.launch.start.response",
+      payload: {
+        requestId: "start-launch",
+        workspaceId,
+        launchName: "dev",
+        launch: null,
+        error: "Scripts are blocked for PR #42 from contributor/project. Run setup to allow them.",
+      },
+    });
+
+    workspace = trustedWorkspace;
+    await session.handleMessage(request);
+    expect(starts).toEqual([{ context, launchName: "dev" }]);
+    expect(messages.at(-1)).toEqual({
+      type: "workspace.launch.start.response",
+      payload: { requestId: "start-launch", workspaceId, launchName: "dev", launch, error: null },
+    });
+  });
+
+  test("rejects archived workspaces before starting a launch", async () => {
+    const messages: SessionOutboundMessage[] = [];
+    const projectRegistry = { get: vi.fn() };
+    const launch = {
+      launchName: "dev",
+      lifecycle: "running" as const,
+      active: true,
+      portBase: 41000,
+      portEnd: 41099,
+      portCount: 100,
+      composeProjectName: "paseo-test",
+      endpoints: [],
+      exitCode: null,
+      terminalId: "launch-terminal",
+    };
+    const start = vi.fn(async () => launch);
+    const workspaceLaunchManager: WorkspaceLaunchService = {
+      buildSnapshot: async () => [],
+      start,
+      async stop() {
+        return launch;
+      },
+      runWorkspaceOperation: (_workspaceId, operation) => operation(),
+      async disposeWorkspace() {},
+    };
+    const session = createSessionForTest({
+      messages,
+      workspaceRegistry: {
+        get: vi.fn().mockResolvedValue(
+          createPersistedWorkspaceRecord({
+            workspaceId: "archived-workspace",
+            projectId: "project-1",
+            cwd: "/tmp/archived-workspace",
+            kind: "worktree",
+            displayName: "archived-workspace",
+            branch: "archived-workspace",
+            createdAt: "2026-09-01T00:00:00.000Z",
+            updatedAt: "2026-09-01T00:00:00.000Z",
+            archivedAt: "2026-09-01T00:00:00.000Z",
+          }),
+        ),
+      },
+      projectRegistry,
+      workspaceLaunchManager,
+    });
+
+    await session.handleMessage({
+      type: "workspace.launch.start.request",
+      requestId: "start-archived-launch",
+      workspaceId: "archived-workspace",
+      launchName: "dev",
+    });
+
+    expect(start).not.toHaveBeenCalled();
+    expect(projectRegistry.get).not.toHaveBeenCalled();
+    expect(messages).toContainEqual({
+      type: "workspace.launch.start.response",
+      payload: {
+        requestId: "start-archived-launch",
+        workspaceId: "archived-workspace",
+        launchName: "dev",
+        launch: null,
+        error: "Workspace not found: archived-workspace",
       },
     });
   });
