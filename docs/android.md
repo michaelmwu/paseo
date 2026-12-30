@@ -46,6 +46,25 @@ and the [chat after returning](android-508/resumed.png). This fixture uses an is
 daemon and a fake agent over a direct ADB connection. Test cellular handoff and relay
 recovery separately on a physical phone.
 
+### Cached workspace navigation
+
+Paseo 508 can keep three recent workspace screens mounted while the process
+is alive. After process death the app uses the saved host directory and local
+layout to open a known chat while the host reconnects. A sidebar tap during
+directory restore can start navigation. Once the directory is available,
+missing workspaces are rejected.
+
+The 508 replica cache has a 96 MiB payload budget. Under pressure it drops
+disposable sync data, then chat histories with their cursors, before evicting
+whole hosts. A saved workspace can therefore open without its transcript.
+New messages and uncached history still require a connection.
+
+To test, visit two chats in different workspaces, disconnect the test host,
+force-stop the app, reopen it and select the other workspace in the sidebar.
+Check the workspace name and saved messages. Add a message from a second
+client and restore connectivity. Verify the new message appears once without
+switching workspaces again.
+
 ### Reliability checks
 
 Use the [loopback lab](mobile-testing.md#reproducing-unreliable-android-connections)

@@ -10,6 +10,22 @@ const VALID_ROUTE = {
 } as const;
 
 describe("resolveAgentRoute", () => {
+  it.each(["offline", "connecting", "online"] as const)(
+    "uses a locally known workspace before the %s host refreshes",
+    (connectionStatus) => {
+      const input = {
+        ...VALID_ROUTE,
+        cachedWorkspaceId: "workspace-1",
+        hasHydratedWorkspaces: false,
+        hasCachedWorkspace: true,
+        connectionStatus,
+        lookup: { kind: "idle" as const },
+      };
+      expect(resolveAgentRoute(input)).toEqual({ kind: "resolved", workspaceId: "workspace-1" });
+      expect(resolveAgentRoute({ ...input, hasHydratedLayout: false }).kind).not.toBe("resolved");
+      expect(resolveAgentRoute({ ...input, hasCachedWorkspace: false }).kind).not.toBe("resolved");
+    },
+  );
   it("opens a cached workspace without waiting for its host", () => {
     expect(
       resolveAgentRoute({

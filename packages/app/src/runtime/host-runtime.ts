@@ -2496,6 +2496,7 @@ export class HostRuntimeStore {
     this.storage = input?.storage ?? startupAsyncStorage;
     this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore(), {
       appVersion: input?.appVersion ?? resolveAppVersion() ?? "",
+      ...(is508Android ? { maxBytes: 96 * 1024 * 1024, preferDirectories: true } : {}),
     });
     this.deps =
       input?.deps ??

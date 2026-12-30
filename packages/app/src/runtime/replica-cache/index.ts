@@ -233,6 +233,7 @@ interface StoredTimeline {
 }
 
 interface ReplicaCacheOptions {
+  preferDirectories?: boolean;
   maxBytes?: number;
   clearLegacyCache?: () => Promise<void>;
   appVersion?: string | null;
@@ -1335,6 +1336,7 @@ export class ReplicaCache {
   // Hosts whose stored directory was evicted. Only a baseline stores their directory again.
   private readonly invalidatedHosts = new Set<string>();
   private readonly maxBytes: number;
+  private readonly preferDirectories: boolean;
   private readonly appVersion: string;
   private readonly syncResources: ReadonlyMap<string, SyncPersistenceResourceSpec>;
   private totalBytes = 0;
@@ -1349,6 +1351,7 @@ export class ReplicaCache {
     private readonly rowStore: ReplicaRowStore,
     options: ReplicaCacheOptions = {},
   ) {
+    this.preferDirectories = options.preferDirectories === true;
     this.maxBytes = Math.max(options.maxBytes ?? MAX_CACHE_BYTES, 0);
     this.clearLegacyCache = options.clearLegacyCache ?? clearLegacyReplicaCache;
     this.appVersion = options.appVersion ?? "";
@@ -2171,6 +2174,8 @@ export class ReplicaCache {
       const rows = this.storedRows.get(row.serverId) ?? new Map<string, ReplicaRowSize>();
       const previous = rows.get(rowKey(row));
       const size = rowSize(row);
+      // Keep rewritten chat rows at the recent end within this host.
+      if (row.kind === "timeline") rows.delete(rowKey(row));
       rows.set(rowKey(row), size);
       this.storedRows.set(row.serverId, rows);
       this.adjustHostBytes(row.serverId, size.bytes - (previous?.bytes ?? 0));
@@ -2250,19 +2255,20 @@ export class ReplicaCache {
     }
   }
 
-  private collectProjectedSyncRows(
+  private collectProjectedRows(
+    kind: "timeline" | "sync",
     writeOrder: readonly string[],
     projectedRows: Map<string, Map<string, ReplicaRowSize>>,
   ): ReplicaRowSize[] {
-    const allSyncRows: ReplicaRowSize[] = [];
+    const candidates: ReplicaRowSize[] = [];
     for (const serverId of writeOrder) {
       const rows = projectedRows.get(serverId) ?? this.storedRows.get(serverId);
       if (!rows) continue;
       for (const row of rows.values()) {
-        if (row.kind === "sync") allSyncRows.push(row);
+        if (row.kind === kind) candidates.push(row);
       }
     }
-    return allSyncRows;
+    return candidates;
   }
 
   private async fitChangesToBudget(
@@ -2289,8 +2295,11 @@ export class ReplicaCache {
       projectedRows.set(serverId, new Map(this.storedRows.get(serverId)));
     }
     for (const key of changes.deletes) projectedRows.get(key.serverId)?.delete(rowKey(key));
-    for (const row of changes.upserts)
-      projectedRows.get(row.serverId)?.set(rowKey(row), rowSize(row));
+    for (const row of changes.upserts) {
+      const rows = projectedRows.get(row.serverId);
+      if (row.kind === "timeline") rows?.delete(rowKey(row));
+      rows?.set(rowKey(row), rowSize(row));
+    }
     for (const [serverId, rows] of projectedRows)
       projectedBytes.set(serverId, sumBytes(rows.values()));
 
@@ -2301,13 +2310,13 @@ export class ReplicaCache {
 
     const compareSyncEviction = this.buildSyncEvictionComparator(writeOrder);
     let projectedTotal = [...projectedBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
-    const evictSyncRow = (victim: ReplicaRowSize): void => {
+    const evictRow = (victim: ReplicaRowSize): void => {
       const pKey = pendingRowKey(victim);
       const rKey = rowKey(victim);
       projectedRows.get(victim.serverId)?.delete(rKey);
       upsertsByKey.delete(pKey);
       if (this.storedRows.get(victim.serverId)?.has(rKey)) {
-        deletesByKey.set(pKey, { serverId: victim.serverId, kind: "sync", id: victim.id });
+        deletesByKey.set(pKey, { serverId: victim.serverId, kind: victim.kind, id: victim.id });
       }
       projectedBytes.set(
         victim.serverId,
@@ -2320,19 +2329,22 @@ export class ReplicaCache {
       syncUpsertServerIds,
       projectedRows,
       compareSyncEviction,
-      evictSyncRow,
+      evictSyncRow: evictRow,
     });
 
-    // Drop disposable `"sync"` rows before the whole-host eviction loop ever touches
-    // directory, timeline, or accounts rows.
-    if (projectedTotal > this.maxBytes) {
-      const allSyncRows = this.collectProjectedSyncRows(writeOrder, projectedRows);
-      allSyncRows.sort(compareSyncEviction);
-      for (const victim of allSyncRows) {
+    const trimRows = (kind: "sync" | "timeline"): void => {
+      if (projectedTotal <= this.maxBytes) return;
+      const candidates = this.collectProjectedRows(kind, writeOrder, projectedRows);
+      if (kind === "sync") candidates.sort(compareSyncEviction);
+      for (const victim of candidates) {
         if (projectedTotal <= this.maxBytes) break;
-        evictSyncRow(victim);
+        evictRow(victim);
       }
-    }
+    };
+    trimRows("sync");
+    // A transcript and its cursor live together in one row. Discarding that
+    // row preserves the directory checkpoint and offline navigation.
+    if (this.preferDirectories) trimRows("timeline");
 
     const evicted = new Set<string>();
     while (projectedTotal > this.maxBytes) {

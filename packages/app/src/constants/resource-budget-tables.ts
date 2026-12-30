@@ -29,6 +29,11 @@ const WEB_RESOURCE_BUDGETS: PlatformResourceBudgets = {
 };
 
 /** Native phones use mobile memory budgets; web and Electron use desktop budgets. */
-export function resolveResourceBudgets(input: { isNative: boolean }): PlatformResourceBudgets {
+export function resolveResourceBudgets(input: {
+  isNative: boolean;
+  is508Android?: boolean;
+}): PlatformResourceBudgets {
+  if (input.isNative && input.is508Android)
+    return { ...MOBILE_RESOURCE_BUDGETS, workspaceDeckRetentionLimit: 3 };
   return input.isNative ? MOBILE_RESOURCE_BUDGETS : WEB_RESOURCE_BUDGETS;
 }

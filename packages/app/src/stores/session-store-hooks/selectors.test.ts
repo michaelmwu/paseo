@@ -6,6 +6,7 @@ import {
   composeWorkspaceStructure,
   createWorkspaceStructureSelector,
   selectHasWorkspaces,
+  selectCanOpenWorkspace,
   selectHydratedWorkspaceServerIds,
   selectWorkspaceDirectoryServerIds,
   selectProjectOrder,
@@ -157,6 +158,22 @@ afterEach(() => {
 });
 
 describe("workspace replica authority", () => {
+  it("allows a tap during restoration but respects a missing host or a confirmed deletion", () => {
+    const canOpen = () =>
+      selectCanOpenWorkspace(useSessionStore.getState(), SERVER_ID, "workspace-1");
+    expect(canOpen()).toBe(false);
+    const store = useSessionStore.getState();
+    store.initializeSession(SERVER_ID, null);
+    expect(canOpen()).toBe(true);
+    store.setHasHydratedWorkspaces(SERVER_ID, true);
+    expect(canOpen()).toBe(false);
+    store.setWorkspaces(
+      SERVER_ID,
+      new Map([["workspace-1", createWorkspace({ id: "workspace-1" })]]),
+    );
+    expect(canOpen()).toBe(true);
+  });
+
   it("publishes a restored directory while keeping remote hydration false", () => {
     const cachedWorkspace = createWorkspace({ id: "cached-workspace" });
     const store = useSessionStore.getState();

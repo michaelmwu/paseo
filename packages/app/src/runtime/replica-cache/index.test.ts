@@ -314,6 +314,33 @@ async function cacheMultiByteTimelineAfterOtherHost(
   await cache.flush();
 }
 
+it("keeps a host directory and checkpoint when an older chat must make room for a new one", async () => {
+  const storage = new MemoryStorage();
+  const seed = createCache(storage);
+  const saved = directory();
+  commitDirectory(seed, SERVER_ID, saved);
+  seed.commitTimeline(SERVER_ID, "agent-1", timeline("old"));
+  await seed.flush();
+  const maxBytes = [...storage.rows.values()].reduce(
+    (sum, row) => sum + replicaPayloadBytes(row.payload),
+    0,
+  );
+  const writer = new ReplicaCache(storage, {
+    ...noLegacyCleanup,
+    maxBytes,
+    preferDirectories: true,
+  });
+  writer.setHosts([SERVER_ID]);
+  writer.commitTimeline(SERVER_ID, "agent-2", { ...timeline("new"), agentId: "agent-2" });
+  await writer.flush();
+  const reader = createCache(storage);
+  const restored = await reader.readDirectory(SERVER_ID);
+  expect([...restored.workspaces.keys()]).toEqual([...saved.workspaces.keys()]);
+  expect(restored.checkpoint).toEqual(saved.checkpoint);
+  expect(await reader.readTimeline(SERVER_ID, "agent-1")).toBeUndefined();
+  expect((await reader.readTimeline(SERVER_ID, "agent-2"))?.items).toEqual([timelineItem("new")]);
+});
+
 it("keeps the unsettled turn with the cached messages", async () => {
   const storage = new MemoryStorage();
   const writer = createCache(storage);
