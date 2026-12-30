@@ -1,7 +1,13 @@
 import { memo, useCallback, useMemo, useSyncExternalStore, type MutableRefObject } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { View, Animated } from "react-native";
+import { useState, useLayoutEffect } from "react";
+import { isNative } from "@/constants/platform";
+import {
+  useProjectJumpHighlight,
+  useSidebarRevealRequest,
+} from "@/components/sidebar/sidebar-list-scroll";
 import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import Plus from "lucide-react-native/icons/plus";
@@ -145,6 +151,24 @@ function SectionMoreLink({
   );
 }
 
+export const WorkspacesBar = memo(function WorkspacesBar({
+  section,
+  callbacks,
+}: {
+  section: SidebarSection;
+  callbacks: SidebarSectionCallbacks;
+}) {
+  const resolved = useResolvedSectionRows(section.rows);
+  return section.header ? (
+    <SidebarHeader
+      header={section.header}
+      peek={resolved.leading !== null}
+      onToggleFold={callbacks.onToggleFold}
+      onBeforeCreateNavigate={callbacks.onBeforeCreateNavigate}
+    />
+  ) : null;
+});
+
 function TopLevelSectionView({
   section,
   callbacks,
@@ -236,6 +260,50 @@ function TopLevelSectionView({
   return inner;
 }
 
+function ProjectJumpHighlight({ projectKey }: { projectKey: string }) {
+  const { jump, store } = useProjectJumpHighlight(projectKey);
+  const [opacity] = useState(() => new Animated.Value(1));
+  useLayoutEffect(() => {
+    if (!jump || !store) return;
+    opacity.setValue(1);
+    const fade = Animated.timing(opacity, {
+      toValue: 0,
+      delay: 1500,
+      duration: 350,
+      useNativeDriver: isNative,
+      isInteraction: false,
+    });
+    fade.start(({ finished }) => {
+      if (finished && store.getState().highlightedProject === jump)
+        store.setState({ highlightedProject: null });
+    });
+    return () => fade.stop();
+  }, [jump, opacity, store]);
+  return jump ? (
+    <Animated.View
+      pointerEvents="none"
+      testID="sidebar-project-jump-highlight"
+      style={[jumpStyles.projectFlash, { opacity }]}
+    >
+      <View style={jumpStyles.projectFlashFill} />
+    </Animated.View>
+  ) : null;
+}
+
+const jumpStyles = StyleSheet.create((theme) => ({
+  projectFlash: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: theme.borderRadius.lg,
+    overflow: "hidden",
+    borderLeftWidth: 3,
+    borderLeftColor: theme.colors.accent,
+  },
+  projectFlashFill: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: theme.colors.accent,
+    opacity: 0.17,
+  },
+}));
 function GroupSectionView({
   section,
   callbacks,
@@ -329,6 +397,9 @@ function GroupSectionView({
       style={sidebarGroupStyles.block}
       testID={section.testID}
     >
+      {section.header?.menu ? (
+        <ProjectJumpHighlight projectKey={section.header.menu.viewKey} />
+      ) : null}
       {section.header ? (
         <SidebarHeader
           header={section.header}
@@ -409,8 +480,13 @@ function WindowedRows({
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
 }) {
   const heights = useSidebarItemHeights();
+  const request = useSidebarRevealRequest();
   return items.map((row) => (
-    <ViewportWindowCell key={row.key} estimatedHeight={heights.row}>
+    <ViewportWindowCell
+      key={row.key}
+      retained={request?.key === `workspace:${row.key}`}
+      estimatedHeight={heights.row}
+    >
       <SidebarWorkspaceRow row={row} onToggleWorkspacePin={onToggleWorkspacePin} />
     </ViewportWindowCell>
   ));
@@ -425,8 +501,22 @@ function WindowedSections({
   callbacks: SidebarSectionCallbacks;
 }) {
   const heights = useSidebarItemHeights();
+  const request = useSidebarRevealRequest();
+  const destination = request?.jump;
+  function containsTarget(section: SidebarSection) {
+    if (!destination) return false;
+    if (destination.kind === "project") return section.orderKey === request?.projectKey;
+    const rows = resolveSidebarGroupVisibility(section.rows, destination.key);
+    return (
+      rows.leading?.key === destination.key || rows.items.some((row) => row.key === destination.key)
+    );
+  }
   return items.map((section) => (
-    <ViewportWindowCell key={section.key} estimatedHeight={estimateGroupHeight(section, heights)}>
+    <ViewportWindowCell
+      key={section.key}
+      retained={containsTarget(section)}
+      estimatedHeight={estimateGroupHeight(section, heights)}
+    >
       <SidebarSectionView section={section} callbacks={callbacks} />
     </ViewportWindowCell>
   ));
@@ -469,6 +559,7 @@ function DraggableRowsBlock({
 
   return (
     <SidebarDragSequence
+      kind="workspace"
       items={items}
       keyExtractor={rowKeyExtractor}
       estimateItemHeight={estimateRowHeight}
@@ -515,6 +606,7 @@ function DraggableSectionsBlock({
 
   return (
     <SidebarDragSequence
+      kind="project"
       items={items}
       keyExtractor={sectionKeyExtractor}
       estimateItemHeight={estimateSectionHeight}

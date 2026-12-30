@@ -1,6 +1,6 @@
 {
   "name": "@getpaseo/client",
-  "version": "0.23.1",
+  "version": "0.23.2-nightly.20261229.2",
   "description": "Paseo client SDK package",
   "license": "Apache-2.0",
   "repository": {
@@ -39,6 +39,10 @@
       "types": "./dist/node/index.d.ts",
       "default": "./dist/node/index.js"
     },
+    "./node/network-tunnel": {
+      "types": "./dist/node/network-tunnel.d.ts",
+      "default": "./dist/node/network-tunnel.js"
+    },
     "./node/lean": {
       "types": "./dist/node/lean.d.ts",
       "default": "./dist/node/lean.js"
@@ -67,8 +71,8 @@
     "measure:diff-materialization": "tsx scripts/measure-diff-materialization.ts"
   },
   "dependencies": {
-    "@getpaseo/protocol": "0.23.1",
-    "@getpaseo/relay": "0.23.1",
+    "@getpaseo/protocol": "0.23.2-nightly.20261229.2",
+    "@getpaseo/relay": "0.23.2-nightly.20261229.2",
     "@noble/curves": "2.4.0",
     "ws": "8.23.2",
     "zod": "4.6.7"

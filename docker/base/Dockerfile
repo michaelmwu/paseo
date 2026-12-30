@@ -20,8 +20,24 @@ RUN set -eux; \
     npm ci
 
 RUN set -eux; \
+    export NODE_OPTIONS=--max-old-space-size=4096; \
     npm run build:server; \
     npm run build:daemon-web-ui
+
+# Export the distribution's npm archives from the same compiled workspaces.
+# Their prepack scripts would rebuild the outputs already produced above.
+FROM build AS source-pack
+
+RUN set -eux; \
+    mkdir -p /tmp/paseo-packs; \
+    npm pack --ignore-scripts --pack-destination /tmp/paseo-packs \
+      --workspace=@getpaseo/highlight \
+      --workspace=@getpaseo/relay \
+      --workspace=@getpaseo/protocol \
+      --workspace=@getpaseo/client \
+      --workspace=@getpaseo/plugin \
+      --workspace=@getpaseo/server \
+      --workspace=@getpaseo/cli
 
 # Assemble the daemon's runtime closure on the target platform, from the root
 # package-lock.json, root overrides and root patches/, the way the Nix package does.

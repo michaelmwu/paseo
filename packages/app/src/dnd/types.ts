@@ -201,6 +201,7 @@ export interface SortableListProps<T, K extends keyof DragPayloadMap = keyof Dra
    * offscreen rows defer mounting `SortableTransformHost` and drag handlers until the cell mounts.
    */
   renderCell?: (info: SortableListCellInfo<T>) => ReactElement;
+  retainedIndex?: number;
   /** Optional typed payload factory for items that can also drop onto external `<DropZone>`s or sibling lists. */
   getItemPayload?: (item: T, index: number) => DragPayload;
   /** Optional cross-container drop target configuration for external payloads dropped into this list. */
