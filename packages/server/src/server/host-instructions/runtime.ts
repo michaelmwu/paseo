@@ -16,7 +16,7 @@ import {
   waitForAgentRunStartWithTimeout,
 } from "../agent/agent-prompt.js";
 import { fingerprintRequest, type MessageReceipts } from "../message-receipts/index.js";
-import type { AgentStorage } from "../agent/agent-storage.js";
+import type { AgentQueryPosition, AgentStorage } from "../agent/agent-storage.js";
 import { createConnectionOfferV2, encodeOfferToFragmentUrl } from "../connection-offer.js";
 import { loadOrCreateDaemonKeyPair } from "../daemon-keypair.js";
 import { isStoredAgentProviderAvailable } from "../persistence-hooks.js";
@@ -864,32 +864,45 @@ export class HostInstructionsRuntime {
         workspace,
       ]),
     );
-    const candidates: ConversationTarget[] = [];
-    const agents = agentId
-      ? [await this.options.agentStorage.get(agentId)]
-      : (await this.options.agentStorage.listAll()).toSorted((left, right) => {
-          if (left.id === right.id) return 0;
-          return left.id < right.id ? -1 : 1;
-        });
     const providers = this.options.agentManager.getRegisteredProviderIds();
-    for (const agent of agents) {
-      if (!agent || (afterAgentId && agent.id <= afterAgentId)) continue;
-      if (!agent.workspaceId || agent.internal || agent.archivedAt || agent.background) continue;
-      if (
-        !this.options.agentManager.getAgent(agent.id) &&
-        !isStoredAgentProviderAvailable(agent, providers)
-      )
-        continue;
-      const workspace = workspaces.get(agent.workspaceId);
-      if (!workspace || workspace.background) continue;
-      candidates.push({
-        agentId: agent.id,
-        workspaceId: workspace.workspaceId,
-        workspaceName: (workspace.title ?? workspace.displayName).slice(0, 1024),
-        title: agent.title?.slice(0, 1024),
+    const storage = this.options.agentStorage;
+    await storage.flush();
+    const eligible: ConversationTarget[] = [];
+    let after: AgentQueryPosition | undefined = afterAgentId
+      ? { values: [], id: afterAgentId }
+      : undefined;
+    do {
+      const batch = agentId
+        ? null
+        : await storage.queryRows({
+            order: { kind: "id" },
+            filter: { archived: "exclude", excludeBackgroundAgents: true },
+            after,
+            limit: 201,
+          });
+      const agents = agentId ? [await storage.get(agentId)] : (batch?.rows ?? []);
+      const candidates = agents.flatMap((agent): ConversationTarget[] => {
+        if (!agent || (afterAgentId && agent.id <= afterAgentId)) return [];
+        if (!agent.workspaceId || agent.internal || agent.archivedAt || agent.background) return [];
+        if (
+          !this.options.agentManager.getAgent(agent.id) &&
+          !isStoredAgentProviderAvailable(agent, providers)
+        )
+          return [];
+        const workspace = workspaces.get(agent.workspaceId);
+        if (!workspace || workspace.background) return [];
+        return [
+          {
+            agentId: agent.id,
+            workspaceId: workspace.workspaceId,
+            workspaceName: (workspace.title ?? workspace.displayName).slice(0, 1024),
+            title: agent.title?.slice(0, 1024),
+          },
+        ];
       });
-    }
-    const eligible = await this.inbox.discover(principal, candidates);
+      eligible.push(...(await this.inbox.discover(principal, candidates)));
+      after = batch?.endPosition ?? undefined;
+    } while (after && eligible.length <= 200);
     return paginateTargets(eligible);
   }
 

@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
 import { AgentManager, type ManagedAgent } from "../agent/agent-manager.js";
-import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
+import {
+  TestAgentStorage as AgentStorage,
+  readAllTestAgentRecords,
+} from "../test-utils/agent-storage.js";
 import { createRestartRecovery } from "../agent/restart-recovery/index.js";
 import { ACPAgentSession } from "../agent/providers/acp-agent.js";
 import { OmpAgentClient } from "../agent/providers/omp/agent.js";
@@ -3743,7 +3746,7 @@ describe("ScheduleService", () => {
       agentId: expect.any(String),
       error: expect.stringContaining("start turn exploded"),
     });
-    const storedAgents = await agentStorage.listAll();
+    const storedAgents = await readAllTestAgentRecords(agentStorage);
     expect(storedAgents).toHaveLength(1);
     expect(inspected.runs[0]?.agentId).toBe(storedAgents[0]?.id);
     expect(storedAgents[0]).toMatchObject({
