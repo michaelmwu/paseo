@@ -34,6 +34,8 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
+  useLayoutEffect,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -45,6 +47,7 @@ import { AppearanceProvider, useContributedThemes } from "@/appearance/provider"
 import { resolveWindowChromeAppearance } from "@/appearance/theme-catalog";
 import { CommandCenter } from "@/command-center/command-center";
 import { WorkspaceSwitcherHud } from "@/workspace-switcher";
+import { useSidebarJump } from "@/components/sidebar/sidebar-jump";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
@@ -105,6 +108,7 @@ import { registerWorkspaceRouteNavigationRef } from "@/navigation/workspace-rout
 import {
   RouteLocationProvider,
   useAppChromeRouteSlice,
+  useActiveWorkspaceSelection,
   useIsSettingsRootRoute,
   useIsSettingsRoute,
   useIsWorkspaceRoute,
@@ -566,6 +570,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <UpdateCalloutSource />
         <LegacyAgentSkillsMigration />
         <WorktreeSetupCalloutSource />
+        <WorkspaceSidebarJumpObserver />
         <CommandCenterRootActions />
         <CommandCenterWorkspaceActions />
         <PluginCommandCenterActions />
@@ -573,7 +578,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
         <WorkspaceArchiveUndoShortcutHost />
-        <CommandCenter />
+        <CommandCenter canRevealProjects={chromeEnabled && !isSettingsRoute} />
         <WorkspaceSwitcherHud />
         <AddProjectFlowHost />
         <HostChooserModal />
@@ -856,6 +861,19 @@ function WorkspaceRouteNavigationBridge() {
 
 function SettingsRouteEntryBridge() {
   useSettingsRouteEntry();
+  return null;
+}
+
+function WorkspaceSidebarJumpObserver(): null {
+  const active = useActiveWorkspaceSelection();
+  const key = active ? `${active.serverId}:${active.workspaceId}` : null;
+  // Reloading or returning from Settings should preserve the sidebar scroll position.
+  const previous = useRef(key);
+  useLayoutEffect(() => {
+    if (!key || key === previous.current) return;
+    previous.current = key;
+    useSidebarJump.setState({ pending: { kind: "workspace", key } });
+  }, [key]);
   return null;
 }
 
