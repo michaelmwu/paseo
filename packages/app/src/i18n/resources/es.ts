@@ -4,6 +4,10 @@ import { pluginSettings } from "./plugin-settings";
 
 export const es: TranslationResources = {
   schedules: {
+    searchPlaceholder: "Buscar en las programaciones",
+    searchEmpty: "Ninguna programación coincide con tu búsqueda",
+    clearSearch: "Borrar búsqueda",
+    clearSearchLabel: "Borrar búsqueda de programaciones",
     title: "Programaciones",
     active: "Activas",
     ended: "Finalizadas",
@@ -459,6 +463,33 @@ export const es: TranslationResources = {
       stalePlan: "Este plan ya no está pendiente de revisión.",
       planReviewFailed: "No se pudieron enviar los comentarios sobre el plan.",
     },
+  },
+  providerLogin: {
+    title: "Iniciar sesión en {{name}}",
+    starting: "Iniciando el inicio de sesión en este host...",
+    loggingIn: "Iniciando sesión...",
+    link: "Enlace de inicio de sesión",
+    open: "Abrir",
+    copyFailed: "No se puede copiar el enlace",
+    pasteHint: "Abre el enlace, inicia sesión y pega el código que muestra la página",
+    deviceHint: "Abre el enlace, inicia sesión e introduce este código allí",
+    code: "Código",
+    codePlaceholder: "Pega el código de la página de inicio de sesión",
+    logIn: "Iniciar sesión",
+    pasteAndLogIn: "Pegar e iniciar sesión",
+    clipboardEmpty: "El portapapeles está vacío",
+    clipboardFailed: "No se puede leer el portapapeles",
+    deviceCode: "Código de un solo uso",
+    waiting: "Esperando a que termines de iniciar sesión...",
+    succeededTitle: "Sesión iniciada en {{name}}",
+    succeeded: "Los agentes de este host usan el nuevo inicio de sesión desde su siguiente turno.",
+    failedTitle: "No se pudo iniciar sesión",
+    hostUnavailable: "El host no está conectado",
+    tryAgain: "Reintentar",
+    done: "Listo",
+    callout: "{{name}} necesita un nuevo inicio de sesión en este host",
+    settingsLabel: "Inicio de sesión de la cuenta",
+    settingsHint: "Vuelve a iniciar sesión en este host cuando caduque",
   },
   agentPanel: {
     states: {
@@ -1836,10 +1867,10 @@ export const es: TranslationResources = {
         archivedCount: "{{count}} espacios de trabajo archivados",
         undoArchive: "Deshacer",
         undoArchiveFailed: "No se pudo deshacer el archivado",
-        archivedDirectoryLeftBehind:
-          "Espacio de trabajo archivado. Su carpeta sigue en el disco: {{path}}",
         markAsReadFailed: "No se pudo marcar el espacio de trabajo como leído",
         markAsUnreadFailed: "No se pudo marcar el espacio de trabajo como no leído",
+        archivedDirectoryLeftBehind:
+          "Espacio de trabajo archivado. Su carpeta sigue en el disco: {{path}}",
       },
     },
   },

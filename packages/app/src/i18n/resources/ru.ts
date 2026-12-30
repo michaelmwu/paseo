@@ -4,6 +4,10 @@ import { pluginSettings } from "./plugin-settings";
 
 export const ru: TranslationResources = {
   schedules: {
+    searchPlaceholder: "Поиск расписаний",
+    searchEmpty: "Нет расписаний, соответствующих запросу",
+    clearSearch: "Очистить поиск",
+    clearSearchLabel: "Очистить поиск расписаний",
     title: "Расписания",
     active: "Активные",
     ended: "Завершённые",
@@ -463,6 +467,33 @@ export const ru: TranslationResources = {
       stalePlan: "Этот план больше не ожидает проверки.",
       planReviewFailed: "Не удалось отправить комментарии к плану.",
     },
+  },
+  providerLogin: {
+    title: "Вход в {{name}}",
+    starting: "Запуск входа на этом хосте...",
+    loggingIn: "Выполняется вход...",
+    link: "Ссылка для входа",
+    open: "Открыть",
+    copyFailed: "Не удалось скопировать ссылку",
+    pasteHint: "Откройте ссылку, войдите и вставьте код, который покажет страница",
+    deviceHint: "Откройте ссылку, войдите и введите там этот код",
+    code: "Код",
+    codePlaceholder: "Вставьте код со страницы входа",
+    logIn: "Войти",
+    pasteAndLogIn: "Вставить и войти",
+    clipboardEmpty: "Буфер обмена пуст",
+    clipboardFailed: "Не удалось прочитать буфер обмена",
+    deviceCode: "Одноразовый код",
+    waiting: "Ожидание завершения входа...",
+    succeededTitle: "Вход в {{name}} выполнен",
+    succeeded: "Агенты на этом хосте используют новый вход со следующего хода.",
+    failedTitle: "Не удалось войти",
+    hostUnavailable: "Хост не подключён",
+    tryAgain: "Повторить",
+    done: "Готово",
+    callout: "{{name}} требует повторного входа на этом хосте",
+    settingsLabel: "Вход в аккаунт",
+    settingsHint: "Войдите снова на этом хосте, когда срок входа истечёт",
   },
   agentPanel: {
     states: {
@@ -1855,10 +1886,10 @@ export const ru: TranslationResources = {
         archivedCount: "Архивировано рабочих пространств: {{count}}",
         undoArchive: "Отменить",
         undoArchiveFailed: "Не удалось отменить архивацию",
-        archivedDirectoryLeftBehind:
-          "Рабочее пространство архивировано. Его папка осталась на диске: {{path}}",
         markAsReadFailed: "Не удалось отметить рабочее пространство как прочитанное",
         markAsUnreadFailed: "Не удалось отметить рабочее пространство как непрочитанное",
+        archivedDirectoryLeftBehind:
+          "Рабочее пространство архивировано. Его папка осталась на диске: {{path}}",
       },
     },
   },

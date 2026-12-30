@@ -4,6 +4,10 @@ import { pluginSettings } from "./plugin-settings";
 
 export const ko: TranslationResources = {
   schedules: {
+    searchPlaceholder: "예약 작업 검색",
+    searchEmpty: "검색과 일치하는 예약 작업이 없습니다",
+    clearSearch: "검색 지우기",
+    clearSearchLabel: "예약 작업 검색 지우기",
     title: "예약 작업",
     active: "활성",
     ended: "종료됨",
@@ -455,6 +459,33 @@ export const ko: TranslationResources = {
       stalePlan: "이 계획은 더 이상 검토 대기 중이 아닙니다.",
       planReviewFailed: "계획에 대한 의견을 보내지 못했습니다.",
     },
+  },
+  providerLogin: {
+    title: "{{name}}에 로그인",
+    starting: "이 호스트에서 로그인을 시작하는 중...",
+    loggingIn: "로그인하는 중...",
+    link: "로그인 링크",
+    open: "열기",
+    copyFailed: "링크를 복사할 수 없습니다",
+    pasteHint: "링크를 열어 로그인한 다음 페이지에 표시된 코드를 붙여넣으세요",
+    deviceHint: "링크를 열어 로그인하고 그곳에 이 코드를 입력하세요",
+    code: "코드",
+    codePlaceholder: "로그인 페이지의 코드를 붙여넣으세요",
+    logIn: "로그인",
+    pasteAndLogIn: "붙여넣고 로그인",
+    clipboardEmpty: "클립보드가 비어 있습니다",
+    clipboardFailed: "클립보드를 읽을 수 없습니다",
+    deviceCode: "일회용 코드",
+    waiting: "로그인이 끝나기를 기다리는 중...",
+    succeededTitle: "{{name}}에 로그인했습니다",
+    succeeded: "이 호스트의 에이전트는 다음 턴부터 새 로그인을 사용합니다.",
+    failedTitle: "로그인 실패",
+    hostUnavailable: "호스트에 연결되어 있지 않습니다",
+    tryAgain: "다시 시도",
+    done: "완료",
+    callout: "{{name}}은(는) 이 호스트에서 다시 로그인해야 합니다",
+    settingsLabel: "계정 로그인",
+    settingsHint: "로그인이 만료되면 이 호스트에서 다시 로그인합니다",
   },
   agentPanel: {
     states: {
@@ -1825,10 +1856,10 @@ export const ko: TranslationResources = {
         archivedCount: "워크스페이스 {{count}}개를 보관했습니다",
         undoArchive: "실행 취소",
         undoArchiveFailed: "보관을 취소하지 못했습니다",
-        archivedDirectoryLeftBehind:
-          "워크스페이스를 보관했습니다. 폴더가 아직 디스크에 있습니다: {{path}}",
         markAsReadFailed: "워크스페이스를 읽음으로 표시하지 못했습니다",
         markAsUnreadFailed: "워크스페이스를 읽지 않음으로 표시하지 못했습니다",
+        archivedDirectoryLeftBehind:
+          "워크스페이스를 보관했습니다. 폴더가 아직 디스크에 있습니다: {{path}}",
       },
     },
   },

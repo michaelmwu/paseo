@@ -3,6 +3,10 @@ import { pluginGallery } from "./plugin-gallery";
 
 export const en = {
   schedules: {
+    searchPlaceholder: "Search schedules",
+    searchEmpty: "No schedules match your search",
+    clearSearch: "Clear search",
+    clearSearchLabel: "Clear schedule search",
     title: "Schedules",
     active: "Active",
     ended: "Ended",
@@ -453,6 +457,33 @@ export const en = {
       stalePlan: "This plan is no longer awaiting review.",
       planReviewFailed: "Couldn't send plan feedback.",
     },
+  },
+  providerLogin: {
+    title: "Log in to {{name}}",
+    starting: "Starting the login on this host...",
+    loggingIn: "Logging in...",
+    link: "Sign-in link",
+    open: "Open",
+    copyFailed: "Unable to copy the link",
+    pasteHint: "Open the link, sign in, then paste the code the page shows",
+    deviceHint: "Open the link, sign in, and enter this code there",
+    code: "Code",
+    codePlaceholder: "Paste the code from the sign-in page",
+    logIn: "Log in",
+    pasteAndLogIn: "Paste & Log in",
+    clipboardEmpty: "The clipboard is empty",
+    clipboardFailed: "Unable to read the clipboard",
+    deviceCode: "One-time code",
+    waiting: "Waiting for you to finish signing in...",
+    succeededTitle: "{{name}} is logged in",
+    succeeded: "Agents on this host use the new login from their next turn.",
+    failedTitle: "Login failed",
+    hostUnavailable: "The host is not connected",
+    tryAgain: "Try again",
+    done: "Done",
+    callout: "{{name}} needs a new login on this host",
+    settingsLabel: "Account login",
+    settingsHint: "Sign in again on this host when the login expires",
   },
   agentPanel: {
     states: {
@@ -1832,9 +1863,9 @@ export const en = {
         archivedCount: "{{count}} workspaces archived",
         undoArchive: "Undo",
         undoArchiveFailed: "Couldn't undo the archive",
-        archivedDirectoryLeftBehind: "Workspace archived. Its folder is still on disk: {{path}}",
         markAsReadFailed: "Failed to mark workspace as read",
         markAsUnreadFailed: "Failed to mark workspace as unread",
+        archivedDirectoryLeftBehind: "Workspace archived. Its folder is still on disk: {{path}}",
       },
     },
   },
@@ -4902,7 +4933,10 @@ export type TranslationResources = TranslationResourcesBase & {
     };
   };
   settings: TranslationResourcesBase["settings"] & {
-    projectLinks: { entry: Partial<Record<`matches_${PluralCategory}`, string>> };
+    projectLinks: TranslationResourcesBase["settings"]["projectLinks"] & {
+      entry: TranslationResourcesBase["settings"]["projectLinks"]["entry"] &
+        Partial<Record<`matches_${PluralCategory}`, string>>;
+    };
   };
   composer: TranslationResourcesBase["composer"] & {
     queue: TranslationResourcesBase["composer"]["queue"] &

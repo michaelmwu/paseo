@@ -4,6 +4,10 @@ import { pluginSettings } from "./plugin-settings";
 
 export const ja: TranslationResources = {
   schedules: {
+    searchPlaceholder: "スケジュールを検索",
+    searchEmpty: "検索に一致するスケジュールがありません",
+    clearSearch: "検索をクリア",
+    clearSearchLabel: "スケジュールの検索をクリア",
     title: "スケジュール",
     active: "有効",
     ended: "終了",
@@ -458,6 +462,33 @@ export const ja: TranslationResources = {
       stalePlan: "このプランは確認待ちではなくなりました。",
       planReviewFailed: "プランへのフィードバックを送信できませんでした。",
     },
+  },
+  providerLogin: {
+    title: "{{name}} にログイン",
+    starting: "このホストでログインを開始しています...",
+    loggingIn: "ログインしています...",
+    link: "サインインリンク",
+    open: "開く",
+    copyFailed: "リンクをコピーできません",
+    pasteHint: "リンクを開いてサインインし、ページに表示されたコードを貼り付けてください",
+    deviceHint: "リンクを開いてサインインし、そこでこのコードを入力してください",
+    code: "コード",
+    codePlaceholder: "サインインページのコードを貼り付け",
+    logIn: "ログイン",
+    pasteAndLogIn: "貼り付けてログイン",
+    clipboardEmpty: "クリップボードが空です",
+    clipboardFailed: "クリップボードを読み取れません",
+    deviceCode: "ワンタイムコード",
+    waiting: "サインインの完了を待っています...",
+    succeededTitle: "{{name}} にログインしました",
+    succeeded: "このホストのエージェントは次のターンから新しいログインを使います。",
+    failedTitle: "ログインに失敗しました",
+    hostUnavailable: "ホストに接続されていません",
+    tryAgain: "再試行",
+    done: "完了",
+    callout: "{{name}} はこのホストで再ログインが必要です",
+    settingsLabel: "アカウントのログイン",
+    settingsHint: "ログインの期限が切れたら、このホストで再ログインします",
   },
   agentPanel: {
     states: {
@@ -1830,10 +1861,10 @@ export const ja: TranslationResources = {
         archivedCount: "{{count}}件のワークスペースをアーカイブしました",
         undoArchive: "元に戻す",
         undoArchiveFailed: "アーカイブを元に戻せませんでした",
-        archivedDirectoryLeftBehind:
-          "ワークスペースをアーカイブしました。フォルダーはディスクに残っています: {{path}}",
         markAsReadFailed: "ワークスペースを既読にできませんでした",
         markAsUnreadFailed: "ワークスペースを未読にできませんでした",
+        archivedDirectoryLeftBehind:
+          "ワークスペースをアーカイブしました。フォルダーはディスクに残っています: {{path}}",
       },
     },
   },

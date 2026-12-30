@@ -4,6 +4,10 @@ import { pluginSettings } from "./plugin-settings";
 
 export const ptBR: TranslationResources = {
   schedules: {
+    searchPlaceholder: "Buscar agendamentos",
+    searchEmpty: "Nenhum agendamento corresponde à sua busca",
+    clearSearch: "Limpar busca",
+    clearSearchLabel: "Limpar busca de agendamentos",
     title: "Agendamentos",
     active: "Ativos",
     ended: "Encerrados",
@@ -457,6 +461,33 @@ export const ptBR: TranslationResources = {
       stalePlan: "Este plano não está mais aguardando revisão.",
       planReviewFailed: "Não foi possível enviar o feedback sobre o plano.",
     },
+  },
+  providerLogin: {
+    title: "Entrar no {{name}}",
+    starting: "Iniciando o login neste host...",
+    loggingIn: "Entrando...",
+    link: "Link de login",
+    open: "Abrir",
+    copyFailed: "Não foi possível copiar o link",
+    pasteHint: "Abra o link, entre e cole o código que a página mostrar",
+    deviceHint: "Abra o link, entre e digite este código lá",
+    code: "Código",
+    codePlaceholder: "Cole o código da página de login",
+    logIn: "Entrar",
+    pasteAndLogIn: "Colar e entrar",
+    clipboardEmpty: "A área de transferência está vazia",
+    clipboardFailed: "Não foi possível ler a área de transferência",
+    deviceCode: "Código de uso único",
+    waiting: "Aguardando você concluir o login...",
+    succeededTitle: "{{name}} está conectado",
+    succeeded: "Os agentes deste host usam o novo login a partir do próximo turno.",
+    failedTitle: "Falha no login",
+    hostUnavailable: "O host não está conectado",
+    tryAgain: "Tentar novamente",
+    done: "Concluído",
+    callout: "{{name}} precisa de um novo login neste host",
+    settingsLabel: "Login da conta",
+    settingsHint: "Entre novamente neste host quando o login expirar",
   },
   agentPanel: {
     states: {
@@ -1830,10 +1861,10 @@ export const ptBR: TranslationResources = {
         archivedCount: "{{count}} workspaces arquivados",
         undoArchive: "Desfazer",
         undoArchiveFailed: "Não foi possível desfazer o arquivamento",
-        archivedDirectoryLeftBehind:
-          "Workspace arquivado. A pasta dele continua no disco: {{path}}",
         markAsReadFailed: "Não foi possível marcar o workspace como lido",
         markAsUnreadFailed: "Não foi possível marcar o workspace como não lido",
+        archivedDirectoryLeftBehind:
+          "Workspace arquivado. A pasta dele continua no disco: {{path}}",
       },
     },
   },

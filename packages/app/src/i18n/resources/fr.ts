@@ -4,6 +4,10 @@ import { pluginSettings } from "./plugin-settings";
 
 export const fr: TranslationResources = {
   schedules: {
+    searchPlaceholder: "Rechercher des planifications",
+    searchEmpty: "Aucune planification ne correspond à votre recherche",
+    clearSearch: "Effacer la recherche",
+    clearSearchLabel: "Effacer la recherche de planifications",
     title: "Planifications",
     active: "Actives",
     ended: "Terminées",
@@ -460,6 +464,33 @@ export const fr: TranslationResources = {
       stalePlan: "Ce plan n’est plus en attente de révision.",
       planReviewFailed: "Impossible d’envoyer les commentaires sur le plan.",
     },
+  },
+  providerLogin: {
+    title: "Se connecter à {{name}}",
+    starting: "Démarrage de la connexion sur cet hôte...",
+    loggingIn: "Connexion...",
+    link: "Lien de connexion",
+    open: "Ouvrir",
+    copyFailed: "Impossible de copier le lien",
+    pasteHint: "Ouvrez le lien, connectez-vous, puis collez le code affiché par la page",
+    deviceHint: "Ouvrez le lien, connectez-vous et saisissez-y ce code",
+    code: "Code",
+    codePlaceholder: "Collez le code de la page de connexion",
+    logIn: "Se connecter",
+    pasteAndLogIn: "Coller et se connecter",
+    clipboardEmpty: "Le presse-papiers est vide",
+    clipboardFailed: "Impossible de lire le presse-papiers",
+    deviceCode: "Code à usage unique",
+    waiting: "En attente de la fin de votre connexion...",
+    succeededTitle: "{{name}} est connecté",
+    succeeded: "Les agents de cet hôte utilisent la nouvelle connexion dès leur prochain tour.",
+    failedTitle: "Échec de la connexion",
+    hostUnavailable: "L’hôte n’est pas connecté",
+    tryAgain: "Réessayer",
+    done: "Terminé",
+    callout: "{{name}} doit se reconnecter sur cet hôte",
+    settingsLabel: "Connexion du compte",
+    settingsHint: "Reconnectez-vous sur cet hôte quand la connexion expire",
   },
   agentPanel: {
     states: {
@@ -1841,10 +1872,10 @@ export const fr: TranslationResources = {
         archivedCount: "{{count}} espaces de travail archivés",
         undoArchive: "Annuler",
         undoArchiveFailed: "Impossible d’annuler l’archivage",
-        archivedDirectoryLeftBehind:
-          "Espace de travail archivé. Son dossier est toujours sur le disque : {{path}}",
         markAsReadFailed: "Impossible de marquer l’espace de travail comme lu",
         markAsUnreadFailed: "Impossible de marquer l’espace de travail comme non lu",
+        archivedDirectoryLeftBehind:
+          "Espace de travail archivé. Son dossier est toujours sur le disque : {{path}}",
       },
     },
   },
