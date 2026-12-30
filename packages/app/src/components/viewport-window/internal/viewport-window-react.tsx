@@ -56,6 +56,7 @@ export function ViewportWindowProvider<Node>({
  * window, such as in a drag preview, contents are always mounted.
  */
 export function ViewportWindowCell({
+  retained,
   estimatedHeight,
   children,
 }: ViewportWindowCellProps): ReactNode {
@@ -64,6 +65,7 @@ export function ViewportWindowCell({
   return (
     <WindowedCell
       registry={context.registry}
+      retained={retained}
       cellEvents={context.cellEvents}
       estimatedHeight={estimatedHeight}
     >
@@ -73,6 +75,7 @@ export function ViewportWindowCell({
 }
 
 function WindowedCell({
+  retained,
   registry,
   cellEvents,
   estimatedHeight,
@@ -84,6 +87,7 @@ function WindowedCell({
   const ref = useRef<View>(null);
 
   useLayoutEffect(() => cell.setEstimate(estimatedHeight), [cell, estimatedHeight]);
+  useLayoutEffect(() => (retained ? cell.hold() : undefined), [cell, retained]);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return undefined;

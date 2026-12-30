@@ -65,6 +65,8 @@ function observeManager(
       },
       listProviderAvailability: async () => [],
       listDraftControls: async () => ({ controls: [], options: {} }),
+      sessionId: "session-1",
+      allowsProviderLogin: () => true,
       ...host,
     },
   });
@@ -79,6 +81,7 @@ function makeSubsystem(options: MakeOptions = {}) {
       changeHandler = handler;
     },
     off: () => {},
+    logins: { cancelOwnedBy: () => {} },
     ...options.snapshot,
   });
   const { session: subsystem, emitted } = observeManager(providerSnapshotManager, {

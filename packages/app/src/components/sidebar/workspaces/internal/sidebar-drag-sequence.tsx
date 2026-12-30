@@ -1,5 +1,7 @@
 import {
   useCallback,
+  useContext,
+  useSyncExternalStore,
   useLayoutEffect,
   useRef,
   type MutableRefObject,
@@ -14,6 +16,7 @@ import {
   useViewportWindowHold,
   ViewportWindowCell,
 } from "@/components/viewport-window";
+import { SidebarRowRevealContext } from "@/components/sidebar/sidebar-list-scroll";
 import { usesTouchLongPressHold } from "@/constants/touch-timing";
 import { SortableList, type SortableListCellInfo, type SortableListRenderItemInfo } from "@/dnd";
 import { useSidebarModelPortalBridge } from "./model-provider";
@@ -58,8 +61,10 @@ function LiftedItemHold() {
   useViewportWindowHold(true);
   return null;
 }
+const noopSubscribe = () => () => {};
 
 export interface SidebarDragSequenceProps<T> {
+  kind: "project" | "workspace";
   items: readonly T[];
   keyExtractor: (item: T) => string;
   estimateItemHeight: (item: T) => number;
@@ -81,6 +86,7 @@ export interface SidebarDragSequenceProps<T> {
  * `SortableTransformHost` and drag handlers) so offscreen items do not allocate Reanimated hosts.
  */
 export function SidebarDragSequence<T>({
+  kind,
   items,
   keyExtractor,
   estimateItemHeight,
@@ -91,6 +97,20 @@ export function SidebarDragSequence<T>({
   containerStyle,
   parentGestureRef,
 }: SidebarDragSequenceProps<T>) {
+  const revealStore = useContext(SidebarRowRevealContext);
+  const readRevealKey = useCallback(() => {
+    const request = revealStore?.getState().request;
+    if (!request) return null;
+    if (kind === "project") return request.projectKey ?? null;
+    return request.key.startsWith("workspace:") ? request.key.slice("workspace:".length) : null;
+  }, [kind, revealStore]);
+  const revealKey = useSyncExternalStore(
+    revealStore?.subscribe ?? noopSubscribe,
+    readRevealKey,
+    readRevealKey,
+  );
+  const revealIndex =
+    revealKey === null ? -1 : items.findIndex((item) => keyExtractor(item) === revealKey);
   const bridgeModel = useSidebarModelPortalBridge();
   const sidebarSurface = useSidebarSurface();
   const switchCommand = useSidebarWorkspaceSwitch();
@@ -124,9 +144,14 @@ export function SidebarDragSequence<T>({
 
   const renderWindowedCell = useCallback(
     ({ item, children }: SortableListCellInfo<T>): ReactElement => (
-      <ViewportWindowCell estimatedHeight={estimateItemHeight(item)}>{children}</ViewportWindowCell>
+      <ViewportWindowCell
+        retained={keyExtractor(item) === revealKey}
+        estimatedHeight={estimateItemHeight(item)}
+      >
+        {children}
+      </ViewportWindowCell>
     ),
-    [estimateItemHeight],
+    [estimateItemHeight, keyExtractor, revealKey],
   );
 
   return (
@@ -136,6 +161,7 @@ export function SidebarDragSequence<T>({
       keyExtractor={keyExtractor}
       renderItem={renderListItem}
       renderCell={usesViewportWindow ? renderWindowedCell : undefined}
+      retainedIndex={revealIndex >= 0 ? revealIndex : undefined}
       onReorder={handleReorder}
       handleOnly
       disabled={disabled}
