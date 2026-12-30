@@ -124,6 +124,23 @@ export function selectWorkspaceExists(
   return selectWorkspace(state, serverId, workspaceId) !== null;
 }
 
+/** A sidebar tap can arrive before the local directory read finishes. Let
+ * the workspace route load the descriptor unless this host has ruled it out. */
+export function selectCanOpenWorkspace(
+  state: SessionsSnapshot,
+  serverId: string,
+  workspaceId: string,
+): boolean {
+  const session = state.sessions[serverId];
+  if (!session || !workspaceId) return false;
+  return (
+    selectWorkspaceExists(state, serverId, workspaceId) ||
+    (!session.hasHydratedWorkspaces &&
+      !session.hasRestoredCachedDirectory &&
+      !session.hasWorkspaceDirectorySnapshot)
+  );
+}
+
 export function selectHasHydratedWorkspaces(
   state: SessionsSnapshot,
   serverId: string | null,

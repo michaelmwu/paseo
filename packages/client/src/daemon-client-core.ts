@@ -744,6 +744,8 @@ export type { PluginCatalogEntry, PluginClientBundle, PluginClientBundleStore };
 export type RelaySecurityMode = "legacy" | "protected";
 
 export interface DaemonClientConfig {
+  /** Short foreground and stalled-send checks for the Android preview. */
+  mobileRecovery?: boolean;
   /** Deliver compact bodies/hash references to a caller-owned snapshot cache.
    * The default keeps public SDK snapshot entries expanded. */
   providerSnapshots?: "wire";
@@ -903,6 +905,8 @@ export interface AgentProviderSwitchTarget {
 }
 
 export interface SendMessageOptions {
+  /** The caller persisted this submission and can reconcile it via a read-only status query. */
+  outboxManaged?: boolean;
   sourceAgentId?: string;
   sourceAgentServerId?: string;
   sessionMode?: string;
@@ -3633,7 +3637,7 @@ export class DaemonClientCore {
 
   /**
    * The app came back to the foreground. Start a fresh verification cycle: two
-   * FOREGROUND_LIVENESS_TIMEOUT_MS windows back to back, then teardown and an immediate
+   * silent windows back to back, then teardown and an immediate
    * reconnect. Misses recorded before the app was suspended do not count, and a heartbeat
    * probe that straddled the suspension measured the suspension, not the socket, so it is
    * dropped without a miss. Latency measurements wait for the next pong, so replacing the
@@ -3656,9 +3660,9 @@ export class DaemonClientCore {
     this.stopLivenessHeartbeat();
     const transport = this.transport;
     if (this.connectionState.status !== "connected" || !transport) return;
+    const foregroundTimeout = this.config.mobileRecovery ? 1_500 : FOREGROUND_LIVENESS_TIMEOUT_MS;
     const probe = this.ensurePingProbe({
-      timeoutMs:
-        check === "foreground" ? FOREGROUND_LIVENESS_TIMEOUT_MS : LIVENESS_HEARTBEAT_TIMEOUT_MS,
+      timeoutMs: check === "foreground" ? foregroundTimeout : LIVENESS_HEARTBEAT_TIMEOUT_MS,
       role: check,
     });
     void probe.promise
@@ -5582,6 +5586,15 @@ export class DaemonClientCore {
   // Agent Interaction
   // ============================================================================
 
+  private messageReceiptTimeout(options: SendMessageOptions): number {
+    return this.config.mobileRecovery &&
+      options.outboxManaged &&
+      options.messageId &&
+      this.hostFeatures()?.messageDeliveryStatus
+      ? 12_000
+      : SEND_AGENT_MESSAGE_TIMEOUT_MS;
+  }
+
   async sendAgentMessage(
     agentId: string,
     text: string,
@@ -5611,10 +5624,17 @@ export class DaemonClientCore {
       images: options.images,
       attachments: options.attachments,
     });
+    // A send can stall without an AppState or network event. Verify the socket,
+    // then let the outbox query delivery status without repeating the mutation.
+    const probe = this.config.mobileRecovery
+      ? setTimeout(() => {
+          if (this.isConnected) this.verifyConnectionOnForeground();
+        }, 3_000)
+      : undefined;
     const payload = await this.sendRequest({
       requestId,
       message,
-      timeout: SEND_AGENT_MESSAGE_TIMEOUT_MS,
+      timeout: this.messageReceiptTimeout(options),
       options: { skipQueue: true },
       select: (msg) => {
         if (msg.type !== "send_agent_message_response") {
@@ -5625,7 +5645,7 @@ export class DaemonClientCore {
         }
         return msg.payload;
       },
-    });
+    }).finally(() => clearTimeout(probe));
     if (!payload.accepted) {
       throw new AgentMessageSendError({
         message: payload.error ?? "sendAgentMessage rejected",

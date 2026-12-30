@@ -77,6 +77,7 @@ export interface ComposerSendClient extends ImageSendClient {
     agentId: string,
     text: string,
     options: ComposerMessagePayload & {
+      outboxManaged?: boolean;
       activeTurnBehavior?: AgentActiveTurnBehavior;
       providerSwitch?: StagedProviderSwitch;
     },

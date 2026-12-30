@@ -13,6 +13,14 @@ function slotsFor(isNative: boolean) {
 }
 
 describe("workspace deck slots", () => {
+  it("keeps the active and two previous 508 Android workspaces in independent slots", () => {
+    const slots = resolveWorkspaceDeckSlots(
+      resolveResourceBudgets({ isNative: true, is508Android: true }).workspaceDeckRetentionLimit,
+    );
+    expect(slots.maxMountedWorkspaces).toBe(3);
+    expect(slots.deckSlotKey(first)).not.toBe(slots.deckSlotKey(second));
+  });
+
   it("rebinds one slot to each workspace on a phone or tablet", () => {
     const slots = slotsFor(true);
 

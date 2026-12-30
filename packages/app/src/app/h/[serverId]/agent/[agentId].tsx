@@ -6,7 +6,7 @@ import { useHostQuery } from "@/data/host-query";
 import { resolveAgentRoute, type AgentRouteLookup } from "@/navigation/agent-route-resolution";
 import { AgentRouteResolutionView } from "@/navigation/agent-route-resolution-view";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
-import { useHasHydratedWorkspaces } from "@/stores/session-store-hooks";
+import { useHasHydratedWorkspaces, useWorkspace } from "@/stores/session-store-hooks";
 import { useDirectoryDemand } from "@/hooks/use-directory-demand";
 import { useWorkspaceLayoutStoreHydrated } from "@/stores/workspace-layout-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -84,11 +84,13 @@ function HostAgentReadyRouteContent() {
     lookupQuery.isSuccess,
     shouldLookupAgent,
   ]);
+  const cachedWorkspace = useWorkspace(serverId, agentWorkspaceId);
   const hasHydratedWorkspaces = useHasHydratedWorkspaces(serverId);
   const hasHydratedLayout = useWorkspaceLayoutStoreHydrated();
   useDirectoryDemand(serverId);
   const resolution = resolveAgentRoute({
     hasHydratedWorkspaces,
+    hasCachedWorkspace: cachedWorkspace != null,
     hasHydratedLayout,
     serverId,
     agentId,

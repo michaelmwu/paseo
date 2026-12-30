@@ -25,16 +25,20 @@ export function resolveAgentRoute(input: {
   connectionStatus: HostRuntimeConnectionStatus;
   lookup: AgentRouteLookup;
   hasHydratedWorkspaces: boolean;
+  hasCachedWorkspace?: boolean;
   hasHydratedLayout: boolean;
 }): AgentRouteResolution {
   if (!input.serverId || !input.agentId) {
     return { kind: "invalid" };
   }
 
+  const cachedWorkspaceId = normalizeWorkspaceOpaqueId(input.cachedWorkspaceId);
+  if (input.hasHydratedLayout && input.hasCachedWorkspace && cachedWorkspaceId) {
+    return { kind: "resolved", workspaceId: cachedWorkspaceId };
+  }
   const hydrationPending = !input.hasHydratedWorkspaces || !input.hasHydratedLayout;
   if (hydrationPending && input.connectionStatus === "online") return { kind: "fetchingAgent" };
 
-  const cachedWorkspaceId = normalizeWorkspaceOpaqueId(input.cachedWorkspaceId);
   if (cachedWorkspaceId && !hydrationPending) {
     return { kind: "resolved", workspaceId: cachedWorkspaceId };
   }

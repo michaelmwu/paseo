@@ -6,11 +6,112 @@
 
 | Variant       | App name      | Package ID         | Firebase config secret         |
 | ------------- | ------------- | ------------------ | ------------------------------ |
+| `508`         | Paseo 508     | `dev.co508.paseo`  | `GOOGLE_SERVICES_FILE_508`     |
 | `production`  | Paseo         | `sh.paseo`         | `GOOGLE_SERVICES_FILE_PROD`    |
 | `development` | Paseo Debug   | `sh.paseo.debug`   | `GOOGLE_SERVICES_FILE_DEBUG`   |
 | `nightly`     | Paseo Nightly | `sh.paseo.nightly` | `GOOGLE_SERVICES_FILE_NIGHTLY` |
 
-EAS profiles in `packages/app/eas.json`: `development`, `production`, `production-apk`, `nightly-apk`, and `nightly-ios`.
+EAS profiles in `packages/app/eas.json`: `play-508`, `development`, `production`, `production-apk`, `nightly-apk`, and `nightly-ios`.
+
+## 508 Android preview
+
+This fork uses a separate package, app storage and `paseo508://` link scheme.
+Pair a host inside the preview. Existing `paseo://` links still open the upstream app.
+Local previews omit the upstream Expo project and can run without push credentials.
+
+From a clean checkout with the Android toolchain below, run these commands with
+an ARM64 emulator as the only connected device. Use a dedicated checkout because
+Expo regenerates the native project with `--clean`.
+
+```sh
+npm ci
+npm run build:app-deps
+cd packages/app
+export APP_VARIANT=508 NODE_ENV=production
+npx expo prebuild --platform android --clean --no-install
+cd android
+./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=3
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb shell am start -n dev.co508.paseo/.MainActivity
+```
+
+The generated project uses a debug key for this local APK. Use an emulator or a spare device.
+Switching to Play signing requires uninstalling the local APK, which clears its app data.
+For a resume check, open a chat on a test host, send the app to the background for
+75 seconds, add a message from another client, and return. Time the reconnect and
+message update separately. Check that the added message appears exactly once.
+
+The Android 15 emulator run on 0.22.3 shows the [separate app identity](android-508/identity.png)
+and the [chat after returning](android-508/resumed.png). This fixture uses an isolated
+daemon and a fake agent over a direct ADB connection. Test cellular handoff and relay
+recovery separately on a physical phone.
+
+### Cached workspace navigation
+
+Paseo 508 can keep three recent workspace screens mounted while the process
+is alive. After process death the app uses the saved host directory and local
+layout to open a known chat while the host reconnects. A sidebar tap during
+directory restore can start navigation. Once the directory is available,
+missing workspaces are rejected.
+
+The 508 replica cache has a 96 MiB payload budget. Under pressure it drops
+disposable sync data, then chat histories with their cursors, before evicting
+whole hosts. A saved workspace can therefore open without its transcript.
+New messages and uncached history still require a connection.
+
+To test, visit two chats in different workspaces, disconnect the test host,
+force-stop the app, reopen it and select the other workspace in the sidebar.
+Check the workspace name and saved messages. Add a message from a second
+client and restore connectivity. Verify the new message appears once without
+switching workspaces again.
+
+### Reliability checks
+
+Use the [loopback lab](mobile-testing.md#reproducing-unreliable-android-connections)
+to separate time to replace a silent socket from time to load the chat.
+The 508 app verifies foreground network changes, including same-type VPN events.
+Online hosts retain their socket while offline hosts retry their routes.
+A silent socket gets two 1.5 second foreground checks. A pending send starts
+a liveness check after 3 seconds.
+
+Ordinary chat submissions are saved locally. A capable host can answer
+a delivery query after 12 seconds without a receipt. Other sends retain
+the normal 150 second timeout. A lost response can leave an item waiting
+for review, particularly on hosts without the delivery-status RPC from
+[getpaseo/paseo#9548](https://github.com/getpaseo/paseo/pull/9548).
+Checking delivery never sends the message again. Review the conversation
+before manually composing a replacement. Uninstalling deletes pending items.
+
+### Android build workflow
+
+Pushes to `android/508-delivery` build a preview when Actions is enabled.
+After merging the workflow into the default branch on the fork, select
+**Paseo 508 Android** in GitHub Actions. The default `preview-apk` option builds
+a test-signed ARM64 APK, verifies its signature and app ID and retains it for
+seven days. No Expo or Google Play account is required. Treat the generated
+debug key as public. Use synthetic data in the preview.
+
+For `play-bundle`, protect the `android-508-play` environment with a required
+reviewer and restrict deployments to the default branch. Add the GitHub
+environment variables `EXPO_OWNER_508` and `EAS_PROJECT_ID_508` plus the
+environment secret `EXPO_TOKEN_508`. Configure the matching Expo project
+and Android credentials interactively first. The workflow requests an AAB
+from EAS and stops before submission. The workflow never has Play credentials.
+
+### Internal testing
+
+Create a dedicated Expo project with slug `paseo-508`. Configure `EXPO_OWNER_508`
+and `EAS_PROJECT_ID_508` locally and in the 508 build environment. For push, provide
+the matching Android Firebase config via `GOOGLE_SERVICES_FILE_508` and configure
+FCM credentials for this project. Keep credential files out of Git.
+
+From `packages/app`, use `APP_VARIANT=508 npx --no-install eas build --platform android --profile play-508` with
+a dedicated upload key. Register `dev.co508.paseo` in the 508 Play Console, enable
+Play App Signing and upload the first signed AAB manually to internal testing.
+Review branding, license notices, privacy disclosures and tester access before rollout.
+For later versions use `APP_VARIANT=508 eas submit --platform android --profile play-508 --id <build-id>`
+with a configured Play service account. This profile creates an internal draft.
+Use a higher version code for every upload.
 
 ## Version codes
 

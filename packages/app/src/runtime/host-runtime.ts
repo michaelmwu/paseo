@@ -1,3 +1,4 @@
+import { is508Android } from "@/constants/build-profile";
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { watchdog } from "@/watchdog";
@@ -709,6 +710,7 @@ export async function buildRoutedProbeClientConfig(params: {
   const appIdentity = (params.resolveClientIdentity ?? resolveAppClientIdentity)();
   return {
     url: "ws://routed-host/ws",
+    mobileRecovery: is508Android,
     clientId,
     clientType: appIdentity.clientType,
     clientInfo: appIdentity.clientInfo,
@@ -811,6 +813,7 @@ export function buildRuntimeClientConfig(input: {
   const { host, connection, clientId, runtimeGeneration } = input;
   const appIdentity = resolveAppClientIdentity();
   const base = {
+    mobileRecovery: is508Android,
     suppressSendErrors: true,
     clientId,
     clientType: appIdentity.clientType,
@@ -1262,6 +1265,21 @@ export class HostRuntimeController {
       this.resetInactiveOnlineProbeBackoff();
     }
     this.activeClient?.ensureConnected(options);
+  }
+
+  // The device changed networks or woke up. A live socket is verified right away; an offline
+  // host forgets its probe backoff and probes every connection now, since a route that failed
+  // on the old network (LAN, VPN, relay) may work on the new one.
+  handleNetworkChange(): void {
+    const wasOnline = isHostRuntimeConnected(this.snapshot);
+    this.ensureConnected({ verify: true });
+    if (!this.started || wasOnline) return;
+    const now = performance.now();
+    for (const connection of this.host.connections) {
+      this.connectionLastProbedAt.delete(connection.id);
+      this.connectionFirstSeenAt.set(connection.id, now);
+    }
+    void this.runProbeCycleNow();
   }
 
   async reconnectVia(originServerId: string): Promise<void> {
@@ -2478,6 +2496,7 @@ export class HostRuntimeStore {
     this.storage = input?.storage ?? startupAsyncStorage;
     this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore(), {
       appVersion: input?.appVersion ?? resolveAppVersion() ?? "",
+      ...(is508Android ? { maxBytes: 96 * 1024 * 1024, preferDirectories: true } : {}),
     });
     this.deps =
       input?.deps ??
@@ -3919,6 +3938,10 @@ export class HostRuntimeStore {
     return earliestServerId;
   }
 
+  handleNetworkChange(): void {
+    for (const controller of this.controllers.values()) controller.handleNetworkChange();
+  }
+
   ensureConnectedAll(options?: { verify?: boolean }): void {
     for (const controller of this.controllers.values()) {
       controller.ensureConnected(options);
@@ -4019,11 +4042,17 @@ export class HostRuntimeStore {
     // A page served before a rewind this client applied is asked for again. Seqs only grow within
     // an epoch, so the next page includes the rewind unless another one landed meanwhile.
     for (let attempt = 1; ; attempt += 1) {
+      const submissionsAtRead = useSessionStore
+        .getState()
+        .sessions[serverId]?.messageSubmissions.get(agentId);
       const page = await directory.fetchTimeline(agentId, request, options);
       if (!owner || useSessionStore.getState().sessions[serverId]?.viewedTimelineSync !== owner) {
         return { page, outcome: "discarded" };
       }
-      const outcome = owner.applyTimelineResponse(page, options);
+      const outcome = owner.applyTimelineResponse(
+        page,
+        submissionsAtRead ? { ...options, submissionsAtRead } : options,
+      );
       if (outcome !== "stale") return { page, outcome };
       if (attempt === MAX_STALE_TIMELINE_PAGE_ATTEMPTS) {
         throw new Error(`Timeline page for ${agentId} stayed behind a rewind`);

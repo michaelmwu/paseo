@@ -26,7 +26,7 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
-import { selectWorkspaceExists } from "@/stores/session-store-hooks/selectors";
+import { selectCanOpenWorkspace } from "@/stores/session-store-hooks/selectors";
 import {
   collectAllTabs,
   selectExplorerSidebarPaneId,
@@ -221,7 +221,7 @@ export function useWorkspaceSwitchCommand(): WorkspaceSwitchCommand {
         usePanelStore.getState().closeWorkspaceSidebar();
       },
       workspaceExists: ({ serverId, workspaceId }) =>
-        selectWorkspaceExists(useSessionStore.getState(), serverId, workspaceId),
+        selectCanOpenWorkspace(useSessionStore.getState(), serverId, workspaceId),
       navigateToWorkspace: ({ serverId, workspaceId }) => {
         navigateToWorkspace({ serverId, workspaceId });
       },

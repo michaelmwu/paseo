@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import type { NetworkStateEvent, NetworkStateType } from "expo-network";
+import type { AppStateStatus } from "react-native";
+import { describe, expect, it, vi } from "vitest";
 import {
   createHostRuntimeBootstrapController,
   resolveStartupBlocker,
@@ -7,6 +9,7 @@ import {
   resolveStartupRoute,
   startHostRuntimeBootstrap,
   bindHostRuntimeAppState,
+  bindHostRuntimeNetworkState,
 } from "./host-runtime-bootstrap";
 import type { DaemonStartResult, StartDaemonIfEnabledInput } from "@/runtime/daemon-start-service";
 
@@ -506,4 +509,39 @@ describe("host runtime app lifecycle", () => {
       expect(subscribed).toBe(false);
     },
   );
+});
+
+describe("host runtime network changes", () => {
+  it("verifies foreground VPN updates that preserve the reported connection state", () => {
+    const appState: { currentState: AppStateStatus } = { currentState: "background" };
+    const handleNetworkChange = vi.fn();
+    let listener: ((event: NetworkStateEvent) => void) | undefined;
+    const dispose = bindHostRuntimeNetworkState({ handleNetworkChange }, appState, (handler) => {
+      listener = handler;
+      return {
+        remove: () => {
+          listener = undefined;
+        },
+      };
+    });
+    const emit = (event: NetworkStateEvent) => listener?.(event);
+    const vpn = {
+      type: "VPN" as NetworkStateType,
+      isConnected: true,
+      isInternetReachable: false,
+    };
+
+    emit(vpn);
+    appState.currentState = "active";
+    emit({ isConnected: false });
+    expect(handleNetworkChange).not.toHaveBeenCalled();
+
+    emit(vpn);
+    emit({ ...vpn });
+    expect(handleNetworkChange.mock.calls).toEqual([[], []]);
+
+    dispose();
+    emit(vpn);
+    expect(handleNetworkChange).toHaveBeenCalledTimes(2);
+  });
 });
