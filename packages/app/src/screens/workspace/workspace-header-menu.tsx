@@ -3,8 +3,8 @@ import React, { Fragment, useCallback, useMemo, useState, type ReactElement } fr
 import { View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import Archive from "lucide-react-native/icons/archive";
 import Copy from "lucide-react-native/icons/copy";
+import Files from "lucide-react-native/icons/files";
 import Globe from "lucide-react-native/icons/globe";
 import ImportIcon from "lucide-react-native/icons/import";
 import RotateCcw from "lucide-react-native/icons/rotate-ccw";
@@ -32,12 +32,13 @@ import { useVerticalBarOverflow } from "@/window-layout";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 import { useWorkspaceOpenInEditorMenuPage } from "@/workspace/open-in-editor/button";
 import { useArchivedAgentsMenu } from "@/archived-agents";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { Shortcut } from "@/components/ui/shortcut";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useKeyedState } from "@/hooks/use-keyed-state";
+import { reopenClosedWorkspaceTab, useCanReopenClosedWorkspaceTab } from "@/workspace-tabs/close";
 import { useShortcutKeys } from "@/keyboard";
-import { useWorkspaceArchiveAction } from "@/workspace/use-workspace-archive-action";
 import type { WorkspaceRef } from "@/workspace/ref";
 import {
   getTerminalProfileIcon,
@@ -50,10 +51,19 @@ import {
   useWorkspaceScriptsMenuPages,
   type UseWorkspaceScriptsMenuPagesInput,
 } from "@/screens/workspace/scripts";
+import {
+  useWorkspaceLaunchErrors,
+  WorkspaceLaunchesSection,
+  type WorkspaceLaunchesSectionProps,
+} from "@/screens/workspace/workspace-launches-button";
+import { buildMenuRepositoryUrl } from "@/git/forge-url";
+import { openForgeUrl } from "@/git/open-forge-url";
+import { useWorkspace } from "@/stores/session-store-hooks";
 import { usePluginWorkspaceMenu } from "@/plugins";
+import { openExplorerSidebarView } from "@/workspace-tabs/explorer-sidebar";
 
-const ThemedArchive = withUnistyles(Archive);
 const ThemedCopy = withUnistyles(Copy);
+const ThemedFiles = withUnistyles(Files);
 const ThemedGlobe = withUnistyles(Globe);
 const ThemedImport = withUnistyles(ImportIcon);
 const ThemedRotateCcw = withUnistyles(RotateCcw);
@@ -63,9 +73,9 @@ const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMut
 
 const MENU_NEW_BROWSER_ICON = <ThemedGlobe size={16} uniProps={mutedColorMapping} />;
 const MENU_IMPORT_ICON = <ThemedImport size={16} uniProps={mutedColorMapping} />;
+const MENU_FILES_ICON = <ThemedFiles size={16} uniProps={mutedColorMapping} />;
 const MENU_COPY_ICON = <ThemedCopy size={16} uniProps={mutedColorMapping} />;
 const MENU_REOPEN_CLOSED_ICON = <ThemedRotateCcw size={16} uniProps={mutedColorMapping} />;
-const MENU_ARCHIVE_ICON = <ThemedArchive size={16} uniProps={mutedColorMapping} />;
 const MENU_SETTINGS_ICON = <ThemedSettings size={16} uniProps={mutedColorMapping} />;
 
 function WorkspaceHeaderMenuTriggerIcon() {
@@ -94,6 +104,7 @@ const COMPACT_HEADER_BUTTON_HIT_SLOP = { top: 8, bottom: 8 } as const;
  * from the same callbacks, so the two surfaces can't drift.
  */
 export interface WorkspaceHeaderWorkspaceActions {
+  management: { pages: readonly MenuPageDefinition[]; items: React.ReactNode };
   currentBranchName: string | null;
   showWorkspaceSetup: boolean;
   importAgentDisabled: boolean;
@@ -105,13 +116,16 @@ export interface WorkspaceHeaderWorkspaceActions {
 }
 
 interface WorkspaceHeaderWorkspaceActionItemsProps extends WorkspaceHeaderWorkspaceActions {
-  /** Compact sheet only: restores the most recently closed tab in the workspace. */
+  workspaceRef: WorkspaceRef;
+  /** Restores the most recently closed tab in the workspace. */
   reopenClosedTabItem?: ReactElement | null;
   /** The row leading to the workspace's archived agents, when its host can list them. */
   archivedAgentsTrigger: ReactElement | null;
 }
 
 function WorkspaceHeaderWorkspaceActionItems({
+  management,
+  workspaceRef,
   currentBranchName,
   showWorkspaceSetup,
   importAgentDisabled,
@@ -123,9 +137,32 @@ function WorkspaceHeaderWorkspaceActionItems({
   reopenClosedTabItem,
   archivedAgentsTrigger,
 }: WorkspaceHeaderWorkspaceActionItemsProps) {
+  const isCompact = useIsCompactFormFactor();
+  const { serverId, workspaceId, key: workspaceKey } = workspaceRef;
+  const openFiles = useCallback(() => {
+    openExplorerSidebarView({ workspaceKey, isCompact, view: "files" });
+  }, [workspaceKey, isCompact]);
   const { t } = useTranslation();
+  const workspace = useWorkspace(serverId, workspaceId);
+  const repositoryUrl = buildMenuRepositoryUrl({
+    forge: workspace?.forge,
+    forgeWeb: workspace?.forgeWeb,
+    remoteUrl: workspace?.gitRuntime?.remoteUrl,
+  });
+  const handleOpenRepository = useCallback(() => {
+    void openForgeUrl(repositoryUrl);
+  }, [repositoryUrl]);
   return (
     <>
+      {repositoryUrl ? (
+        <DropdownMenuItem
+          testID="workspace-header-open-repository"
+          leading={MENU_NEW_BROWSER_ICON}
+          onSelect={handleOpenRepository}
+        >
+          {t("common.openRepository")}
+        </DropdownMenuItem>
+      ) : null}
       <DropdownMenuItem
         testID="workspace-header-copy-path"
         leading={MENU_COPY_ICON}
@@ -143,6 +180,13 @@ function WorkspaceHeaderWorkspaceActionItems({
           {t("workspace.header.actions.copyBranchName")}
         </DropdownMenuItem>
       ) : null}
+      <DropdownMenuItem
+        testID="workspace-header-open-files"
+        leading={MENU_FILES_ICON}
+        onSelect={openFiles}
+      >
+        {t("common.actions.openFiles")}
+      </DropdownMenuItem>
       <DropdownMenuItem
         testID="workspace-header-import-agent"
         leading={MENU_IMPORT_ICON}
@@ -165,6 +209,7 @@ function WorkspaceHeaderWorkspaceActionItems({
           </DropdownMenuItem>
         </>
       ) : null}
+      {management.items}
     </>
   );
 }
@@ -210,15 +255,40 @@ function WorkspaceHeaderMenuDesktopFrame({
   extraItems?: ReactElement | null;
   needsAttention?: boolean;
 }) {
+  const key = workspace.key;
+  const canReopen = useCanReopenClosedWorkspaceTab(key);
+  const shortcut = useShortcutKeys("paseo.workspace.tab.reopen-closed");
+  const reopen = useCallback(() => {
+    if (key) void reopenClosedWorkspaceTab(key);
+  }, [key]);
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useKeyedState(workspace.key, false);
   const chromeScope = useIconButtonChromeScope();
   const triggerStyle = useIconButtonChromeStyle({ size: "large" });
   const chromeHitSlop = useIconButtonChromeHitSlop("large");
   const archivedAgents = useArchivedAgentsMenu(workspace);
+  const managementPages = workspaceActions.management.pages;
   const pages = useMemo(
-    () => (extraPages ? [...extraPages, ...archivedAgents.pages] : archivedAgents.pages),
-    [archivedAgents.pages, extraPages],
+    () => [...(extraPages ?? []), ...archivedAgents.pages, ...managementPages],
+    [extraPages, archivedAgents.pages, managementPages],
+  );
+  const reopenHint = useMemo(
+    () => (shortcut ? <Shortcut chord={shortcut} /> : undefined),
+    [shortcut],
+  );
+  const reopenItem = useMemo(
+    () => (
+      <DropdownMenuItem
+        testID="workspace-header-reopen-closed-tab"
+        leading={MENU_REOPEN_CLOSED_ICON}
+        trailing={reopenHint}
+        disabled={!canReopen}
+        onSelect={reopen}
+      >
+        {t("workspace.tabs.actions.reopenClosedTab")}
+      </DropdownMenuItem>
+    ),
+    [reopenHint, canReopen, reopen, t],
   );
   return (
     <DropdownMenu open={isOpen} onOpenChange={setIsOpen}>
@@ -241,7 +311,7 @@ function WorkspaceHeaderMenuDesktopFrame({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align={chromeScope === "pill" ? "end" : "start"}
-        width={220}
+        width={284}
         testID="workspace-header-menu"
         pages={pages}
       >
@@ -249,6 +319,8 @@ function WorkspaceHeaderMenuDesktopFrame({
         {extraItems}
         <WorkspaceHeaderWorkspaceActionItems
           {...workspaceActions}
+          workspaceRef={workspace}
+          reopenClosedTabItem={reopenItem}
           archivedAgentsTrigger={archivedAgents.trigger}
         />
       </DropdownMenuContent>
@@ -351,10 +423,16 @@ function HeaderMenuProfileItem({
   );
 }
 
+export type WorkspaceHeaderLaunchesInput = Omit<
+  WorkspaceLaunchesSectionProps,
+  "serverId" | "workspaceId" | "launchErrors" | "onLaunchError" | "onClearLaunchError"
+>;
+
 export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderWorkspaceActions {
   pane?: WorkspaceCompactHeaderActions["pane"];
   onExitFocusMode?: () => void;
   workspace: WorkspaceRef;
+  launches: WorkspaceHeaderLaunchesInput;
   scripts: UseWorkspaceScriptsMenuPagesInput;
   showCreateBrowserTab: boolean;
   canReopenClosedTab: boolean;
@@ -441,6 +519,7 @@ export function WorkspaceHeaderMenuMobileShell({
 
 export function WorkspaceHeaderMenuMobileContent({
   workspace,
+  launches,
   scripts,
   showCreateBrowserTab,
   canReopenClosedTab,
@@ -473,21 +552,20 @@ export function WorkspaceHeaderMenuMobileContent({
   const handleEditProfiles = useCallback(() => {
     router.push(buildSettingsHostSectionRoute(serverId, "terminals") as Href);
   }, [serverId, router]);
-  const { canArchive, archive } = useWorkspaceArchiveAction(workspace);
-  const handleArchiveWorkspace = useCallback(() => {
-    archive();
-  }, [archive]);
   const scriptsMenu = useWorkspaceScriptsMenuPages(scripts);
+  const { launchErrors, onLaunchError, onClearLaunchError } = useWorkspaceLaunchErrors(workspaceId);
+  const hasLaunches = launches.launches.length > 0;
   const pluginMenu = usePluginWorkspaceMenu(serverId, workspaceId);
   const archivedAgents = useArchivedAgentsMenu(workspace);
+  const managementPages = workspaceActions.management.pages;
   const reopenShortcutKeys = useShortcutKeys("paseo.workspace.tab.reopen-closed");
   const reopenShortcut = useMemo(
     () => (reopenShortcutKeys ? <Shortcut chord={reopenShortcutKeys} /> : undefined),
     [reopenShortcutKeys],
   );
   const pages = useMemo(
-    () => [...scriptsMenu.pages, ...pluginMenu.pages, ...archivedAgents.pages],
-    [scriptsMenu.pages, pluginMenu.pages, archivedAgents.pages],
+    () => [...scriptsMenu.pages, ...pluginMenu.pages, ...archivedAgents.pages, ...managementPages],
+    [scriptsMenu.pages, pluginMenu.pages, archivedAgents.pages, managementPages],
   );
   const reopenClosedTabItem = useMemo(
     () => (
@@ -507,7 +585,7 @@ export function WorkspaceHeaderMenuMobileContent({
   return (
     <DropdownMenuContent
       align="start"
-      width={220}
+      width={284}
       testID="workspace-header-menu"
       pages={pages}
       sheetTitle={t("workspace.header.actions.workspaceActions")}
@@ -538,6 +616,17 @@ export function WorkspaceHeaderMenuMobileContent({
           )}
         </DropdownMenuItem>
       ) : null}
+      {hasLaunches ? (
+        <WorkspaceLaunchesSection
+          {...launches}
+          serverId={serverId}
+          workspaceId={workspaceId}
+          launchErrors={launchErrors}
+          onLaunchError={onLaunchError}
+          onClearLaunchError={onClearLaunchError}
+        />
+      ) : null}
+      {hasLaunches && scriptsMenu.trigger ? <DropdownMenuSeparator /> : null}
       {scriptsMenu.trigger}
       {pluginMenu.rows}
       {pluginMenu.rows.length > 0 ? <DropdownMenuSeparator /> : null}
@@ -551,19 +640,12 @@ export function WorkspaceHeaderMenuMobileContent({
         </DropdownMenuItem>
       ) : null}
       <WorkspaceHeaderWorkspaceActionItems
+        workspaceRef={workspace}
         {...workspaceActions}
         reopenClosedTabItem={reopenClosedTabItem}
         archivedAgentsTrigger={archivedAgents.trigger}
       />
-      <DropdownMenuSeparator />
-      <DropdownMenuItem
-        testID="workspace-header-archive-workspace"
-        leading={MENU_ARCHIVE_ICON}
-        disabled={!canArchive}
-        onSelect={handleArchiveWorkspace}
-      >
-        {t("sidebar.workspace.actions.archiveWorkspace")}
-      </DropdownMenuItem>
+
       <DropdownMenuSeparator />
       <DropdownMenuLabel>{t("workspace.tabs.actions.terminalProfilesMenu")}</DropdownMenuLabel>
       {profiles.map((profile) => (

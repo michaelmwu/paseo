@@ -8,12 +8,21 @@ import { ClaudeAgentClient } from "./agent.js";
 async function createPlanApproval(mode: PermissionMode) {
   let requestPermission: CanUseTool | undefined;
   let sdkMode: PermissionMode = mode;
-  const query = Object.assign((async function* () {})(), {
+  // A native query stays open while its permission callback awaits a response.
+  const closed = Promise.withResolvers<void>();
+  const query = {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    async next() {
+      await closed.promise;
+      return { done: true as const, value: undefined };
+    },
     async setPermissionMode(next: PermissionMode) {
       sdkMode = next;
     },
-    close() {},
-  });
+    close: () => closed.resolve(),
+  };
   const client = new ClaudeAgentClient({
     logger: createTestLogger(),
     resolveBinary: async () => "/test/claude",

@@ -19,6 +19,7 @@ export {
   type TimelineEntry,
   type TimelineHead,
   type TimelineImportResult,
+  type TimelineMessages,
   type TimelinePrompts,
   type TimelineIngestResult,
   type TimelineProviderSwitchCommit,
@@ -36,6 +37,11 @@ export {
   type TimelineSeed,
   type TimelineWalkBackOptions,
 } from "./internal/agent-timeline.js";
+export { UnknownTimelineError } from "./internal/backend.js";
+export {
+  SqliteTimelineMessageIndex as TimelineMessageIndex,
+  type MessageIndexAnswer,
+} from "./internal/sqlite-message-index.js";
 export { timelineSchema } from "./internal/sqlite-backend.js";
 
 /**

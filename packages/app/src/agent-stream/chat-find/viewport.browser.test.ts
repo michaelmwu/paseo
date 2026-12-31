@@ -154,7 +154,8 @@ it("steps through the occurrences inside one pill and scrolls to it", async () =
   expect(found).toEqual({ occurrence: 1, count: 2 });
   // The label's glyphs may reach a pixel past the pill's box.
   const top = capture.occurrence!.targetTop()!;
-  expect(Math.abs(top - pill.getBoundingClientRect().top)).toBeLessThanOrEqual(1);
+  // A message-result jump without a find widget leaves 24px above the match.
+  expect(Math.abs(top + 24 - pill.getBoundingClientRect().top)).toBeLessThanOrEqual(1);
   expect(highlightedRanges()).toHaveLength(1);
   expect(selectsExactly(highlightedRanges()[0]!, pill)).toBe(true);
 });
