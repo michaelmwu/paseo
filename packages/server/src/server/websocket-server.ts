@@ -82,6 +82,7 @@ import { join } from "path";
 import { getCachedHostMachineKind } from "./host-machine-kind.js";
 import { getHostName } from "./host-name.js";
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type {
   AgentAttentionEvent,
@@ -258,8 +259,9 @@ import {
   normalizeClientRestartRpcReason,
 } from "./lifecycle-reasons.js";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
-
+import { reachableDirectEndpoints } from "./direct-endpoints.js";
 import { admitSecuredRelaySocket } from "./websocket/secure-relay-ingress.js";
+
 import type { KeyPair, SecurityMode } from "@getpaseo/relay/e2ee";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
 import type {
@@ -391,6 +393,7 @@ interface WebSocketConnectionIdentity {
 
 interface WebSocketServerConfig {
   daemonKeyPair?: KeyPair;
+  getBoundTcpAddresses?: () => readonly (AddressInfo | string | null)[];
   allowedOrigins?: Set<string>;
   hostnames?: HostnamesConfig;
   getAllowedOrigins?: () => Set<string>;
@@ -421,6 +424,13 @@ function resolveSuspendGapDetector(
   if (wsConfig.suspendGapDetector) return wsConfig.suspendGapDetector;
   if (wsConfig.monotonicNow) return new SuspendGapDetector({ now: monotonicNow });
   return sharedSuspendGapDetector;
+}
+
+function boundTcpAddressesGetter(input: {
+  server: HTTPServer;
+  config: WebSocketServerConfig;
+}): () => readonly (AddressInfo | string | null)[] {
+  return input.config.getBoundTcpAddresses ?? (() => [input.server.address()]);
 }
 
 type WebSocketRuntimeMetrics = SessionRuntimeMetrics & CheckoutDiffMetrics;
@@ -1025,6 +1035,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly workspaceAutoName: WorkspaceAutoName;
   private readonly downloadTokenStore: DownloadTokenStore;
   private readonly paseoHome: string;
+  private readonly getBoundTcpAddresses: () => readonly (AddressInfo | string | null)[];
   private readonly loopPresenceOwnerSockets = new WeakSet<WebSocketLike>();
   private readonly loopPresenceBySocket = new WeakMap<WebSocketLike, LoopPresenceSample>();
   private readonly loopPresenceClientIds: ReadonlySet<string>;
@@ -1085,6 +1096,8 @@ export class VoiceAssistantWebSocketServer {
   // The eviction started by the latest policy change, for the RPC that made the change to report.
   private latestPolicyEviction: Promise<number> = Promise.resolve(0);
   private unsubscribeTerminalActivity: (() => void) | null = null;
+  private directEndpointsInterval: ReturnType<typeof setInterval> | null = null;
+  private lastDirectEndpoints = "";
   private unsubscribeWorkspaceMutations: (() => void) | null = null;
   private readonly browserToolsBroker: BrowserToolsBroker | null;
   private readonly hubRelationships: HubRelationshipManagement | null;
@@ -1379,6 +1392,7 @@ export class VoiceAssistantWebSocketServer {
       self: { serverId, label: this.hostLabel, version: this.daemonVersion },
       logger: logger.child({ module: "connected-hosts" }),
     });
+    this.getBoundTcpAddresses = boundTcpAddressesGetter({ server, config: wsConfig });
     this.accessService = auth.accessService;
     this.passwordStore = auth.accessService.passwordStore;
     this.daemonConfigStore = daemonConfigStore;
@@ -1412,6 +1426,7 @@ export class VoiceAssistantWebSocketServer {
     });
 
     this.wss = this.createWebSocketServer(server, wsConfig);
+    this.startDirectEndpointsInterval();
     this.startRuntimeMetricsInterval();
     this.startApplicationSocketLeaseInterval();
 
@@ -1594,6 +1609,23 @@ export class VoiceAssistantWebSocketServer {
     }, APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS);
     this.applicationSocketLeaseInterval = interval;
     (interval as unknown as { unref?: () => void }).unref?.();
+  }
+
+  private getDirectEndpoints(): string[] {
+    return reachableDirectEndpoints({
+      boundAddresses: this.getBoundTcpAddresses(),
+    });
+  }
+
+  private startDirectEndpointsInterval(): void {
+    this.lastDirectEndpoints = JSON.stringify(this.getDirectEndpoints());
+    this.directEndpointsInterval = setInterval(() => {
+      const current = JSON.stringify(this.getDirectEndpoints());
+      if (current === this.lastDirectEndpoints) return;
+      this.lastDirectEndpoints = current;
+      this.broadcastServerInfoUpdate();
+    }, 15_000);
+    this.directEndpointsInterval.unref?.();
   }
 
   // Main-loop stall visibility: terminal frames and agent traffic share one event
@@ -1942,6 +1974,10 @@ export class VoiceAssistantWebSocketServer {
     if (this.applicationSocketLeaseInterval) {
       clearInterval(this.applicationSocketLeaseInterval);
       this.applicationSocketLeaseInterval = null;
+    }
+    if (this.directEndpointsInterval) {
+      clearInterval(this.directEndpointsInterval);
+      this.directEndpointsInterval = null;
     }
     this.applicationSocketLease.clear();
     this.flushRuntimeMetrics({ final: true });
@@ -2588,6 +2624,14 @@ export class VoiceAssistantWebSocketServer {
         await Promise.all(
           this.listSessions().map((activeSession) =>
             activeSession.refreshRecoveredWorkspaceForExternalMutation(workspace),
+          ),
+        );
+      },
+      emitWorkspaceUpdatesForExternalWorkspaceIds: async (workspaceIds) => {
+        const workspaceIdList = Array.from(workspaceIds);
+        await Promise.all(
+          this.listSessions().map((activeSession) =>
+            activeSession.emitWorkspaceUpdatesForExternalWorkspaceIds(workspaceIdList),
           ),
         );
       },
@@ -3700,6 +3744,7 @@ export class VoiceAssistantWebSocketServer {
       version: this.daemonVersion,
       ...(machineKind ? { machineKind } : {}),
       sourceId: session.getHostSourceId(),
+      directEndpoints: this.getDirectEndpoints(),
       permissions: session.getPermissions(),
       // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.
       desktopManaged: this.daemonRuntimeConfig?.desktopManaged === true,
@@ -3718,6 +3763,7 @@ export class VoiceAssistantWebSocketServer {
         hostInstructionRegistrationRecovery: this.hostInstructions !== undefined,
         hostActivitySummary: this.hostInstructions !== undefined,
         hostMultiplexing: true,
+        learnedDirectEndpoints: true,
         // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.
         relayProtectedSecurity: true,
         usageSetting: true,

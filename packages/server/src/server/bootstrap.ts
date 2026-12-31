@@ -2610,6 +2610,7 @@ async function assemblePaseoDaemon({
               mcpBaseUrl,
               {
                 daemonKeyPair: daemonKeyPair.keyPair,
+                getBoundTcpAddresses: () => listeners.boundTcpAddresses(),
                 getAllowedOrigins: () => allowedOrigins,
                 getHostnames: () => configuredHostnames,
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,

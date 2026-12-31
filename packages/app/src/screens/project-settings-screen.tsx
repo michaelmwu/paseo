@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
@@ -7,9 +7,11 @@ import { StyleSheet } from "react-native-unistyles";
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useHostQuery } from "@/data/host-query";
 import equal from "fast-deep-equal";
+import * as Clipboard from "expo-clipboard";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Plus from "lucide-react-native/icons/plus";
 import { ProjectIconView } from "@/components/project-icon-view";
+import { ProjectLinksEntry } from "@/components/project-links-entry";
 import type {
   PaseoConfigRaw,
   PaseoConfigRevision,
@@ -39,6 +41,7 @@ import {
   SettingsDetailHeader,
   SettingsIconButton,
   SettingsIconButtons,
+  SettingsDetailRow,
   SettingsRow,
 } from "@/components/settings";
 import {
@@ -47,6 +50,7 @@ import {
 } from "@/components/settings/unsaved-changes";
 import { useProjects } from "@/hooks/use-projects";
 import { useRetainedValue } from "@/hooks/use-retained-value";
+import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
 import { useProjectIcons } from "@/projects/icons";
 import { createProjectIconTarget } from "@/projects/icon-target";
@@ -55,14 +59,21 @@ import { useHostRuntimeClient, useHostRuntimeSnapshot } from "@/runtime/host-run
 import { useHostFeature } from "@/runtime/host-features";
 import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import { useToast } from "@/contexts/toast-context";
+import { forgeFromRemoteUrl } from "@/git/forge";
+import { buildForgeRepositoryUrl } from "@/git/forge-url";
+import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import { openExternalUrl } from "@/utils/open-external-url";
+import { openDesktopTarget, useDesktopOpenTargets } from "@/workspace/desktop-open-targets";
 import {
   applyDraftToConfig,
   configToDraft,
+  getDuplicateLaunchNames,
   METADATA_PROMPT_KEYS,
   type LifecycleOriginalKind,
   type MetadataPromptKey,
   type ProjectConfigDraft,
+  type ProjectLaunchDraft,
   type ProjectScriptDraft,
 } from "@/utils/project-config-form";
 import {
@@ -126,7 +137,7 @@ export default function ProjectSettingsScreen({
   projectId,
   onBackToProjects,
 }: ProjectSettingsScreenProps) {
-  const { projects } = useProjects();
+  const { projects, projectLinkPlacements, projectLinkSuggestions } = useProjects();
   const project = useMemo(
     () => getProjectSummaryForHostProject(projects, serverId, projectId),
     [projectId, projects, serverId],
@@ -200,21 +211,33 @@ export default function ProjectSettingsScreen({
     })();
   }, [liveTarget, removeProject]);
 
-  if (!shownTarget) {
-    return <NoProject onBackToProjects={onBackToProjects} />;
-  }
-
+  // The link dialog belongs to the route. A host can disconnect during a device-local save.
   return (
-    <ProjectSettingsBody
-      key={shownTarget.key}
-      project={shownTarget.project}
-      selectedHost={shownTarget.selectedHost}
-      client={shownTarget.client}
-      isHostGone={isHostGone}
-      isRemoving={isRemoving || Boolean(heldTarget?.done)}
-      onRemoveProject={handlePressRemove}
-      onBackToProjects={onBackToProjects}
-    />
+    <ProjectLinksEntry
+      key={JSON.stringify([serverId, projectId])}
+      serverId={serverId}
+      projectId={projectId}
+      placements={projectLinkPlacements}
+      suggestions={projectLinkSuggestions}
+    >
+      {(entry) =>
+        shownTarget ? (
+          <ProjectSettingsBody
+            key={shownTarget.key}
+            project={shownTarget.project}
+            selectedHost={shownTarget.selectedHost}
+            client={shownTarget.client}
+            isHostGone={isHostGone}
+            isRemoving={isRemoving || Boolean(heldTarget?.done)}
+            onRemoveProject={handlePressRemove}
+            onBackToProjects={onBackToProjects}
+            projectLinksEntry={entry}
+          />
+        ) : (
+          <NoProject onBackToProjects={onBackToProjects} />
+        )
+      }
+    </ProjectLinksEntry>
   );
 }
 
@@ -271,6 +294,7 @@ interface ProjectSettingsBodyProps {
   isRemoving: boolean;
   onRemoveProject: () => void;
   onBackToProjects: () => void;
+  projectLinksEntry: ReactNode;
 }
 
 function ProjectSettingsBody({
@@ -281,6 +305,7 @@ function ProjectSettingsBody({
   isRemoving,
   onRemoveProject,
   onBackToProjects,
+  projectLinksEntry,
 }: ProjectSettingsBodyProps) {
   const { t } = useTranslation();
   const isOffline = !selectedHost.isOnline || isHostGone || !client;
@@ -318,6 +343,10 @@ function ProjectSettingsBody({
 
   const data = readQuery.data;
   const supportsCustomIcon = useHostFeature(selectedHost.serverId, "projectCustomIcon");
+  const supportsWorkspaceLaunchManagement = useHostFeature(
+    selectedHost.serverId,
+    "workspaceLaunchManagement",
+  );
   const customIconRevision = selectedHost.customIconRevision ?? null;
   const projectIconTargets = useMemo(() => {
     const target = createProjectIconTarget({
@@ -395,6 +424,31 @@ function ProjectSettingsBody({
     [isOffline, openEditSheet, t],
   );
 
+  const content = renderContent({
+    readQuery,
+    loadedConfig,
+    loadedRevision,
+    hasUncommittedWorktreeSetupChanges,
+    readError,
+    selectedHost,
+    queryKey,
+    client,
+    supportsWorkspaceLaunchManagement,
+    onReload: handleReload,
+    onDirtyChange: setIsFormDirty,
+    reloadVersion,
+    isOffline,
+    onBackToProjects,
+    projectLinks: (
+      <SettingsGroup
+        title={t("settings.projectLinks.entry.sectionTitle")}
+        testID="project-links-group"
+      >
+        {projectLinksEntry}
+      </SettingsGroup>
+    ),
+  });
+
   return (
     <View role="main">
       <SettingsDetailHeader
@@ -403,6 +457,8 @@ function ProjectSettingsBody({
         title={selectedHost.projectName}
         trailing={editButton}
       />
+
+      <ProjectDetailsGroup selectedHost={selectedHost} />
 
       <ProjectEditSheet
         // A new instance per open seeds the form from the project as it stands now.
@@ -425,26 +481,100 @@ function ProjectSettingsBody({
         testID="project-settings-offline-alert"
       />
 
-      {renderContent({
-        readQuery,
-        loadedConfig,
-        loadedRevision,
-        hasUncommittedWorktreeSetupChanges,
-        readError,
-        selectedHost,
-        queryKey,
-        client,
-        onReload: handleReload,
-        onDirtyChange: setIsFormDirty,
-        reloadVersion,
-        isOffline,
-        onBackToProjects,
-      })}
+      {content}
 
       {!readQuery.isLoading && (!isOffline || Boolean(loadedConfig)) ? (
         <ProjectDangerZone removing={isRemoving} disabled={isOffline} onRemove={onRemoveProject} />
       ) : null}
     </View>
+  );
+}
+
+function ProjectDetailsGroup({ selectedHost }: { selectedHost: ProjectHostEntry }) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const { serverId, serverName, repoRoot } = selectedHost;
+  const isLocalExecution = useIsLocalDaemon(serverId);
+  const { targets } = useDesktopOpenTargets({ isLocalExecution });
+  const fileManager = targets.find((target) => target.kind === "file-manager");
+  const { status, refetch: refetchCheckoutStatus } = useCheckoutStatusQuery({
+    serverId,
+    cwd: repoRoot,
+  });
+  // Project roots without an active workspace do not receive checkout status pushes.
+  useFocusEffect(
+    useCallback(() => {
+      void refetchCheckoutStatus({ cancelRefetch: false });
+    }, [refetchCheckoutStatus]),
+  );
+  const repositoryUrl = status?.isGit
+    ? buildForgeRepositoryUrl(forgeFromRemoteUrl(status.remoteUrl), status)
+    : null;
+  const { mutate: openFileManager, isPending: isOpeningSourceDirectory } = useMutation({
+    mutationFn: (editorId: string) => openDesktopTarget({ editorId, workspacePath: repoRoot }),
+    onError: () => toast.error(t("sidebar.project.actions.openFolderFailed")),
+  });
+
+  const copySourceDirectory = useCallback(async () => {
+    try {
+      if (await Clipboard.setStringAsync(repoRoot)) {
+        toast.copied(t("common.states.copied"));
+        return;
+      }
+    } catch {
+      // Some platforms throw on clipboard failure, others return false.
+    }
+    toast.error(t("common.errors.unableToCopy"));
+  }, [repoRoot, t, toast]);
+
+  const openSourceDirectory = useCallback(() => {
+    if (fileManager) {
+      openFileManager(fileManager.id);
+    }
+  }, [fileManager, openFileManager]);
+
+  const openRepository = useCallback(() => {
+    if (repositoryUrl) {
+      void openExternalUrl(repositoryUrl).catch(() =>
+        toast.error(t("settings.project.details.openRepositoryFailed")),
+      );
+    }
+  }, [repositoryUrl, t, toast]);
+
+  return (
+    <SettingsGroup title={t("settings.project.details.title")} testID="project-details-section">
+      <SettingsCard>
+        <SettingsRow label={t("settings.groups.host")} hint={serverName} />
+        <SettingsRow label={t("settings.project.details.sourceDirectory")} hint={repoRoot}>
+          <View style={styles.sourceDirectoryActions}>
+            <Button
+              variant="outline"
+              accessibilityLabel={t("settings.project.details.copySourceDirectory")}
+              onPress={copySourceDirectory}
+            >
+              {t("common.actions.copy")}
+            </Button>
+            {fileManager ? (
+              <Button
+                variant="outline"
+                loading={isOpeningSourceDirectory}
+                onPress={openSourceDirectory}
+              >
+                {t("workspace.fileActions.openIn", { target: fileManager.label })}
+              </Button>
+            ) : null}
+          </View>
+        </SettingsRow>
+        {repositoryUrl ? (
+          <SettingsDetailRow
+            label={t("settings.project.details.repository")}
+            hint={repositoryUrl}
+            external
+            onPress={openRepository}
+          />
+        ) : null}
+      </SettingsCard>
+    </SettingsGroup>
   );
 }
 
@@ -495,11 +625,13 @@ interface RenderContentInput {
   selectedHost: ProjectHostEntry;
   queryKey: readonly [string, string, string];
   client: DaemonClient | null;
+  supportsWorkspaceLaunchManagement: boolean;
   onReload: () => void;
   onDirtyChange: (isDirty: boolean) => void;
   reloadVersion: number;
   isOffline: boolean;
   onBackToProjects: () => void;
+  projectLinks: ReactNode;
 }
 
 function renderContent({
@@ -511,37 +643,50 @@ function renderContent({
   selectedHost,
   queryKey,
   client,
+  supportsWorkspaceLaunchManagement,
   onReload,
   onDirtyChange,
   reloadVersion,
   isOffline,
   onBackToProjects,
+  projectLinks,
 }: RenderContentInput) {
+  const withProjectLinks = (status: ReactNode) => (
+    <>
+      {status}
+      {projectLinks}
+    </>
+  );
+
   if (readQuery.isLoading && !loadedConfig) {
-    return (
+    return withProjectLinks(
       <View style={styles.centered}>
         <LoadingSpinner color={ResolveSpinnerColor()} />
-      </View>
+      </View>,
     );
   }
 
   if (isOffline && !loadedConfig) {
-    return <NoEditableTarget onBackToProjects={onBackToProjects} />;
+    return withProjectLinks(<NoEditableTarget onBackToProjects={onBackToProjects} />);
   }
 
   if (readQuery.isError && !loadedConfig) {
-    return <ReadFailureCallout kind="transport" error={readQuery.error} onReload={onReload} />;
+    return withProjectLinks(
+      <ReadFailureCallout kind="transport" error={readQuery.error} onReload={onReload} />,
+    );
   }
 
   if (readError && !loadedConfig) {
-    return <ReadFailureCallout kind={readError.code} error={null} onReload={onReload} />;
+    return withProjectLinks(
+      <ReadFailureCallout kind={readError.code} error={null} onReload={onReload} />,
+    );
   }
 
   if (!loadedConfig) {
-    return (
+    return withProjectLinks(
       <View style={styles.centered}>
         <LoadingSpinner color={ResolveSpinnerColor()} />
-      </View>
+      </View>,
     );
   }
 
@@ -573,7 +718,10 @@ function renderContent({
         isOffline={isOffline}
         onReload={onReload}
         onDirtyChange={onDirtyChange}
-      />
+        supportsWorkspaceLaunchManagement={supportsWorkspaceLaunchManagement}
+      >
+        {projectLinks}
+      </ProjectConfigForm>
     </>
   );
 }
@@ -648,6 +796,7 @@ function errorToDetail(error: unknown): string | null {
 }
 
 interface ProjectConfigFormProps {
+  children: ReactNode;
   baseConfig: PaseoConfigRaw;
   revision: PaseoConfigRevision | null;
   hasUncommittedWorktreeSetupChanges: boolean;
@@ -655,11 +804,13 @@ interface ProjectConfigFormProps {
   queryKey: readonly [string, string, string];
   client: DaemonClient | null;
   isOffline: boolean;
+  supportsWorkspaceLaunchManagement: boolean;
   onReload: () => void;
   onDirtyChange: (isDirty: boolean) => void;
 }
 
 function ProjectConfigForm({
+  children,
   baseConfig,
   revision,
   hasUncommittedWorktreeSetupChanges,
@@ -667,6 +818,7 @@ function ProjectConfigForm({
   queryKey,
   client,
   isOffline,
+  supportsWorkspaceLaunchManagement,
   onReload,
   onDirtyChange,
 }: ProjectConfigFormProps) {
@@ -713,6 +865,8 @@ function ProjectConfigForm({
   });
   const [writeError, setWriteError] = useState<ProjectConfigRpcError | null>(null);
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null);
+  const [editingLaunchId, setEditingLaunchId] = useState<string | null>(null);
+  const [launchBeforeEditing, setLaunchBeforeEditing] = useState<ProjectLaunchDraft | null>(null);
 
   const saveMutation = useMutation({
     mutationFn: async (input: {
@@ -762,9 +916,20 @@ function ProjectConfigForm({
 
   const handleSave = useCallback(() => {
     if (writeError?.code === "stale_project_config") return;
-    const config = applyDraftToConfig({ draft, base: baseState.config });
+    const config = applyDraftToConfig({
+      draft,
+      base: baseState.config,
+      editLaunches: supportsWorkspaceLaunchManagement,
+    });
     saveMutation.mutate({ config, expectedRevision: baseState.revision });
-  }, [draft, baseState.config, baseState.revision, writeError, saveMutation]);
+  }, [
+    draft,
+    baseState.config,
+    baseState.revision,
+    writeError,
+    saveMutation,
+    supportsWorkspaceLaunchManagement,
+  ]);
 
   const handleReload = useCallback(() => {
     setWriteError(null);
@@ -869,11 +1034,101 @@ function ProjectConfigForm({
     setEditingScriptId(null);
   }, []);
 
+  const handleRemoveLaunch = useCallback(
+    async (launch: ProjectLaunchDraft) => {
+      const ok = await confirmDialog({
+        title: t("settings.project.launches.removeTitle"),
+        message: t("settings.project.launches.removeMessage", {
+          name: launch.name || t("settings.project.launches.removeFallbackName"),
+        }),
+        confirmLabel: t("settings.project.launches.actions.remove"),
+        cancelLabel: t("settings.project.actions.cancel"),
+        destructive: true,
+      });
+      if (!ok) return;
+      updateDraft((d) => ({
+        ...d,
+        launches: d.launches.filter((entry) => entry.id !== launch.id),
+      }));
+    },
+    [t, updateDraft],
+  );
+
+  const handleEditLaunch = useCallback((launch: ProjectLaunchDraft) => {
+    setLaunchBeforeEditing({ ...launch });
+    setEditingLaunchId(launch.id);
+  }, []);
+
+  const handleAddLaunch = useCallback(() => {
+    const id = `launch-draft-new-${Date.now()}`;
+    setLaunchBeforeEditing(null);
+    updateDraft((d) => ({
+      ...d,
+      launches: [
+        ...d.launches,
+        {
+          id,
+          name: "",
+          commandText: "",
+          rawEntry: {},
+        },
+      ],
+    }));
+    setEditingLaunchId(id);
+  }, [updateDraft]);
+
+  const handleEditingLaunchDraftChange = useCallback(
+    (next: ProjectLaunchDraft) => {
+      updateDraft((d) => ({
+        ...d,
+        launches: d.launches.map((entry) => (entry.id === next.id ? next : entry)),
+      }));
+    },
+    [updateDraft],
+  );
+
+  const handleCancelEditingLaunch = useCallback(() => {
+    if (!editingLaunchId) {
+      return;
+    }
+    updateDraft((d) => {
+      if (launchBeforeEditing?.id === editingLaunchId) {
+        return {
+          ...d,
+          launches: d.launches.map((row) =>
+            row.id === editingLaunchId ? launchBeforeEditing : row,
+          ),
+        };
+      }
+      return { ...d, launches: d.launches.filter((row) => row.id !== editingLaunchId) };
+    });
+    setEditingLaunchId(null);
+    setLaunchBeforeEditing(null);
+  }, [editingLaunchId, launchBeforeEditing, updateDraft]);
+
+  const handleSaveEditingLaunch = useCallback(() => {
+    setEditingLaunchId(null);
+    setLaunchBeforeEditing(null);
+  }, []);
+
   const editingScript = draft.scripts.find((entry) => entry.id === editingScriptId);
+  const editingLaunch = draft.launches.find((entry) => entry.id === editingLaunchId);
+
+  const duplicateLaunchNames = useMemo(
+    () => getDuplicateLaunchNames(draft.launches),
+    [draft.launches],
+  );
 
   const hasInvalidScripts = useMemo(
     () => draft.scripts.some((script) => validateScript(script, t).hasErrors),
     [draft.scripts, t],
+  );
+
+  const hasInvalidLaunches = useMemo(
+    () =>
+      supportsWorkspaceLaunchManagement &&
+      draft.launches.some((launch) => validateLaunch(launch, t, duplicateLaunchNames).hasErrors),
+    [draft.launches, duplicateLaunchNames, t, supportsWorkspaceLaunchManagement],
   );
 
   const scriptsTrailing = useMemo(
@@ -888,6 +1143,20 @@ function ProjectConfigForm({
       </SettingsIconButtons>
     ),
     [handleAddScript, t],
+  );
+
+  const launchesTrailing = useMemo(
+    () => (
+      <SettingsIconButtons>
+        <SettingsIconButton
+          icon={Plus}
+          label={t("settings.project.launches.actions.add")}
+          onPress={handleAddLaunch}
+          testID="launches-add-button"
+        />
+      </SettingsIconButtons>
+    ),
+    [handleAddLaunch, t],
   );
 
   const setupDocsLink = useMemo(
@@ -911,7 +1180,8 @@ function ProjectConfigForm({
 
   const isStale = writeError?.code === "stale_project_config";
   const isWriteFailed = writeError?.code === "write_failed";
-  const saveDisabled = isOffline || saveMutation.isPending || isStale || hasInvalidScripts;
+  const saveDisabled =
+    isOffline || saveMutation.isPending || isStale || hasInvalidScripts || hasInvalidLaunches;
 
   return (
     <View>
@@ -991,6 +1261,31 @@ function ProjectConfigForm({
           )}
         </SettingsCard>
       </SettingsGroup>
+
+      {supportsWorkspaceLaunchManagement ? (
+        <SettingsGroup
+          title={t("settings.project.launches.title")}
+          info={t("settings.project.launches.info")}
+          trailing={launchesTrailing}
+          testID="launches-group"
+        >
+          <SettingsCard testID="launches-list">
+            {draft.launches.length === 0 ? (
+              <SettingsRow hint={t("settings.project.launches.empty")} />
+            ) : (
+              draft.launches.map((launch) => (
+                <LaunchRow
+                  key={launch.id}
+                  launch={launch}
+                  onEdit={handleEditLaunch}
+                  onRemove={handleRemoveLaunch}
+                />
+              ))
+            )}
+          </SettingsCard>
+        </SettingsGroup>
+      ) : null}
+      {children}
 
       <SettingsGroup
         title={t("settings.project.metadata.title")}
@@ -1080,6 +1375,15 @@ function ProjectConfigForm({
           onChange={handleEditingDraftChange}
           onCancel={handleCancelEditing}
           onSave={handleSaveEditing}
+        />
+      ) : null}
+      {editingLaunch ? (
+        <LaunchEditModal
+          launch={editingLaunch}
+          duplicateLaunchNames={duplicateLaunchNames}
+          onChange={handleEditingLaunchDraftChange}
+          onCancel={handleCancelEditingLaunch}
+          onSave={handleSaveEditingLaunch}
         />
       ) : null}
     </View>
@@ -1198,6 +1502,51 @@ function ScriptRow({ script, onEdit, onRemove }: ScriptRowProps) {
   );
 }
 
+interface LaunchRowProps {
+  launch: ProjectLaunchDraft;
+  onEdit: (launch: ProjectLaunchDraft) => void;
+  onRemove: (launch: ProjectLaunchDraft) => void;
+}
+
+function LaunchRow({ launch, onEdit, onRemove }: LaunchRowProps) {
+  const { t } = useTranslation();
+  const handleEdit = useCallback(() => onEdit(launch), [launch, onEdit]);
+  const handleRemove = useCallback(() => onRemove(launch), [launch, onRemove]);
+  return (
+    <View style={styles.scriptRow} testID={`launch-row-${launch.id}`}>
+      <Pressable style={styles.scriptRowMain} onPress={handleEdit}>
+        <Text style={styles.scriptTitle} numberOfLines={1}>
+          {launch.name || t("settings.project.launches.untitled")}
+        </Text>
+        <Text style={styles.scriptHint} numberOfLines={1}>
+          {launch.commandText.split("\n")[0] ?? ""}
+        </Text>
+      </Pressable>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          accessibilityLabel={t("settings.project.launches.menuAccessibility")}
+          testID={`launch-row-menu-${launch.id}`}
+          style={styles.scriptKebab}
+        >
+          <MoreVertical size={ICON_SIZE} color={styles.chevronColor.color} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" minWidth={160}>
+          <DropdownMenuItem testID={`launch-action-${launch.id}-edit`} onSelect={handleEdit}>
+            {t("settings.project.launches.actions.edit")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            testID={`launch-action-${launch.id}-remove`}
+            destructive
+            onSelect={handleRemove}
+          >
+            {t("settings.project.launches.actions.remove")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </View>
+  );
+}
+
 function scriptHint(script: ProjectScriptDraft, t: TFunction): string {
   const pieces: string[] = [];
   if (script.type) pieces.push(script.type);
@@ -1217,6 +1566,27 @@ function validateScript(script: ProjectScriptDraft, t: TFunction): ScriptValidat
     script.name.trim().length === 0 ? t("settings.project.scripts.nameRequired") : null;
   const commandError =
     script.commandText.trim().length === 0 ? t("settings.project.scripts.commandRequired") : null;
+  return {
+    hasErrors: Boolean(nameError || commandError),
+    nameError,
+    commandError,
+  };
+}
+
+function validateLaunch(
+  launch: ProjectLaunchDraft,
+  t: TFunction,
+  duplicateLaunchNames: ReadonlySet<string>,
+): ScriptValidation {
+  const trimmedName = launch.name.trim();
+  let nameError: string | null = null;
+  if (trimmedName.length === 0) {
+    nameError = t("settings.project.launches.nameRequired");
+  } else if (duplicateLaunchNames.has(trimmedName)) {
+    nameError = t("settings.project.launches.nameDuplicate");
+  }
+  const commandError =
+    launch.commandText.trim().length === 0 ? t("settings.project.launches.commandRequired") : null;
   return {
     hasErrors: Boolean(nameError || commandError),
     nameError,
@@ -1358,7 +1728,120 @@ function ScriptEditModal({ script, onChange, onCancel, onSave }: ScriptEditModal
   );
 }
 
+interface LaunchEditModalProps {
+  launch: ProjectLaunchDraft;
+  duplicateLaunchNames: ReadonlySet<string>;
+  onChange: (next: ProjectLaunchDraft) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}
+
+function LaunchEditModal({
+  launch,
+  duplicateLaunchNames,
+  onChange,
+  onCancel,
+  onSave,
+}: LaunchEditModalProps) {
+  const { t } = useTranslation();
+  const [touched, setTouched] = useState<ScriptFieldsTouched>(NONE_TOUCHED);
+
+  useEffect(() => {
+    setTouched(NONE_TOUCHED);
+  }, [launch.id]);
+
+  const markTouched = useCallback((field: keyof ScriptFieldsTouched) => {
+    setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+  }, []);
+  const handleNameChange = useCallback(
+    (text: string) => onChange({ ...launch, name: text }),
+    [launch, onChange],
+  );
+  const handleCommandChange = useCallback(
+    (text: string) => onChange({ ...launch, commandText: text }),
+    [launch, onChange],
+  );
+  const handleNameBlur = useCallback(() => markTouched("name"), [markTouched]);
+  const handleCommandBlur = useCallback(() => markTouched("command"), [markTouched]);
+  const validation = validateLaunch(launch, t, duplicateLaunchNames);
+  const showNameError = touched.name && validation.nameError;
+  const showCommandError = touched.command && validation.commandError;
+  const handleSavePress = useCallback(() => {
+    if (validation.hasErrors) {
+      setTouched(ALL_TOUCHED);
+      return;
+    }
+    onSave();
+  }, [onSave, validation.hasErrors]);
+  const sheetHeader = useMemo<SheetHeader>(
+    () => ({
+      title: launch.name
+        ? t("settings.project.launches.editLaunch", { name: launch.name })
+        : t("settings.project.launches.newLaunch"),
+    }),
+    [launch.name, t],
+  );
+
+  return (
+    <AdaptiveModalSheet
+      visible
+      header={sheetHeader}
+      onClose={onCancel}
+      testID="launch-edit-modal"
+      desktopMaxWidth={560}
+    >
+      <Field
+        label={t("settings.project.launches.name")}
+        error={showNameError ? validation.nameError : null}
+        errorTestID="launch-edit-name-error"
+      >
+        <FormTextInput
+          testID="launch-edit-name"
+          accessibilityLabel={t("settings.project.launches.nameAccessibility")}
+          initialValue={launch.name}
+          onChangeText={handleNameChange}
+          onBlur={handleNameBlur}
+          placeholder="dev"
+          invalid={Boolean(showNameError)}
+        />
+      </Field>
+      <Field
+        label={t("settings.project.launches.command")}
+        error={showCommandError ? validation.commandError : null}
+        errorTestID="launch-edit-command-error"
+      >
+        <FormTextInput
+          testID="launch-edit-command"
+          accessibilityLabel={t("settings.project.launches.commandAccessibility")}
+          multiline
+          numberOfLines={4}
+          monospace
+          initialValue={launch.commandText}
+          onChangeText={handleCommandChange}
+          onBlur={handleCommandBlur}
+          placeholder="./bin/dev"
+          invalid={Boolean(showCommandError)}
+        />
+      </Field>
+      <Text style={styles.modalHint}>{t("settings.project.launches.commandHint")}</Text>
+      <View style={styles.modalFooter}>
+        <Button onPress={onCancel} variant="ghost" size="md" testID="launch-edit-cancel">
+          {t("settings.project.actions.cancel")}
+        </Button>
+        <Button onPress={handleSavePress} variant="default" size="md" testID="launch-edit-save">
+          {t("settings.project.actions.save")}
+        </Button>
+      </View>
+    </AdaptiveModalSheet>
+  );
+}
+
 const styles = StyleSheet.create((theme) => ({
+  sourceDirectoryActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: theme.spacing[2],
+  },
   noTargetContainer: {
     padding: theme.spacing[4],
     alignItems: "flex-start",
