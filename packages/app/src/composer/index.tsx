@@ -154,6 +154,7 @@ import {
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   deleteAttachments,
+  holdSavedAttachments,
   persistAttachmentFromBlob,
   persistAttachmentFromDataUrl,
   persistAttachmentFromFileUri,
@@ -2102,13 +2103,15 @@ function ComposerContentImpl({
     ) => {
       setAttachingImageTargets((targets) => [...targets, targetKey]);
       try {
-        const newImages = await pickAndPersistImages({
-          pickImages: pickSource,
-          persister: composerImageAttachmentPersister,
+        await holdSavedAttachments(async () => {
+          const newImages = await pickAndPersistImages({
+            pickImages: pickSource,
+            persister: composerImageAttachmentPersister,
+          });
+          if (newImages.length > 0) {
+            addImages(newImages);
+          }
         });
-        if (newImages.length > 0) {
-          addImages(newImages);
-        }
       } catch (error) {
         console.error("[Composer] Failed to attach images:", error);
         toastErrorRef.current(failureMessage);
@@ -2166,7 +2169,7 @@ function ComposerContentImpl({
     async (files: SelectedFile[]) => {
       if (files.length === 0) return;
       if (!client) {
-        toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+        toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
         return;
       }
 
@@ -2200,7 +2203,7 @@ function ComposerContentImpl({
 
   const handlePickFile = useCallback(async () => {
     if (!client) {
-      toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+      toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
       return;
     }
     try {
@@ -2221,7 +2224,7 @@ function ComposerContentImpl({
         const files = droppedItemsToSelectedFiles(items);
         if (files.length === 0) return;
         if (!client || !isConnected) {
-          toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+          toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
           return;
         }
         focusInput();

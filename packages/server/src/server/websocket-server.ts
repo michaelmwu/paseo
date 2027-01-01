@@ -30,7 +30,6 @@ import {
   agentTakeoverHooks,
   sendPreparedPromptToAgent,
   waitForAgentRunStartWithTimeout,
-  waitForQueuedRunStart,
 } from "./agent/agent-prompt.js";
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { loadAgentHistory } from "./agent/agent-loading.js";
@@ -1314,10 +1313,9 @@ export class VoiceAssistantWebSocketServer {
                 clientMessageId: batch.messageIds[0],
                 submittedMessages: batch.submittedMessages,
               },
+              rearchiveOnLoadFailure: batch.rearchiveOnLoadFailure,
             });
-        if (dispatch.disposition === "turn_started")
-          await waitForQueuedRunStart(agentManager, batch.recipientId, dispatch.started);
-        return dispatch.disposition;
+        return dispatch;
       },
       awaitStart: (agentId, started) =>
         waitForAgentRunStartWithTimeout(agentManager, agentId, started),
@@ -1835,8 +1833,8 @@ export class VoiceAssistantWebSocketServer {
     caller: PluginScopedSessionIdentity,
     ws: WebSocketLike,
   ): Promise<{ closed: Promise<void> }> {
+    const liveScope = this.resolveScopedScope(pluginId, caller);
     const livePermissions = this.resolveScopedPermissions(caller);
-    const liveScope = this.resolveScopedScope(caller);
     return this.attachRegisteredPluginSocket(
       ws,
       {
@@ -5338,15 +5336,18 @@ export class VoiceAssistantWebSocketServer {
     }).permissions;
   }
 
-  private resolveScopedScope(caller: PluginScopedSessionIdentity): SessionScope | undefined {
-    if (caller.parentSessionId) {
-      for (const connection of this.snapshotSessionConnections()) {
-        if (connection.session.getSessionId() === caller.parentSessionId) {
-          return connection.session.getScope();
-        }
-      }
-    }
-    return caller.scope;
+  private resolveScopedScope(
+    pluginId: string,
+    caller: PluginScopedSessionIdentity,
+  ): SessionScope | undefined {
+    if (caller.parentSessionId === undefined) return caller.scope;
+
+    // The caller may have been evicted before the handler first used context.paseo.
+    const parent = this.snapshotSessionConnections().find(
+      ({ session }) => session.getSessionId() === caller.parentSessionId,
+    );
+    if (!parent) throw new Error(`The session that called plugin ${pluginId} has ended`);
+    return parent.session.getScope();
   }
 
   private isAnyPluginSocket(ws: WebSocketLike): boolean {

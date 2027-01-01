@@ -2859,7 +2859,7 @@ export class Session {
             internal: event.agent.internal,
             background: event.agent.background,
             lifecycle: event.agent.lifecycle,
-            pendingPermissionCount: event.agent.pendingPermissions?.size ?? 0,
+            pendingPermissionCount: event.agent.pendingPermissions.size,
             requiresAttention: event.agent.attention?.requiresAttention === true,
             attentionReason: event.agent.attention?.requiresAttention
               ? event.agent.attention.attentionReason
@@ -2896,6 +2896,8 @@ export class Session {
           );
           return;
         }
+
+        if (event.type === "out_of_band_completed") return;
 
         const serializedEvent = serializeAgentStreamEvent(event.event);
         if (!serializedEvent) {
@@ -11420,26 +11422,17 @@ export class Session {
     }
   }
 
-  private async prepareAgentMessage(
-    agentId: string,
-    text: string,
-    caller?: DaemonCaller,
-  ): Promise<void> {
-    await ensureAgentLoaded(agentId, {
-      agentManager: this.agentManager,
-      agentStorage: this.agentStorage,
-      logger: this.sessionLogger,
-      ...(caller ? { caller } : {}),
-    });
-    await this.setProvisionalTitle(agentId, text);
-  }
-
   /** Name an untitled chat after its first message. */
   private async setProvisionalTitle(agentId: string, text: string): Promise<void> {
     const stored = await this.agentStorage.get(agentId);
     if (stored && !stored.title && !stored.lastUserMessageAt) {
-      const { provisionalTitle } = resolveCreateAgentTitles({ initialPrompt: text });
-      if (provisionalTitle) await this.agentManager.setTitle(agentId, provisionalTitle);
+      const { provisionalTitle } = resolveCreateAgentTitles({
+        initialPrompt: text,
+      });
+      if (!provisionalTitle) return;
+      await this.agentManager.updateAgentMetadata(agentId, {
+        title: provisionalTitle,
+      });
     }
   }
 
@@ -11643,6 +11636,15 @@ export class Session {
     return queued ? { deliveryStatus: "queued", messageId } : undefined;
   }
 
+  /**
+   * A direct send is only in memory until the chat has loaded, so the queue saves it first.
+   */
+  private mustSaveBeforeLoading(agentId: string): boolean {
+    return typeof this.agentManager.hasInteractiveSession === "function"
+      ? !this.agentManager.hasInteractiveSession(agentId)
+      : false;
+  }
+
   /** Save a message in the agent's queue, which delivers it in order. */
   private async enqueueAgentMessage(input: {
     agentId: string;
@@ -11656,12 +11658,15 @@ export class Session {
     activeTurnBehavior: AgentMessageBehavior;
     sessionMode?: string;
     providerSwitch?: QueuedProviderSwitch;
+    /** A direct send that is only here to be saved while the agent loads. */
+    direct?: boolean;
   }): Promise<AgentMessageReceipt> {
     const { agentId, messageId, text, identity, sender, activeTurnBehavior } = input;
+    const personSource = input.direct ? "user" : "queue";
     await this.enforceAgentMessagePolicy({
       agentId,
       text,
-      source: sender ? "agent" : "queue",
+      source: sender ? "agent" : personSource,
       activeTurnBehavior,
       messageId,
       caller: identity?.caller,
@@ -11677,7 +11682,7 @@ export class Session {
           : await resolveLocalSenderTitle(sender.agentId, this.agentManager, this.agentStorage),
       };
     } else {
-      await this.prepareAgentMessage(agentId, text, identity?.caller);
+      await this.setProvisionalTitle(agentId, text);
     }
     const author = toQueuedSenderFromIdentity(identity);
     const receipt = await this.agentMessages.enqueue({
@@ -11691,7 +11696,8 @@ export class Session {
       activeTurnBehavior,
       sessionMode: input.sessionMode,
       providerSwitch: input.providerSwitch,
-      clearPendingPermissions: false,
+      direct: input.direct,
+      clearPendingPermissions: input.direct === true,
     });
     void receipt.dispatched.catch((error) => {
       if (error instanceof Error && error.name === "AbortError") return;
@@ -11821,10 +11827,15 @@ export class Session {
       const author = msg.sourceAgentId ? undefined : this.accessSession?.promptAuthor();
       const identity = this.promptIdentity(author, msg.sourceAgentId);
       let messageReceipt: AgentMessageReceipt | undefined;
-      const enqueue = async () => {
+      const directBehavior = requested === "steer" ? "steer" : "interrupt";
+      const enqueue = async (direct?: { messageId: string }) => {
+        const personBehavior = direct ? directBehavior : "queue";
+        const queuedBehavior = msg.sourceAgentId
+          ? this.agentSenderBehavior(requested)
+          : personBehavior;
         messageReceipt = await this.enqueueAgentMessage({
           agentId,
-          messageId,
+          messageId: direct?.messageId ?? messageId,
           fingerprint,
           text: msg.text,
           attachments,
@@ -11832,12 +11843,20 @@ export class Session {
           ...(msg.sourceAgentId
             ? { sender: { agentId: msg.sourceAgentId, serverId: msg.sourceAgentServerId } }
             : {}),
-          activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
+          activeTurnBehavior: queuedBehavior,
           sessionMode: msg.sessionMode,
           providerSwitch: msg.providerSwitch,
+          direct: direct !== undefined,
         });
+        return messageReceipt;
       };
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
+        if (!msg.codexResumeProfile && this.mustSaveBeforeLoading(agentId)) {
+          const direct = { messageId: messageId ?? uuidv4() };
+          await enqueue(direct);
+          await this.agentQueue.flush({ agentId });
+          return "queued";
+        }
         if (msg.codexResumeProfile && this.agentManager.hasInFlightRun(agentId))
           throw new MissingCodexProfile(
             new Error("Wait for the active turn to finish before choosing permissions."),
@@ -11847,12 +11866,11 @@ export class Session {
             agentId,
             text: msg.text,
             source: msg.sourceAgentId ? "agent" : "user",
-            activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
+            activeTurnBehavior: directBehavior,
             messageId,
             caller: identity?.caller,
           });
-          if (!msg.sourceAgentId)
-            await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
+          if (!msg.sourceAgentId) await this.setProvisionalTitle(agentId, msg.text);
         } catch (cause) {
           if (cause instanceof MissingCodexProfile) throw cause;
           throw new MessageDeliveryError({ outcome: "not_submitted", cause });
@@ -11867,7 +11885,7 @@ export class Session {
           identity,
           messageId,
           fingerprint,
-          activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
+          activeTurnBehavior: directBehavior,
           ...(msg.codexResumeProfile
             ? { idleOnly: true, replaceRunning: false, allowDeferredSteer: false }
             : {}),
@@ -11903,7 +11921,7 @@ export class Session {
             agentId,
             messageId,
             request,
-            admit: enqueue,
+            admit: async () => void (await enqueue()),
           });
         else await enqueue();
         await this.agentQueue.flush({ agentId });

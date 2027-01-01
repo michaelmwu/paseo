@@ -117,7 +117,17 @@ const screenSource = ts.createSourceFile(
   ts.ScriptKind.TSX,
 );
 const imports = collectImportedComponents(screenSource);
-const contentNames = collectContentNames(screenSource);
+const searchPath = path.join(appRoot, "src/screens/settings/settings-nav/internal/search.tsx");
+const contentNames = collectContentNames(
+  ts.createSourceFile(
+    searchPath,
+    fs.readFileSync(searchPath, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  ),
+);
+if (!contentNames.size) throw new Error("Settings search index is empty");
 const entries = {};
 
 for (const name of [...contentNames].sort()) {
