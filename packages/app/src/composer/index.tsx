@@ -1,3 +1,4 @@
+import { QuotaResetCallout } from "./quota-reset-callout";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { useMutation } from "@tanstack/react-query";
@@ -2964,6 +2965,9 @@ function ComposerContentImpl({
             {isFullscreen ? null : stagedSwitchBannerNode}
             {isFullscreen ? null : outboxList}
             {!isFullscreen && sendErrorNode}
+            {!isFullscreen && !isAgentRunning && agentState.provider === "claude" ? (
+              <QuotaResetCallout serverId={serverId} agentId={agentId} connected={isConnected} />
+            ) : null}
 
             <ComposerInputCap fullscreen={isFullscreen}>
               <AutocompleteAnchor style={messageInputContainerStyle}>
