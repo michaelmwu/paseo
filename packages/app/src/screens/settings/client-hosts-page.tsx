@@ -565,12 +565,12 @@ function RemoveClientHostSection({
 
 export function ClientHostDetailPage({
   serverId,
-  onBackToHosts,
+  onBack,
   onAddHost,
   onHostRemoved,
 }: {
   serverId: string;
-  onBackToHosts: () => void;
+  onBack: () => void;
   onAddHost: () => void;
   onHostRemoved?: () => void;
 }) {
@@ -587,10 +587,10 @@ export function ClientHostDetailPage({
     () => ({
       label: t("settings.sections.hosts"),
       accessibilityLabel: t("settings.clientHosts.backToHosts"),
-      onPress: onBackToHosts,
+      onPress: onBack,
       testID: "client-host-detail-back",
     }),
-    [onBackToHosts, t],
+    [onBack, t],
   );
 
   const resolvedIcon = host
