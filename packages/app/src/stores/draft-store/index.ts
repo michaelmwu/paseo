@@ -1,3 +1,4 @@
+import { getOutboxImageIds } from "@/composer/outbox/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -200,6 +201,13 @@ async function runAttachmentGc(): Promise<void> {
   }
   for (const id of collectRetainedAttachmentIds()) {
     referencedIds.add(id);
+  }
+  try {
+    for (const id of await getOutboxImageIds()) referencedIds.add(id);
+  } catch (error) {
+    // An unreadable outbox must not cause its attachments to be swept.
+    console.warn("[DraftStore] Skipping attachment GC while outbox is unreadable", error);
+    return;
   }
 
   const pendingByDraftId = useCreateFlowStore.getState().pendingByDraftId;

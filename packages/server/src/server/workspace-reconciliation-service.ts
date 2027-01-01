@@ -13,8 +13,15 @@ import type {
   PersistedWorkspaceRecord,
 } from "./workspace-registry.js";
 import type { WorkspaceGitService } from "./workspace-git-service.js";
-import { areEquivalentPaths, createPathContainmentMatcher } from "../utils/path.js";
-import { resolveManagedWorkspaceScopeAsync } from "../utils/managed-workspace.js";
+import {
+  areEquivalentPaths,
+  createPathContainmentMatcher,
+  isPathInsideRoot,
+} from "../utils/path.js";
+import {
+  resolveManagedWorkspacesRoot,
+  resolveManagedWorkspaceScopeAsync,
+} from "../utils/managed-workspace.js";
 import {
   deriveProjectKind,
   reconcileWorkspacePlacement,
@@ -237,12 +244,16 @@ export class WorkspaceReconciliationService {
           this.logger.warn({ err: error }, "Project reconciliation mutation handling failed");
         }
       }) ?? null;
-    // A workspace with no project has no project root to watch, so its own directory is the
-    // root that sees `git init`. Creating, archiving or removing one changes the watched roots.
+    // Managed folders can live outside their assigned project. Watch their actual directory for git init.
     this.unsubscribeWorkspaceRegistry =
       this.workspaceRegistry.subscribeToMutations?.(async (mutation) => {
-        // A mutation that does not say which workspace changed may have been one with no project.
-        if (mutation.workspace && mutation.workspace.projectId !== null) return;
+        if (
+          mutation.workspace &&
+          !mutation.projectChanged &&
+          mutation.workspace.projectId !== null &&
+          !this.isManagedWorkspaceDirectory(mutation.workspace)
+        )
+          return;
         try {
           await this.syncRootWatches();
         } catch (error) {
@@ -304,7 +315,7 @@ export class WorkspaceReconciliationService {
       : null;
     const isAffectedDirectory = (cwd: string) => affectedDirectories?.has(cwd) ?? true;
     const workspacesByProject = new Map<string, PersistedWorkspaceRecord[]>();
-    const unownedWorkspaces: PersistedWorkspaceRecord[] = [];
+    const standaloneWorkspaces: PersistedWorkspaceRecord[] = [];
     const workspaceStates = await mapBounded(
       activeWorkspaces.filter((workspace) => isAffectedDirectory(workspace.cwd)),
       async (workspace) => ({ workspace, state: await this.inspectDirectory(workspace.cwd) }),
@@ -312,8 +323,8 @@ export class WorkspaceReconciliationService {
     for (const { workspace, state } of workspaceStates) {
       if (state !== "directory") continue;
       if ((await this.workspaceRegistry.get(workspace.workspaceId))?.archivedAt !== null) continue;
-      if (workspace.projectId === null) {
-        unownedWorkspaces.push(workspace);
+      if (workspace.projectId === null || this.isManagedWorkspaceDirectory(workspace)) {
+        standaloneWorkspaces.push(workspace);
         continue;
       }
       const siblings = workspacesByProject.get(workspace.projectId) ?? [];
@@ -333,7 +344,7 @@ export class WorkspaceReconciliationService {
       changes,
       isAffectedDirectory,
     );
-    await this.reconcileUnownedWorkspaces(unownedWorkspaces, changes);
+    await this.reconcileStandaloneWorkspaces(standaloneWorkspaces, changes);
     if (changes.length > 0) this.onChanges?.(changes);
     return { changesApplied: changes, durationMs: Date.now() - start };
   }
@@ -367,12 +378,12 @@ export class WorkspaceReconciliationService {
     );
 
     const workspacesByProject = new Map<string, PersistedWorkspaceRecord[]>();
-    const unownedWorkspaces: PersistedWorkspaceRecord[] = [];
+    const standaloneWorkspaces: PersistedWorkspaceRecord[] = [];
     for (const { workspace, state } of workspaceDirectoryStates) {
       if (state !== "directory") continue;
       if ((await this.workspaceRegistry.get(workspace.workspaceId))?.archivedAt !== null) continue;
-      if (workspace.projectId === null) {
-        unownedWorkspaces.push(workspace);
+      if (workspace.projectId === null || this.isManagedWorkspaceDirectory(workspace)) {
+        standaloneWorkspaces.push(workspace);
         continue;
       }
       const list = workspacesByProject.get(workspace.projectId) ?? [];
@@ -391,6 +402,7 @@ export class WorkspaceReconciliationService {
         ({ workspace, state }) =>
           state === "missing" &&
           workspace.projectId !== null &&
+          !this.isManagedWorkspaceDirectory(workspace) &&
           reachableProjectIds.has(workspace.projectId),
       )
       .map(({ workspace }) => workspace);
@@ -420,7 +432,11 @@ export class WorkspaceReconciliationService {
     });
 
     const missingUnownedWorkspaces = workspaceDirectoryStates
-      .filter(({ workspace, state }) => state === "missing" && workspace.projectId === null)
+      .filter(
+        ({ workspace, state }) =>
+          state === "missing" &&
+          (workspace.projectId === null || this.isManagedWorkspaceDirectory(workspace)),
+      )
       .map(({ workspace }) => workspace);
     await mapBounded(missingUnownedWorkspaces, async (workspace) => {
       const managedScope = await resolveManagedWorkspaceScopeAsync(workspace.cwd, this.paseoHome);
@@ -437,7 +453,7 @@ export class WorkspaceReconciliationService {
         !current ||
         current.archivedAt ||
         current.cwd !== workspace.cwd ||
-        current.projectId !== null
+        current.projectId !== workspace.projectId
       )
         return;
       const timestamp = new Date().toISOString();
@@ -460,7 +476,7 @@ export class WorkspaceReconciliationService {
         workspacesByProject,
         changes,
       ),
-      this.reconcileUnownedWorkspaces(unownedWorkspaces, changes),
+      this.reconcileStandaloneWorkspaces(standaloneWorkspaces, changes),
     ]);
 
     if (changes.length > 0 && this.onChanges) {
@@ -532,7 +548,7 @@ export class WorkspaceReconciliationService {
     );
   }
 
-  private async reconcileUnownedWorkspaces(
+  private async reconcileStandaloneWorkspaces(
     workspaces: readonly PersistedWorkspaceRecord[],
     changes: ReconciliationChange[],
   ): Promise<void> {
@@ -577,7 +593,7 @@ export class WorkspaceReconciliationService {
           if (error instanceof WorkspaceReconciliationDisposedError) return;
           this.logger.warn(
             { err: error, workspaceId: workspace.workspaceId, cwd: workspace.cwd },
-            "Skipped unowned workspace reconciliation after Git read failed",
+            "Skipped standalone workspace reconciliation after Git read failed",
           );
         }
       }),
@@ -669,8 +685,16 @@ export class WorkspaceReconciliationService {
     }
   }
 
+  private isManagedWorkspaceDirectory(workspace: PersistedWorkspaceRecord): boolean {
+    return (
+      workspace.isPaseoOwnedDirectory ||
+      (!!this.paseoHome &&
+        isPathInsideRoot(resolveManagedWorkspacesRoot(this.paseoHome), workspace.cwd))
+    );
+  }
+
   /**
-   * Watches every active project root and the directory of every active workspace with no project.
+   * Watches active project roots and standalone workspace directories.
    * Passes run one at a time, and each caller waits for a pass that read the registries after it
    * asked, so a pass reading before an archive can never apply after the pass reading after it.
    */
@@ -701,7 +725,11 @@ export class WorkspaceReconciliationService {
     const rootPaths = [
       ...projects.filter((project) => !project.archivedAt).map((project) => project.rootPath),
       ...workspaces
-        .filter((workspace) => workspace.projectId === null && !workspace.archivedAt)
+        .filter(
+          (workspace) =>
+            !workspace.archivedAt &&
+            (workspace.projectId === null || this.isManagedWorkspaceDirectory(workspace)),
+        )
         .map((workspace) => workspace.cwd),
     ];
 

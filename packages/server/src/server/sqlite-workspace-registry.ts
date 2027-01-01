@@ -21,8 +21,10 @@ import {
   type ArchivedWorkspaceRecord,
   type PersistedWorkspaceRecord,
   type WorkspaceArchiveContext,
+  type WorkspaceIdFilter,
   type WorkspaceLabelCommit,
   type WorkspaceLabelRegistry,
+  type WorkspaceListMetadata,
   type WorkspaceMutation,
   type WorkspaceMutationContext,
   type WorkspaceRegistry,
@@ -93,6 +95,43 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   async listArchived(query: ArchivedWorkspaceQuery): Promise<ArchivedWorkspaceRecord[]> {
     await this.initialize();
     return this.table.readArchived(query);
+  }
+
+  async listMetadataByIds(
+    workspaceIds: readonly string[],
+  ): Promise<Map<string, WorkspaceListMetadata>> {
+    await this.initialize();
+    const result = new Map<string, WorkspaceListMetadata>();
+    if (workspaceIds.length === 0) return result;
+    const active = this.requireActive();
+    const missing: string[] = [];
+    const seen = new Set<string>();
+    for (const workspaceId of workspaceIds) {
+      if (seen.has(workspaceId)) continue;
+      seen.add(workspaceId);
+      const cached = active.get(workspaceId);
+      if (cached) {
+        result.set(workspaceId, {
+          workspaceId: cached.workspaceId,
+          projectId: cached.projectId,
+          background: cached.background,
+          archivedAt: cached.archivedAt,
+        });
+      } else {
+        missing.push(workspaceId);
+      }
+    }
+    if (missing.length > 0) {
+      for (const [id, metadata] of this.table.readMetadataByIds(missing)) {
+        result.set(id, metadata);
+      }
+    }
+    return result;
+  }
+
+  async listWorkspaceIdsByFilter(filter: WorkspaceIdFilter): Promise<string[]> {
+    await this.initialize();
+    return this.table.readWorkspaceIdsByFilter(filter);
   }
 
   async listUntrusted(): Promise<PersistedWorkspaceRecord[]> {
@@ -236,7 +275,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
       const record = PersistedWorkspaceRecordSchema.parse(updater(structuredClone(existing)));
       const changed = !isStoredAlike(existing, record);
       if (changed) this.writeRows([record]);
-      return { record, changed };
+      return { record, changed, projectChanged: existing.projectId !== record.projectId };
     });
     if (!updated) return null;
     const { record, changed } = updated;
@@ -244,7 +283,13 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
       this.clearAllDeferredHolds(workspaceId);
     }
     if (!this.isBroadcastDeferred(workspaceId)) {
-      if (changed) await this.notifyMutation({ kind: "upsert", workspaceId, workspace: record });
+      if (changed)
+        await this.notifyMutation({
+          kind: "upsert",
+          workspaceId,
+          workspace: record,
+          ...(updated.projectChanged ? { projectChanged: true } : {}),
+        });
       this.resolveDeferredWaitersIfSettled(workspaceId);
     }
     return record;

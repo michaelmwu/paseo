@@ -273,6 +273,17 @@ describe("attachment service", () => {
       ],
     });
 
+    const retried = await prepareImageAttachmentsForSend({
+      client: modernClient,
+      images: [attachment],
+      reuseUpload: async (image) => {
+        expect(image).toBe(attachment);
+        return modernResult.attachments![0]!;
+      },
+    });
+    expect(retried).toEqual(modernResult);
+    expect(uploadCalls).toEqual(["photo.jpg"]);
+
     const legacyUploadCalls: string[] = [];
     const legacyClient = {
       isRelayed: false,
@@ -286,6 +297,9 @@ describe("attachment service", () => {
     const legacyResult = await prepareImageAttachmentsForSend({
       client: legacyClient,
       images: [attachment],
+      reuseUpload: async () => {
+        throw new Error("Legacy inline images do not reuse uploaded descriptors");
+      },
     });
     expect(legacyUploadCalls).toEqual([]);
     expect(legacyResult).toEqual({

@@ -1,3 +1,5 @@
+import type { SubmittedMessageFingerprint } from "../agent-sdk-types.js";
+import { messageFingerprint } from "../../message-receipts/fingerprint.js";
 import {
   AgentModeUnavailableError,
   AgentTurnBusyError,
@@ -204,6 +206,7 @@ interface DispatchRequest {
   /** Per-message uploaded images so multi-row batches keep each image on the row that owns it. */
   uploadedImagesByMessageId: ReadonlyMap<string, readonly UploadedImage[]>;
   /** The account behind each person's message in the batch, so every row keeps its own author. */
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   authorsByMessageId: ReadonlyMap<string, UserMessageAuthor>;
   /** Resolved live caller for the batch (single sender or system with intersected permissions). */
   caller: DaemonCaller;
@@ -242,6 +245,7 @@ interface JoinedPrompt {
   prompt: AgentPromptInput;
   uploadedImages: readonly UploadedImage[];
   /** Holds the prompt's author under its message id; empty without an author. */
+  submittedMessages: readonly SubmittedMessageFingerprint[];
   authorsByMessageId: ReadonlyMap<string, UserMessageAuthor>;
   messageId?: string;
   sessionMode?: string;
@@ -270,10 +274,12 @@ interface Dependencies {
   ) => Promise<void>;
   /** Includes admitted starts and provider turns, including compaction. */
   isRunning?: (recipientId: string) => boolean;
+  /** A running recipient that can accept a queued prompt without interrupting its turn. */
+  canSteerDeferredTurn?: (recipientId: string) => boolean;
   /** The recipient's provider can take a message into a running turn. */
   canSteer?: (recipientId: string) => boolean;
   hasPendingPermission?: (recipientId: string) => boolean;
-  /** Notify when recipient state changes; admission still checks whether it is idle. */
+  /** Notify when recipient state changes; dispatch still checks current turn readiness. */
   subscribe?: (listener: (recipientId: string) => void) => () => void;
   /** The recipient accepted a person's or an agent's prompt. Daemon notices do not count. */
   onPrompt?: (recipientId: string) => boolean;
@@ -600,6 +606,15 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     for (const id of ids) existing.add(id);
     if (existing.size) unclearedIds.set(recipientId, existing);
   }
+  /** The mode group that leaves next. Later groups stay queued for the turn ends that follow. */
+  const headGroup = (messages: Admitted[]): Admitted[] =>
+    modeGroups(messages.filter(isQueued))[0] ?? [];
+
+  /** Guarded steers keep the current provider and mode; switches and mode changes wait for idle. */
+  const canSteerDeferred = (recipientId: string, group: Admitted[]): boolean =>
+    group.length > 0 &&
+    !group.some((message) => message.sessionMode || message.providerSwitch) &&
+    Boolean(dependencies.canSteerDeferredTurn?.(recipientId));
 
   function report(error: unknown, recipientId: string, messageIds: readonly string[] = []): void {
     dependencies.onError(error, { recipientId, messageIds });
@@ -695,6 +710,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       prompt: formatBatch(batch),
       uploadedImages: uploadedImagesOf(batch),
       uploadedImagesByMessageId: uploadedImagesByMessageIdOf(batch),
+      submittedMessages: batch.map(({ message, resolved }) => ({
+        clientMessageId: message.id,
+        promptFingerprint: messageFingerprint(resolved.prompt),
+      })),
       authorsByMessageId: authorsByMessageIdOf(batch),
       caller: resolveBatchCaller(messages.map((message) => message.author)),
       // A batch that waited for the turn to end is dispatched idle-only, so it never steers.
@@ -1254,8 +1273,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   }
 
   /**
-   * Move the queue forward: a steer or an interrupt takes it now, a closed window once the turn
-   * has ended.
+   * Move the queue forward: a steer or an interrupt takes it now. A closed window releases
+   * when the recipient is idle or can accept a guarded steer into a passive deferred turn.
    * `ahead` is what was admitted before this step got in line; it leaves later messages alone.
    */
   async function advance(
@@ -1278,12 +1297,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const running = (): boolean => waiting() && isRunning(recipientId);
     if (running())
       await offerOutOfBand(recipientId, beforeSwitch(ahead), stopped, running, onDispatched);
-    // Later mode groups stay queued for the turn ends that follow.
-    if (waiting() && !isRunning(recipientId))
-      await deliver(recipientId, modeGroups(ahead.filter(isQueued))[0] ?? [], stopped, {
-        idleOnly: true,
-        onDispatched,
-      });
+    const group = headGroup(ahead);
+    if (waiting() && (!isRunning(recipientId) || canSteerDeferred(recipientId, group))) {
+      await deliver(recipientId, group, stopped, { idleOnly: true, onDispatched });
+    }
   }
 
   /**
@@ -1336,7 +1353,13 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         canInterruptOrDirectSteer(message) || (isUrgent(message) && canSteer(recipientId)),
     );
     const hasOfferable = Boolean(dependencies.tryRunOutOfBand) && inbox.messages.some(isOfferable);
-    if (running && !hasOfferable && !hasSteerableUrgent) return;
+    if (
+      running &&
+      !hasOfferable &&
+      !hasSteerableUrgent &&
+      !canSteerDeferred(recipientId, headGroup(inbox.messages))
+    )
+      return;
     nudge(recipientId, inbox);
   }
 
@@ -1480,6 +1503,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     return {
       prompt: own.prompt,
       uploadedImages: direct.uploadedImages ?? [],
+      submittedMessages: own.messageId
+        ? [{ clientMessageId: own.messageId, promptFingerprint: messageFingerprint(direct.prompt) }]
+        : [],
       authorsByMessageId: own.authorsByMessageId,
       messageId: own.messageId,
       sessionMode: direct.sessionMode,
@@ -1901,7 +1927,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
             reject(error);
             return;
           }
-          if (!direct.resumesTurn && isRequest(direct.source)) {
+          // Host instructions enter directly. Their replies use enqueue as notices
+          // and must leave the original turn's startup resume intact.
+          if (
+            !direct.resumesTurn &&
+            (isRequest(direct.source) || direct.source?.kind === "host-instruction")
+          ) {
             // Beside this step, so later operations do not wait for the turn to start.
             void takeOverOnceAccepted({
               prompt: joined.prompt,

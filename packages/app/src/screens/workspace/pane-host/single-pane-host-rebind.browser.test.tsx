@@ -10,9 +10,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { CommandCenterProvider } from "@/command-center/provider";
+import { createAgentQueueModel, type AgentQueueSnapshot } from "@/agent-queue/model";
 import { agentComposer } from "@/composer/agent-composer";
 import { useDraftStore } from "@/stores/draft-store";
 import { ToastProvider } from "@/contexts/toast-context";
@@ -454,10 +455,11 @@ async function connect(
   answers?: Partial<DaemonClient>,
   features?: { agentProfiles: boolean; agentConfigApply: boolean },
 ) {
+  const connection = createHostConnection();
   const client = createConnectedHostClient({
     serverId: SERVER_ID,
     features: { providersSnapshot: true },
-    connection: createHostConnection(),
+    connection,
     answers: {
       getProvidersSnapshot: async () => ({
         requestId: "providers",
@@ -499,6 +501,7 @@ async function connect(
   });
   seedAgent(A);
   seedAgent(B);
+  return connection;
 }
 
 beforeEach(async () => {
@@ -552,6 +555,8 @@ async function typeInComposer(text: string) {
   await expect.poll(composerText).toContain(text);
 }
 
+vi.mock(import("@/agent-queue/model"), { spy: true });
+
 describe("a pane host that takes the next workspace in place", () => {
   it("keeps the composer mounted and gives the next agent its own timeline", async () => {
     await connect();
@@ -602,16 +607,91 @@ describe("a pane host that takes the next workspace in place", () => {
     expect(composer().contains(document.activeElement)).toBe(false);
   });
 
+  it("gives a queue warning one continuous second and clears it on Retry", async () => {
+    const connection = await connect();
+    const model = createAgentQueueModel({ serverId: SERVER_ID, agentId: A.agentId });
+    let snapshot: AgentQueueSnapshot = { ...model.getSnapshot(), status: "ready" };
+    const listeners = new Set<() => void>();
+    function publish(status: AgentQueueSnapshot["status"]) {
+      snapshot = { ...snapshot, status };
+      for (const listener of listeners) listener();
+    }
+    const retry = vi.fn(() => publish("ready"));
+    vi.mocked(createAgentQueueModel).mockReturnValueOnce({
+      ...model,
+      retry,
+      getSnapshot: () => snapshot,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    });
+    await switchTo(A);
+    const warning = "Couldn't load the queue";
+    const shown = () => container.textContent?.includes(warning);
+    function advance(ms: number) {
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => publish("error"));
+      advance(700);
+      expect(shown()).toBe(false);
+      act(() => publish("ready"));
+      advance(500);
+      expect(shown()).toBe(false);
+      act(() => publish("error"));
+      advance(999);
+      expect(shown()).toBe(false);
+      advance(1);
+      expect(shown()).toBe(true);
+      act(() => connection.connecting());
+      expect(shown()).toBe(false);
+      advance(1500);
+      expect(shown()).toBe(false);
+      act(() => connection.reconnect());
+      expect(shown()).toBe(false);
+      advance(999);
+      expect(shown()).toBe(false);
+      await page.screenshot({ element: container, path: ".vitest-screenshots/queue-grace.png" });
+      advance(1);
+      expect(shown()).toBe(true);
+      expect(container.textContent).toContain("Retry");
+    } finally {
+      vi.useRealTimers();
+    }
+    await page.screenshot({ element: container, path: ".vitest-screenshots/queue-retry.png" });
+    await page.getByText("Retry", { exact: true }).click();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(shown()).toBe(false);
+  });
+
   it("keeps a send error with the agent that failed", async () => {
+    const send = createDeferred<Awaited<ReturnType<DaemonClient["sendAgentMessage"]>>>();
+    const started = createDeferred<void>();
     await connect({
       sendAgentMessage: async () => {
-        throw new Error("The host refused the message");
+        started.resolve();
+        return send.promise;
       },
     });
     await switchTo(A);
     await typeInComposer("first");
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByText("The host refused the message")).toBeVisible();
+    await started.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        send.reject(new Error("The host refused the message"));
+      });
+      expect(visible("composer-error").textContent).toContain("The host refused the message");
+    } finally {
+      vi.useRealTimers();
+    }
 
     await expect(firstFrameOfSwitch(B, () => onScreen("composer-error"))).resolves.toBe(false);
     expect(onScreen("composer-error")).toBe(false);

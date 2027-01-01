@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 
 export interface AgentBackgroundWorkInput {
@@ -12,6 +13,7 @@ export interface AgentBackgroundWorkInput {
 
 export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
   startedAt: string;
+  changeRequestUrl?: string;
   stopToken?: string;
 }
 
@@ -25,6 +27,7 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
   kind: string;
   description: string | null;
   startedAt: string;
+  changeRequestUrl?: string;
   countsAsRunning?: boolean;
   stop: () => Promise<void>;
 }
@@ -101,6 +104,7 @@ export class AgentBackgroundWorkStore {
       kind,
       description,
       startedAt,
+      changeRequestUrl,
       countsAsRunning = true,
       stop,
     } = input;
@@ -112,6 +116,7 @@ export class AgentBackgroundWorkStore {
       kind,
       description,
       startedAt,
+      ...(changeRequestUrl ? { changeRequestUrl } : {}),
       canStop: true,
       stopToken: previous?.item.stopToken ?? randomUUID(),
     };
@@ -173,6 +178,18 @@ export class AgentBackgroundWorkStore {
     };
   }
 
+  /** Agent IDs holding at least one background work item that counts as running. */
+  listRunningAgentIds(): string[] {
+    const candidates = new Set<string>([...this.providerItems.keys(), ...this.daemonItems.keys()]);
+    const running: string[] = [];
+    for (const agentId of candidates) {
+      if (countedBackgroundWork(this.summary(agentId)) > 0) {
+        running.push(agentId);
+      }
+    }
+    return running;
+  }
+
   clear(agentId: string): AgentBackgroundWorkItem[] | null {
     if (!this.providerItems.delete(agentId)) return null;
     return this.list(agentId);
@@ -192,6 +209,7 @@ function sameItems(
         item.kind === other.kind &&
         item.description === other.description &&
         item.command === other.command &&
+        item.changeRequestUrl === other.changeRequestUrl &&
         item.canStop === other.canStop &&
         item.stopToken === other.stopToken &&
         item.startedAt === other.startedAt

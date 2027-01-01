@@ -1,3 +1,5 @@
+import { pluginInference } from "./inference.js";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { PluginAgentTools } from "./agent-tools.js";
 import { createAuthenticationWorker } from "../authentication/worker.js";
 import { PluginHookHandlers } from "./lifecycle/index.js";
@@ -725,7 +727,7 @@ export function createPluginWorker(options: {
       reconnect: { enabled: clientOptions.reconnect },
       transportFactory: clientOptions.transportFactory,
       closedMessage: clientOptions.closedMessage,
-      capabilities: SDK_CLIENT_CAPABILITIES,
+      capabilities: { ...SDK_CLIENT_CAPABILITIES, [CLIENT_CAPS.projectlessWorkspaces]: true },
       // The channel is a pipe to the daemon (or an in-process queue for built-in plugins); its
       // loss is reported directly, so a 10 s ping would only wake both sides.
       livenessHeartbeat: false,
@@ -1271,11 +1273,21 @@ export function createPluginWorker(options: {
       .then(async (input) => {
         if (!paseo) throw new Error("Plugin Paseo API is unavailable");
         if (!message.callScopeId) {
-          return await registered.handler(input, { paseo, account, origin });
+          return await registered.handler(input, {
+            paseo,
+            account,
+            origin,
+            inference: pluginInference(paseo),
+          });
         }
         const scoped = await openScopedPaseo(message.callScopeId);
         try {
-          return await registered.handler(input, { paseo: scoped.paseo, account, origin });
+          return await registered.handler(input, {
+            paseo: scoped.paseo,
+            account,
+            origin,
+            inference: pluginInference(scoped.paseo),
+          });
         } finally {
           await scoped.dispose();
         }

@@ -10,6 +10,7 @@ import type { ManagedAgent } from "../agent-manager.js";
 import { createManagedAgent } from "../test-utils/managed-agent.js";
 import {
   TestAgentStorage as AgentStorage,
+  readAllTestAgentRecords,
   withHomeAgentStorage,
 } from "../../test-utils/agent-storage.js";
 import { buildArchivedAgentRecord } from "../agent-archive.js";
@@ -121,7 +122,9 @@ test("opt-out consumes pending recovery and excludes archived, private, owned an
     enabled = true;
     recovery.resumePending();
     expect(dispatched).toEqual([]);
-    expect((await storage.listAll()).every((record) => !record.resumeOnStartup)).toBe(true);
+    expect(
+      (await readAllTestAgentRecords(storage)).every((record) => !record.resumeOnStartup),
+    ).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -813,12 +816,34 @@ test.each([
   expect(daemon.resumed.sort()).toEqual([daemon.blockerId, daemon.queuedId].sort());
 });
 
-test("a daemon notice does not take a queued agent over from its resume", async () => {
+test("an accepted host instruction supersedes a queued startup resume", async () => {
+  const daemon = await restartWithQueuedAgent();
+  const result = await sendPromptToAgent({
+    ...daemon.dependencies,
+    agentMessages: daemon.agentMessages,
+    agentId: daemon.queuedId,
+    source: { kind: "host-instruction", serverId: "sender" },
+    prompt: "Check the build",
+    idleOnly: true,
+    unarchive: false,
+  });
+  if (result.disposition !== "turn_started") throw new Error("Expected instruction turn");
+  await result.started;
+  await daemon.agentManager.waitForAgentEvent(daemon.queuedId, { waitForActive: true });
+  await daemon.drain();
+  expect(daemon.resumed).toEqual([daemon.blockerId]);
+  expect((await daemon.agentStorage.get(daemon.queuedId))?.resumeOnStartup).toBeFalsy();
+});
+
+test.each([
+  { kind: "agent-notification", agentId: "child", event: "finished" },
+  { kind: "host-instruction", serverId: "receiver" },
+] as const)("a queued $kind notice does not supersede a startup resume", async (source) => {
   const daemon = await restartWithQueuedAgent();
   const notice = await daemon.agentMessages.enqueue({
     recipientId: daemon.queuedId,
-    text: "A child finished",
-    source: { kind: "agent-notification", agentId: daemon.blockerId, event: "finished" },
+    text: "Work finished",
+    source,
   });
   await notice.dispatched;
   await daemon.agentManager.waitForAgentEvent(daemon.queuedId, { waitForActive: true });
@@ -1006,10 +1031,12 @@ for (const seeder of ["setup", "shell", "setup-bom"] as const) {
         });
         await recovery.prepareStartup();
         recovery.resumePending();
-        for (const record of await copied.listAll())
+        for (const record of await readAllTestAgentRecords(copied))
           await recovery.waitForResume(record.id, new AbortController().signal);
         expect(dispatched).toEqual([]);
-        expect((await copied.listAll()).map((r) => [r.lastStatus, r.resumeOnStartup])).toEqual([
+        expect(
+          (await readAllTestAgentRecords(copied)).map((r) => [r.lastStatus, r.resumeOnStartup]),
+        ).toEqual([
           ["closed", false],
           ["closed", false],
           ["closed", false],

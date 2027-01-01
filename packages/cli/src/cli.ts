@@ -242,6 +242,12 @@ const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
     load: async () => (await import("./commands/terminal/index.js")).createTerminalCommand(),
   },
   {
+    name: "launch",
+    args: [],
+    description: "Manage configured workspace launches",
+    load: async () => (await import("./commands/launch/index.js")).createLaunchCommand(),
+  },
+  {
     name: "script",
     args: [],
     description: "Manage configured workspace scripts",

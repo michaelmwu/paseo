@@ -4,6 +4,10 @@ import { pluginSettings } from "./plugin-settings";
 
 export const fr: TranslationResources = {
   schedules: {
+    searchPlaceholder: "Rechercher des planifications",
+    searchEmpty: "Aucune planification ne correspond à votre recherche",
+    clearSearch: "Effacer la recherche",
+    clearSearchLabel: "Effacer la recherche de planifications",
     title: "Planifications",
     active: "Actives",
     ended: "Terminées",
@@ -110,6 +114,7 @@ export const fr: TranslationResources = {
     total: "{{total}} résultats",
   },
   common: {
+    openRepository: "Ouvrir le dépôt",
     bottomSheetBackdrop: "Arrière-plan du panneau inférieur",
     back: "Retour",
     loading: "Chargement…",
@@ -118,6 +123,7 @@ export const fr: TranslationResources = {
       back: "Retour",
       cancel: "Annuler",
       close: "Fermer",
+      openFiles: "Ouvrir les fichiers",
       copy: "Copier",
       copyLine: "Copier la ligne",
       dismiss: "Ignorer",
@@ -173,8 +179,21 @@ export const fr: TranslationResources = {
       modelPlaceholder: "Rechercher des modèles…",
       profilePlaceholder: "Rechercher des profils…",
       themePlaceholder: "Rechercher des thèmes…",
+      projectPlaceholder: "Rechercher des projets…",
+      hostScope: "Hôte",
+      allHosts: "Tous les hôtes",
       workspacePlaceholder: "Rechercher des espaces de travail…",
       actionPlaceholder: "Rechercher des actions…",
+      messagePlaceholder: "Rechercher dans les messages...",
+      searchingMessages: "Recherche dans les messages...",
+      messagesHint: "Recherchez ce que vous et vos agents avez écrit dans toutes les sessions",
+      newestMessageMatches: "Les {{limit}} correspondances les plus récentes",
+      messageSearchUnsupported: "Mettez à jour Paseo sur {{hosts}} pour y rechercher les messages",
+      messageSearchHostFailed: "Impossible de rechercher les messages sur {{hosts}}",
+      messageSearchIndexing:
+        "Indexation de {{sessions}} sessions plus anciennes… les résultats se mettent à jour au fur et à mesure.",
+      messageSearchUnavailable:
+        "{{sessions}} sessions n’ont pas été parcourues : leur fournisseur ne peut pas les relire en arrière-plan.",
       searchingFiles: "Recherche de fichiers…",
       searchingArchived: "Recherche dans les archives…",
       clearSearch: "Effacer la recherche",
@@ -195,7 +214,9 @@ export const fr: TranslationResources = {
       tabs: {
         all: "Tout",
         workspaces: "Espaces de travail",
+        projects: "Projets",
         archived: "Archivés",
+        messages: "Messages",
         actions: "Actions",
       },
       newAgent: "Nouvel agent",
@@ -230,11 +251,38 @@ export const fr: TranslationResources = {
     },
   },
   composer: {
+    outbox: {
+      missingProfile:
+        "Codex n’a pas pu charger les autorisations enregistrées. Choisissez les droits de cette conversation.",
+      chooseProfile: "Choisir les droits et réessayer",
+      readOnly: "Lecture seule",
+      workspace: "Autoriser les modifications dans l’espace de travail",
+      pending: "En attente d’envoi",
+      sending: "Envoi en cours…",
+      needsReview: "Envoi non confirmé",
+      retry: "Réessayer l’envoi",
+      discard: "Supprimer le message enregistré",
+      attachmentMessage: "Message avec pièces jointes",
+
+      failed: "Non envoyé",
+      inFlight: "Envoi en cours…",
+      checking: "Vérification de la livraison…",
+      check: "Vérifier la livraison",
+      checkStatus: "Vérifier",
+    },
+    viewMessage: "Rechercher le message",
     placeholders: {
       desktop: "Écrivez à l’agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
       mobile: "Message, @fichiers, /commandes",
       fallback: "Message…",
       terminal: "Prompt",
+    },
+    quotaReset: {
+      action: "Reprendre à la réinitialisation",
+      available: "Claude indique que le quota sera réinitialisé à {{time}}.",
+      scheduled: "Cette conversation reprendra à {{time}}.",
+      paused: "La reprise à la réinitialisation du quota est suspendue.",
+      error: "Impossible de modifier la reprise. Réessayez.",
     },
     input: {
       accessibilityLabel: "Écrire à l’agent…",
@@ -316,11 +364,18 @@ export const fr: TranslationResources = {
       untitledImage: "Image",
     },
     errors: {
+      draftLoadFailed: "Impossible de charger le brouillon enregistré.",
       removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
+      messageLookupFailed:
+        "Impossible d’actualiser la conversation. La livraison reste incertaine. Reconnectez-vous et recherchez le message à nouveau.",
+      messageNotFound:
+        "Ce message est introuvable dans l’historique disponible. Sa livraison reste incertaine.",
       failedToSend: "Impossible d’envoyer le message",
       sendConnectionLost:
         "Connexion perdue. Reconnectez-vous pour vérifier si votre message a été envoyé.",
       failedToCreateAgent: "Impossible de créer l’agent",
+      creationOutcomeUnknown:
+        "Le démarrage précédent est peut-être encore en cours. Vérifiez vos espaces de travail et vos agents avant de relancer.",
       noHostSelected: "Aucun hôte sélectionné",
       initialPromptRequired: "Un prompt initial est requis",
       alreadyLoading: "Chargement déjà en cours",
@@ -388,6 +443,7 @@ export const fr: TranslationResources = {
     empty: "Commencez à discuter avec cet agent…",
     scrollToBottom: "Faire défiler vers le bas",
     historyLoadFailed: "Impossible de charger l’historique de l’agent",
+    messageJumpFailed: "Impossible d’ouvrir ce message",
     messageCapped: "Ce message a été tronqué ({{bytes}} octets).",
     permission: {
       rejectedPlan: "Plan refusé",
@@ -401,7 +457,40 @@ export const fr: TranslationResources = {
       implement: "Implémenter",
       question: "Comment souhaitez-vous procéder ?",
       proposedPlan: "Plan proposé",
+      addFeedback: "Ajouter des commentaires",
+      requestChanges: "Demander des modifications",
+      implementWithNotes: "Mettre en œuvre avec des notes",
+      feedbackPlaceholder: "Donnez votre avis sur le plan",
+      stalePlan: "Ce plan n’est plus en attente de révision.",
+      planReviewFailed: "Impossible d’envoyer les commentaires sur le plan.",
     },
+  },
+  providerLogin: {
+    title: "Se connecter à {{name}}",
+    starting: "Démarrage de la connexion sur cet hôte...",
+    loggingIn: "Connexion...",
+    link: "Lien de connexion",
+    open: "Ouvrir",
+    copyFailed: "Impossible de copier le lien",
+    pasteHint: "Ouvrez le lien, connectez-vous, puis collez le code affiché par la page",
+    deviceHint: "Ouvrez le lien, connectez-vous et saisissez-y ce code",
+    code: "Code",
+    codePlaceholder: "Collez le code de la page de connexion",
+    logIn: "Se connecter",
+    pasteAndLogIn: "Coller et se connecter",
+    clipboardEmpty: "Le presse-papiers est vide",
+    clipboardFailed: "Impossible de lire le presse-papiers",
+    deviceCode: "Code à usage unique",
+    waiting: "En attente de la fin de votre connexion...",
+    succeededTitle: "{{name}} est connecté",
+    succeeded: "Les agents de cet hôte utilisent la nouvelle connexion dès leur prochain tour.",
+    failedTitle: "Échec de la connexion",
+    hostUnavailable: "L’hôte n’est pas connecté",
+    tryAgain: "Réessayer",
+    done: "Terminé",
+    callout: "{{name}} doit se reconnecter sur cet hôte",
+    settingsLabel: "Connexion du compte",
+    settingsHint: "Reconnectez-vous sur cet hôte quand la connexion expire",
   },
   agentPanel: {
     states: {
@@ -520,6 +609,9 @@ export const fr: TranslationResources = {
     question: {
       responseFailed: "Impossible d’envoyer votre réponse. Réessayez.",
       submit: "Envoyer",
+      sendToChat: "Envoyer dans le chat",
+      chatDeliveryWarning:
+        "Votre réponse apparaîtra dans le chat. Ne saisissez pas de mot de passe ni d'information secrète.",
       next: "Suivant",
       answerPlaceholder: "Saisissez votre réponse…",
       otherPlaceholder: "Autre…",
@@ -986,6 +1078,7 @@ export const fr: TranslationResources = {
         importSession: "Importer une session",
         copyPath: "Copier le chemin de l’espace de travail",
         copyBranchName: "Copier le nom de la branche",
+        rename: "Renommer l’espace de travail",
         showSetup: "Afficher la configuration",
       },
       toasts: {
@@ -1006,7 +1099,7 @@ export const fr: TranslationResources = {
         view: "Voir le terminal",
       },
       accessibility: {
-        trigger: "Scripts de l’espace de travail",
+        trigger: "Exécuter les commandes de l’espace de travail",
         openService: "Voir le service {{scriptName}}",
         viewTerminal: "Voir le terminal de {{scriptName}}",
         runScript: "Lancer le script {{scriptName}}",
@@ -1038,6 +1131,38 @@ export const fr: TranslationResources = {
         stopFailed: "Impossible d’arrêter {{scriptName}}",
         running: "En cours",
         runningCount: "{{count}} en cours",
+      },
+    },
+    launches: {
+      title: "Lancements",
+      actions: {
+        switch: "Basculer",
+        start: "Démarrer",
+        stop: "Arrêter",
+        view: "Sortie",
+        openService: "Voir le service",
+        forwardLocally: "Rediriger en local",
+        stopForwarding: "Arrêter la redirection",
+        openForward: "Ouvrir {{address}} dans le navigateur",
+        copyForward: "Copier {{address}}",
+      },
+      accessibility: {
+        switchLaunch: "Arrêter {{activeLaunchName}} et démarrer {{launchName}}",
+        trigger: "Lancements de l’espace de travail",
+        launch: "Lancement {{launchName}}",
+        startLaunch: "Démarrer {{launchName}}",
+        stopLaunch: "Arrêter {{launchName}}",
+        viewTerminal: "Voir le terminal de {{launchName}}",
+        openService: "Voir le service {{hostname}}",
+      },
+      states: {
+        running: "En cours",
+        stopped: "Arrêté",
+        stopping: "Arrêt en cours…",
+        noListeners: "Aucun port en écoute détecté pour le moment",
+        startFailed: "Échec du démarrage de {{launchName}}",
+        stopFailed: "Échec de l’arrêt de {{launchName}}",
+        portRange: "ports {{base}}–{{end}}",
       },
     },
     tree: {
@@ -1108,6 +1233,7 @@ export const fr: TranslationResources = {
         },
         viewPr: "Voir la PR",
         createPr: {
+          ...en.workspace.git.actions.createPr,
           label: "Créer une PR",
           pending: "Création de la PR…",
           success: "PR créée",
@@ -1274,6 +1400,13 @@ export const fr: TranslationResources = {
         checkingRepository: "Vérification du dépôt…",
         notRepository: "Ce n’est pas un dépôt git",
         diffMode: "Mode de diff",
+        latestTurn: "Dernier tour",
+        latestTurnOpen: "Voir les modifications du dernier tour",
+        latestTurnDescription:
+          "Modifications de l’arbre de travail pendant le dernier tour de l’agent",
+        latestTurnChooseAgent: "Choisir un agent",
+        latestTurnRunning: "Les modifications apparaîtront à la fin de ce tour.",
+        latestTurnUnavailable: "Aucune capture du dernier tour.",
         all: "Toutes les modifications",
         uncommitted: "Non commité",
         committed: "Commité",
@@ -1307,6 +1440,22 @@ export const fr: TranslationResources = {
           addToChat: "Ajouter à la conversation",
           addAllToChat: "Tout ajouter à la conversation",
           addingToChat: "Ajout…",
+        },
+        watch: {
+          manage: "Arrêtez le suivi dans les tâches en arrière-plan.",
+          thisAgent: "Suivre avec cet agent",
+          watching: "Suivi de {{reference}}",
+          action: "Suivre la {{abbreviation}}",
+          recipient: "Envoyer les mises à jour à",
+          noAgents: "Ouvrez un agent dans cet espace de travail pour lancer le suivi.",
+          untitledAgent: "Agent sans titre",
+          starting: "Lancement du suivi…",
+          started: "Suivi lancé. Gérez-le dans les tâches en arrière-plan de l’agent.",
+          failed: "Impossible de lancer le suivi. Réessayez.",
+          closed: "Cette {{abbreviation}} est déjà fermée.",
+          updateHost:
+            "Mettez l’hôte à jour pour lancer le suivi ici. Avec Paseo 0.17.1 ou une version ultérieure, vous pouvez demander à l’agent de suivre l’URL dans la conversation.",
+          disconnected: "Reconnectez-vous à l’hôte et réessayez.",
         },
         checksOverview: {
           headline: {
@@ -1415,6 +1564,13 @@ export const fr: TranslationResources = {
         generic: "Configurez {{brand}} sur cet hôte pour utiliser ses fonctionnalités.",
       },
     },
+  },
+  workspaceAssignment: {
+    suggested: "Suggestions",
+    otherProjects: "Autres projets",
+    managedFolders:
+      "Paseo supprime ces dossiers gérés lorsque le dernier espace de travail qui les utilise est archivé.",
+    action: "Affecter à un projet…",
   },
   workspaceLabels: {
     title: "Étiquettes",
@@ -1716,6 +1872,8 @@ export const fr: TranslationResources = {
         archivedCount: "{{count}} espaces de travail archivés",
         undoArchive: "Annuler",
         undoArchiveFailed: "Impossible d’annuler l’archivage",
+        markAsReadFailed: "Impossible de marquer l’espace de travail comme lu",
+        markAsUnreadFailed: "Impossible de marquer l’espace de travail comme non lu",
         archivedDirectoryLeftBehind:
           "Espace de travail archivé. Son dossier est toujours sur le disque : {{path}}",
       },
@@ -3225,6 +3383,7 @@ export const fr: TranslationResources = {
   },
   settings: {
     title: "Paramètres",
+    searchResults: "Résultats de recherche",
     loading: "Chargement des paramètres…",
     loadFailed: "Impossible de charger les paramètres",
     groups: {
@@ -3243,6 +3402,46 @@ export const fr: TranslationResources = {
     projectList: {
       hostLoadFailed: "Impossible de charger les projets depuis l’hôte {{hostName}} : {{message}}",
       editProject: "Modifier {{projectName}}",
+    },
+    projectLinks: {
+      entry: {
+        sectionTitle: "Projets sur plusieurs hôtes",
+        linkProjects: "Associer des projets",
+        matches: "{{count}} correspondances vérifiées à examiner",
+        matches_one: "{{count}} correspondance vérifiée à examiner",
+        matches_other: "{{count}} correspondances vérifiées à examiner",
+        savedLinks: "Liens enregistrés sur cet appareil",
+        linkAction: "Associer des projets…",
+        manageAction: "Liens entre projets…",
+        hint: "Regroupez les copies du même dépôt Git dans la barre latérale.",
+      },
+      sheet: {
+        title: "Associer des projets entre hôtes",
+        deviceOnly:
+          "L’association regroupe les projets dans la barre latérale sur cet appareil. Les espaces de travail, les paramètres et les fichiers restent sur leurs hôtes.",
+        matchesTitle: "Correspondances vérifiées",
+        matchesDescription:
+          "Ces entrées ont le même dépôt distant Git et le même sous-répertoire de projet, mais restent séparées.",
+        linkedTitle: "Projets liés",
+        noMatchesTitle: "Aucun lien de projet à examiner",
+        noMatchesDescription:
+          "Ouvrez un espace de travail dans le même dépôt sur deux hôtes. Les projets correspondants qui sont encore séparés apparaissent ici.",
+        linkProjects: "Lier {{count}} projets",
+        remote: "Dépôt distant Git",
+        subdirectory: "Sous-répertoire du projet",
+        path: "Chemin",
+        needsReviewTitle: "À examiner",
+        needsReviewDescription:
+          "Les dernières informations Git ne confirment plus ce lien ; Paseo garde donc ces projets séparés.",
+        projectUnavailable: "Ce projet n'est pas disponible actuellement.",
+        saving: "Enregistrement du lien du projet…",
+        saveFailed: "Impossible d’enregistrer le lien du projet. Réessayez.",
+        unlink: "Délier",
+      },
+      toasts: {
+        linked: "Projets liés sur cet appareil",
+        unlinked: "Lien de projet supprimé",
+      },
     },
     groupInfo: "À propos de {{title}}",
     sections: {
@@ -3397,6 +3596,7 @@ export const fr: TranslationResources = {
       sendFailedTitle: "Impossible d’envoyer la notification de test",
     },
     hostSections: {
+      overview: "Vue d’ensemble",
       projects: "Projets",
       connections: "Connexions",
       agents: "Agents",
@@ -3753,6 +3953,14 @@ export const fr: TranslationResources = {
         description: "Afficher un plan pour naviguer entre les prompts",
       },
       sidebar: {
+        workspaces: {
+          title: "Espaces de travail",
+          sortLabel: "Tri des espaces de travail",
+          manualHint:
+            "Choisissez Manuel pour réorganiser les espaces de travail par glisser-déposer dans chaque projet.",
+          projectHint:
+            "Le tri des espaces de travail s’applique lorsque le regroupement se fait par projet.",
+        },
         view: {
           title: "Vue de la barre latérale",
           label: "Vue",
@@ -3858,6 +4066,8 @@ export const fr: TranslationResources = {
         switchRecentWorkspace: "Basculer vers un espace de travail récent",
         switchRecentWorkspaceReverse: "Basculer vers un espace de travail récent (sens inverse)",
         jumpToTab: "Aller à l’onglet",
+        goBack: "Revenir en arrière",
+        goForward: "Avancer",
         previousWorkspace: "Espace de travail précédent",
         nextWorkspace: "Espace de travail suivant",
         previousTab: "Onglet précédent",
@@ -4010,6 +4220,7 @@ export const fr: TranslationResources = {
         removeErrorMessage: "Impossible de supprimer la connexion",
         timeout: "Délai dépassé",
       },
+      instructions: en.settings.host.instructions,
       pairDevices: {
         rowTitle: "Connecter un appareil",
       },
@@ -4477,6 +4688,13 @@ export const fr: TranslationResources = {
       },
     },
     project: {
+      details: {
+        title: "Détails du projet",
+        sourceDirectory: "Dossier source",
+        copySourceDirectory: "Copier le dossier source",
+        repository: "Dépôt",
+        openRepositoryFailed: "Impossible d’ouvrir le dépôt.",
+      },
       noEditableTarget: "Ce projet n’est pas modifiable sur cet hôte.",
       backToProjects: "Retour aux projets",
       edit: {
@@ -4539,6 +4757,28 @@ export const fr: TranslationResources = {
           edit: "Modifier",
           remove: "Supprimer",
         },
+      },
+      launches: {
+        title: "Lancements",
+        info: "Configurations de développement que vous pouvez démarrer depuis n’importe quel espace de travail de ce projet",
+        empty: "Aucun lancement pour le moment.",
+        untitled: "Lancement sans titre",
+        menuAccessibility: "Ouvrir le menu de lancement",
+        removeTitle: "Supprimer le lancement ?",
+        removeMessage: "Supprimer {{name}} ?",
+        removeFallbackName: "ce lancement",
+        name: "Nom",
+        command: "Commande",
+        nameAccessibility: "Nom du lancement",
+        commandAccessibility: "Commande du lancement",
+        nameRequired: "Le nom est requis",
+        nameDuplicate: "Chaque lancement doit avoir un nom unique",
+        commandRequired: "La commande est requise",
+        newLaunch: "Nouveau lancement",
+        editLaunch: "Modifier {{name}}",
+        commandHint:
+          "Paseo exécute cette commande avec le bloc de ports de l’espace de travail et le nom du projet Compose dans son environnement.",
+        actions: { add: "Ajouter un lancement", edit: "Modifier", remove: "Supprimer" },
       },
       metadata: {
         title: "Génération des métadonnées",

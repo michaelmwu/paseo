@@ -64,7 +64,11 @@ import type {
 import type { DaemonPermission } from "../../authorization/index.js";
 import { HubEnrollmentRejectedError } from "../relationship-remote.js";
 import { readStoredWorkspaces } from "../../test-utils/workspace-registry.js";
-import { withHomeAgentStorage } from "../../test-utils/agent-storage.js";
+import {
+  readAllHomeAgentRecords,
+  readAllTestAgentRecords,
+  withHomeAgentStorage,
+} from "../../test-utils/agent-storage.js";
 import { readAllAgentTimelineItems } from "../../agent/timeline/testing.js";
 
 const execFileAsync = promisify(execFile);
@@ -530,7 +534,7 @@ export class HubRelationshipHarness {
   private readonly providerPrompts: AgentPromptInput[] = [];
   private readonly operations = new Set<Promise<unknown>>();
   private readonly claimedCliSockets = new Set<WebSocket>();
-  private readonly promptsToFail = new Set<string>();
+  private readonly promptsToFail = new Map<string, Error>();
   private failNextSessionClose = false;
   private failNextModeChange = false;
   private observedEnrollments = 0;
@@ -557,8 +561,10 @@ export class HubRelationshipHarness {
         },
         onStartTurn: (prompt) => {
           const promptText = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
-          if (this.promptsToFail.delete(promptText)) {
-            throw new Error("Requested provider prompt startup failure");
+          const failure = this.promptsToFail.get(promptText);
+          if (failure) {
+            this.promptsToFail.delete(promptText);
+            throw failure;
           }
           this.providerPrompts.push(prompt);
         },
@@ -774,8 +780,11 @@ export class HubRelationshipHarness {
     this.remote.completeRevocation();
   }
 
-  failProviderPromptStart(prompt = "Create through the Hub"): void {
-    this.promptsToFail.add(prompt);
+  failProviderPromptStart(
+    prompt = "Create through the Hub",
+    error = new Error("Requested provider prompt startup failure"),
+  ): void {
+    this.promptsToFail.set(prompt, error);
   }
 
   failNextProviderModeChange(): void {
@@ -948,13 +957,12 @@ export class HubRelationshipHarness {
   }
 
   async durableOwnedAgentIds(): Promise<string[]> {
-    return (await this.daemon!.agentStorage.listAll())
-      .filter((record) => record.owner?.kind === "daemon")
-      .map((record) => record.id);
+    await this.daemon!.agentStorage.flush();
+    return this.durableOwnedAgentIdsOnDisk();
   }
 
   async durableOwnedAgentIdsOnDisk(): Promise<string[]> {
-    const records = await withHomeAgentStorage(this.paseoHome, (storage) => storage.listAll());
+    const records = await readAllHomeAgentRecords(this.paseoHome);
     return records.filter((record) => record.owner?.kind === "daemon").map((record) => record.id);
   }
 
@@ -1370,7 +1378,7 @@ export class HubRelationshipHarness {
       });
       const executions = this.executionsForReconstruction(manager, storage);
       const replay = await executions.create(this.ownedCreateInput(executionId));
-      const durableAgentCount = (await storage.listAll()).filter(
+      const durableAgentCount = (await readAllTestAgentRecords(storage)).filter(
         (record) => record.owner?.kind === "daemon",
       ).length;
       return { replay, durableAgentCount };
@@ -1379,7 +1387,7 @@ export class HubRelationshipHarness {
 
   async removeOwnedAgent(agentId: string) {
     await this.daemon!.agentStorage.remove(agentId);
-    const records = await withHomeAgentStorage(this.paseoHome, (storage) => storage.listAll());
+    const records = await readAllHomeAgentRecords(this.paseoHome);
     return {
       durableAgentCount: records.filter((record) => record.owner?.kind === "daemon").length,
     };

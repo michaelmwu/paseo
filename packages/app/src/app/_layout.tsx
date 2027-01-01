@@ -1,3 +1,5 @@
+import { ITEM_PREFIX, refreshOutbox, useOutboxStore } from "@/composer/outbox/store";
+import { drainPendingOutbox } from "@/composer/outbox/delivery";
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
 import { WindowLayoutSurface, WindowLayoutDivisionGap } from "@/window-layout";
@@ -34,6 +36,8 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
+  useLayoutEffect,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -45,6 +49,7 @@ import { AppearanceProvider, useContributedThemes } from "@/appearance/provider"
 import { resolveWindowChromeAppearance } from "@/appearance/theme-catalog";
 import { CommandCenter } from "@/command-center/command-center";
 import { WorkspaceSwitcherHud } from "@/workspace-switcher";
+import { useSidebarJump } from "@/components/sidebar/sidebar-jump";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
@@ -105,6 +110,7 @@ import { registerWorkspaceRouteNavigationRef } from "@/navigation/workspace-rout
 import {
   RouteLocationProvider,
   useAppChromeRouteSlice,
+  useActiveWorkspaceSelection,
   useIsSettingsRootRoute,
   useIsSettingsRoute,
   useIsWorkspaceRoute,
@@ -203,9 +209,56 @@ function ManagedDaemonSession({ daemon }: { daemon: HostProfile }) {
 
   return (
     <SessionProvider key={daemon.serverId} serverId={daemon.serverId} client={client}>
+      <OutboxDrain serverId={daemon.serverId} client={client} />
       <LegacyFavoriteProfileMigrationBootstrap serverId={daemon.serverId} client={client} />
     </SessionProvider>
   );
+}
+
+function OutboxDrain({
+  serverId,
+  client,
+}: {
+  serverId: string;
+  client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
+}) {
+  const connected = useHostRuntimeIsConnected(serverId);
+  const hasPending = useOutboxStore((state) =>
+    state.items.some(
+      (item) =>
+        item.serverId === serverId &&
+        (item.status === "pending" || item.status === "in_flight" || item.status === "checking"),
+    ),
+  );
+  useEffect(() => {
+    if (!connected) return;
+    const drain = (checkUnknown = true) =>
+      void refreshOutbox()
+        .then(() => drainPendingOutbox({ serverId, client, checkUnknown }))
+        .catch((error) => console.warn("[Outbox] Could not resume pending messages", error));
+    drain();
+    const onStorage = (event: StorageEvent) => {
+      if (
+        event.key?.startsWith(ITEM_PREFIX) &&
+        (event.oldValue === null || event.newValue === null)
+      )
+        drain(false);
+    };
+    if (isWeb) window.addEventListener("storage", onStorage);
+    return () => {
+      if (isWeb) window.removeEventListener("storage", onStorage);
+    };
+  }, [client, connected, serverId]);
+  useEffect(() => {
+    if (!connected || !hasPending) return;
+    const timer = setInterval(() => {
+      void drainPendingOutbox({ serverId, client, checkUnknown: false }).catch((error) =>
+        console.warn("[Outbox] Drain failed", error),
+      );
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [client, connected, hasPending, serverId]);
+  return null;
 }
 
 function LegacyFavoriteProfileMigrationBootstrap({
@@ -566,6 +619,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <UpdateCalloutSource />
         <LegacyAgentSkillsMigration />
         <WorktreeSetupCalloutSource />
+        <WorkspaceSidebarJumpObserver />
         <CommandCenterRootActions />
         <CommandCenterWorkspaceActions />
         <PluginCommandCenterActions />
@@ -573,7 +627,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
         <WorkspaceArchiveUndoShortcutHost />
-        <CommandCenter />
+        <CommandCenter canRevealProjects={chromeEnabled && !isSettingsRoute} />
         <WorkspaceSwitcherHud />
         <AddProjectFlowHost />
         <HostChooserModal />
@@ -856,6 +910,19 @@ function WorkspaceRouteNavigationBridge() {
 
 function SettingsRouteEntryBridge() {
   useSettingsRouteEntry();
+  return null;
+}
+
+function WorkspaceSidebarJumpObserver(): null {
+  const active = useActiveWorkspaceSelection();
+  const key = active ? `${active.serverId}:${active.workspaceId}` : null;
+  // Reloading or returning from Settings should preserve the sidebar scroll position.
+  const previous = useRef(key);
+  useLayoutEffect(() => {
+    if (!key || key === previous.current) return;
+    previous.current = key;
+    useSidebarJump.setState({ pending: { kind: "workspace", key } });
+  }, [key]);
   return null;
 }
 

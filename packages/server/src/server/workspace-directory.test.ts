@@ -15,13 +15,49 @@ import { describe, expect, test } from "vitest";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { createTestLogger } from "../test-utils/test-logger.js";
 import type { AgentSnapshotPayload, WorkspaceDescriptorPayload } from "./messages.js";
-import { createWorkspaceRootResolver, WorkspaceDirectory } from "./workspace-directory.js";
+import {
+  createWorkspaceRootResolver,
+  projectWorkspaceDescriptorRecord,
+  WorkspaceDirectory,
+} from "./workspace-directory.js";
 import type { PersistedProjectRecord, PersistedWorkspaceRecord } from "./workspace-registry.js";
 import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
 import type { ProviderSubagentWorkspaceActivity } from "./workspace-directory.js";
 import { createTestWorkspaceRegistry } from "./test-utils/workspace-registry.js";
 
 const NOW = "2026-03-01T12:00:00.000Z";
+
+test("projects launch state into workspace descriptors", () => {
+  const launches: NonNullable<WorkspaceDescriptorPayload["launches"]> = [
+    {
+      launchName: "dev",
+      lifecycle: "running",
+      active: true,
+      portBase: 43000,
+      portEnd: 43003,
+      portCount: 4,
+      composeProjectName: "paseo_test",
+      endpoints: [],
+      exitCode: null,
+      terminalId: "launch-terminal",
+    },
+  ];
+  const descriptor = projectWorkspaceDescriptorRecord({
+    workspace: createPersistedWorkspaceRecord({
+      workspaceId: "launch-workspace",
+      projectId: "project",
+      cwd: "/workspace",
+      kind: "directory",
+      displayName: "Workspace",
+      createdAt: NOW,
+      updatedAt: NOW,
+    }),
+    resolvedProjectRecord: null,
+    includeGitData: false,
+    launches,
+  });
+  expect(descriptor.launches).toEqual(launches);
+});
 
 function projectRegistry(projects: PersistedProjectRecord[], reads?: string[]) {
   return {
@@ -1388,8 +1424,13 @@ test("prompt recency reads archived records without projecting agents or exposin
             lastUserMessageAt: new Date("2026-03-02T00:00:00.000Z"),
           } as ManagedAgent,
         ],
+        listBusyAgentIds: () => [],
       },
-      workspaces: { get: async () => null },
+      workspaces: {
+        get: async () => null,
+        listMetadataByIds: async () => new Map(),
+        listWorkspaceIdsByFilter: async () => [],
+      },
       projectLive: unexpectedProjection,
       projectStored: unexpectedProjection,
       isProviderVisible: () => false,
@@ -1468,7 +1509,7 @@ test("scoped descriptor builds allocate independently of archived history", asyn
     const agents = new AgentDirectory({
       storage,
       workspaces: registry,
-      manager: { listAgents: () => [] },
+      manager: { listAgents: () => [], listBusyAgentIds: () => [] },
       projectLive: async () => {
         throw new Error("Unexpected live projection");
       },
