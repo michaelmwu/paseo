@@ -732,6 +732,10 @@ export interface SessionOptions {
   directorySync?: DirectorySyncService;
   workspaceLabelService?: WorkspaceLabelService;
   filesystem?: SessionFileSystem;
+  changeRequestWatches?: Pick<
+    import("./agent/change-request-watches/index.js").ChangeRequestWatches,
+    "subscribe"
+  >;
   scheduleService: ScheduleService;
   checkoutDiffManager: CheckoutDiffManager;
   github?: ForgeService;
@@ -1080,6 +1084,7 @@ export class Session {
   /** The running message search per connection; a newer request from it supersedes it. */
   private readonly messageSearches = new Map<object | undefined, AbortController>();
 
+  private readonly changeRequestWatches?: SessionOptions["changeRequestWatches"];
   private agentManager: AgentManager;
   private readonly agentStorage: AgentStorage;
   private readonly projectRegistry: ProjectRegistry;
@@ -1329,6 +1334,7 @@ export class Session {
       fileObserver: this.workspaceFileObserver,
       logger: this.sessionLogger,
     });
+    this.changeRequestWatches = options.changeRequestWatches;
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -3738,6 +3744,7 @@ export class Session {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
       this.dispatchAgentRelationshipMessage(msg) ??
+      this.dispatchAgentBackgroundWork(msg) ??
       this.dispatchAgentTimelineMessage(msg, source)
     );
   }
@@ -4236,6 +4243,16 @@ export class Session {
     }
   }
 
+  private dispatchAgentBackgroundWork(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.change_request.subscribe.request":
+        return this.handleAgentChangeRequestSubscribeRequest(msg);
+      case "agent.background_work.stop.request":
+        return this.handleAgentBackgroundWorkStopRequest(msg);
+      default:
+        return undefined;
+    }
+  }
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -4255,8 +4272,6 @@ export class Session {
         return this.handleProviderSubagentArchiveRequest(msg);
       case "agent.background_work.list.request":
         return this.handleAgentBackgroundWorkListRequest(msg);
-      case "agent.background_work.stop.request":
-        return this.handleAgentBackgroundWorkStopRequest(msg);
       case "agent.queue.sync.request":
         return this.handleAgentQueueSyncRequest(msg, source);
       case "agent.archive.sync.request":
@@ -10827,6 +10842,28 @@ export class Session {
         },
       });
     }
+  }
+
+  private async handleAgentChangeRequestSubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.change_request.subscribe.request" }>,
+  ): Promise<void> {
+    let subscribed = false;
+    let error: string | null = null;
+    try {
+      if (!this.authorization.allowsPermission("automation.manage")) {
+        throw new Error("Automation management permission is required to watch a pull request.");
+      }
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      if (!this.changeRequestWatches) throw new Error("Change request watches are unavailable.");
+      ({ subscribed } = await this.changeRequestWatches.subscribe(msg.agentId, msg.url));
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    }
+    this.emit({
+      type: "agent.change_request.subscribe.response",
+      payload: { requestId: msg.requestId, subscribed, error },
+    });
   }
 
   private async handleAgentBackgroundWorkStopRequest(

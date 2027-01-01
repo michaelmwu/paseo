@@ -65,6 +65,10 @@ export function GitActionMenuItem({
   );
 }
 
+function closesGitMenu(action: GitAction) {
+  return action.id === "watch-pr" || shouldCloseGitActionOnSelect(action);
+}
+
 export function GitActionsSplitButton({
   gitActions,
   hideLabels,
@@ -152,6 +156,7 @@ export function GitActionsSplitButton({
               onSelect={runGitAction}
               needsSeparator={action.startsGroup}
               showSeparator={index > 0}
+              closeOnSelect={closesGitMenu(action)}
             />
           ))}
         </DropdownMenuContent>
@@ -215,6 +220,7 @@ export function GitActionsSplitButton({
                     onSelect={runGitAction}
                     needsSeparator={action.startsGroup}
                     showSeparator={index > 0}
+                    closeOnSelect={closesGitMenu(action)}
                   />
                 ))}
               </DropdownMenuContent>
@@ -239,7 +245,7 @@ export function GitActionsSplitButton({
                 key={action.id}
                 action={action}
                 onSelect={runGitAction}
-                closeOnSelect={false}
+                closeOnSelect={action.id === "watch-pr"}
               />
             ))}
           </DropdownMenuContent>

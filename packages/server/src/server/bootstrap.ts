@@ -2682,6 +2682,7 @@ async function assemblePaseoDaemon({
               mcpServer,
               workspaceArchiveFactory,
               projectIconStore,
+              changeRequestWatches,
             );
             await wsServer.initializeReceiptStores();
             wsServer.setWorkspaceLaunchServices({

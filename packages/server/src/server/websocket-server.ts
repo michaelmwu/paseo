@@ -1178,6 +1178,7 @@ export class VoiceAssistantWebSocketServer {
     private readonly mcpServer?: PaseoMcpServer,
     private readonly createWorkspaceArchive?: WorkspaceArchiveFactory,
     projectIconStore?: ProjectIconStore,
+    private readonly changeRequestWatches?: SessionOptions["changeRequestWatches"],
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.loopPresenceClientIds = new Set(wsConfig.loopPresenceClientIds);
@@ -2662,6 +2663,7 @@ export class VoiceAssistantWebSocketServer {
       workspaceBaseBranch: this.workspaceBaseBranch,
       workspaceLabelService: this.workspaceLabelService ?? undefined,
       directorySync: this.directorySync,
+      changeRequestWatches: this.changeRequestWatches,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
       github: this.github,
@@ -3976,6 +3978,8 @@ export class VoiceAssistantWebSocketServer {
         agentBackgroundWork: true,
         // COMPAT(agentBackgroundWorkStop): added after v0.15.0, remove after 2027-05-03.
         agentBackgroundWorkStop: true,
+        agentChangeRequestSubscribe: this.changeRequestWatches !== undefined,
+        checkoutPrPreview: true,
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain advertisement.
         projectedSubagentTimeline: true,
         wholeTurnTimeline: true,

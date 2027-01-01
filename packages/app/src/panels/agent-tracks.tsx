@@ -7,6 +7,7 @@ import { WorkspaceDiffStatPill } from "@/composer/diff-stat-pill";
 import { AgentTaskList } from "@/composer/task-list";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { useWorkspaceHasDiffStat } from "@/composer/workspace-diff-stat";
+import { ComposerPrWatch } from "@/git/pull-request-panel/composer-watch";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useSettings } from "@/hooks/use-settings";
 import { usePaneContext } from "@/panels/pane-context";
@@ -221,6 +222,12 @@ const AgentTracksContent = memo(function AgentTracksContent({
         bucket={backgroundWorkBucket}
       />
       <AgentHeartbeatsTrack serverId={serverId} agentId={agentId} />
+      <ComposerPrWatch
+        serverId={serverId}
+        workspaceId={workspaceId}
+        agentId={agentId}
+        backgroundWork={backgroundModel}
+      />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <AgentTaskList targetKey={trackTargetKey} tasks={tasks} />
       <SubagentsTrack
