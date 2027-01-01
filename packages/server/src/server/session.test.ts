@@ -8894,6 +8894,41 @@ describe("session agent_update and agent_stream ordering", () => {
     };
   }
 
+  test("Codex permission retries require a direct message with a failed recovery receipt", async () => {
+    const attempts: string[] = [];
+    const fixture = createModernAgentSteerFixture({
+      prefix: "paseo-profile-retry-",
+      dispatch: async () => {
+        attempts.push("dispatch");
+        return "steered";
+      },
+    });
+    try {
+      for (const fields of [
+        { messageId: undefined },
+        { messageId: "m-source", sourceAgentId: "sender-1" },
+        { messageId: "m-queue", activeTurnBehavior: "queue" as const },
+        { messageId: "m-unrecorded" },
+      ]) {
+        fixture.messages.length = 0;
+        await fixture.session.handleMessage({
+          type: "send_agent_message_request",
+          agentId: "agent-1",
+          text: "Synthetic retry",
+          requestId: "check-" + (fields.messageId ?? "empty"),
+          codexResumeProfile: ":workspace",
+          ...fields,
+        });
+        expect(findByType(fixture.messages, "send_agent_message_response")).toMatchObject({
+          payload: { accepted: false },
+        });
+      }
+      expect(attempts).toEqual([]);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   test("agent-originated send_agent_message defaults omitted activeTurnBehavior to steer for modern clients and keeps explicit queue", async () => {
     const dispatched: Array<{ activeTurnBehavior: string; idleOnly: boolean }> = [];
     const fixture = createModernAgentSteerFixture({

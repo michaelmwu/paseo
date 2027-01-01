@@ -1,3 +1,6 @@
+import { KeyboardController } from "react-native-keyboard-controller";
+import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
+import { useMutation } from "@tanstack/react-query";
 import {
   useComposerEditingSession,
   useComposerFullscreen,
@@ -38,6 +41,7 @@ import {
   Text,
   StyleSheet as RNStyleSheet,
   type LayoutChangeEvent,
+  Pressable,
   type PressableStateCallbackType,
 } from "react-native";
 import type { TFunction } from "i18next";
@@ -84,6 +88,8 @@ import ImageIcon from "lucide-react-native/icons/image";
 import Camera from "lucide-react-native/icons/camera";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import Paperclip from "lucide-react-native/icons/paperclip";
+import ArrowUp from "lucide-react-native/icons/arrow-up";
+import Trash2 from "lucide-react-native/icons/trash";
 import * as Clipboard from "expo-clipboard";
 import { FOOTER_HEIGHT } from "@/constants/layout";
 import {
@@ -184,6 +190,17 @@ import type {
 } from "@/attachments/types";
 import { selectedFileFromWebFile, type SelectedFile } from "@/attachments/selected-file";
 import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
+import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
+import {
+  createPendingOutboxItem,
+  discardOutboxItem,
+  updateOutboxItem,
+  hydrateOutbox,
+  useOutboxStore,
+  type OutboxItem,
+} from "@/composer/outbox/store";
+import { deliverOutboxItem, submitOutboxMessage } from "@/composer/outbox/delivery";
+import { generateMessageId } from "@/types/stream";
 import { ComposerInputProvider, type ComposerInput } from "@/composer/session";
 import type { ComposerFocusOptions } from "@/composer/model";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -562,6 +579,165 @@ export interface ComposerError {
   dismiss: () => void;
 }
 
+function needsProfile(item: OutboxItem) {
+  return item.status === "failed" && item.recovery === "choose_codex_permissions";
+}
+
+function ProfileRecovery({
+  item,
+  client,
+  connected,
+  t,
+}: {
+  item: OutboxItem;
+  client: ReturnType<typeof useHostRuntimeClient>;
+  connected: boolean;
+  t: TFunction;
+}) {
+  const [choosing, setChoosing] = useState(false);
+  const open = useCallback(() => setChoosing(true), []);
+  const close = useCallback(() => setChoosing(false), []);
+  const retryWith = useCallback(
+    (codexResumeProfile: ":read-only" | ":workspace") => {
+      setChoosing(false);
+      if (client && connected) void deliverOutboxItem({ item, client, codexResumeProfile });
+    },
+    [client, connected, item],
+  );
+  const readOnly = useCallback(() => retryWith(":read-only"), [retryWith]);
+  const workspace = useCallback(() => retryWith(":workspace"), [retryWith]);
+  const disabled = !connected || !client;
+  if (!choosing)
+    return (
+      <Button variant="ghost" size="sm" disabled={disabled} onPress={open}>
+        {t("composer.outbox.chooseProfile")}
+      </Button>
+    );
+  return (
+    <View>
+      <Button variant="ghost" size="sm" disabled={disabled} onPress={readOnly}>
+        {t("composer.outbox.readOnly")}
+      </Button>
+      <Button variant="ghost" size="sm" disabled={disabled} onPress={workspace}>
+        {t("composer.outbox.workspace")}
+      </Button>
+      <Button variant="ghost" size="sm" onPress={close}>
+        {t("common.actions.cancel")}
+      </Button>
+    </View>
+  );
+}
+
+function OutboxRow({
+  item,
+  client,
+  connected,
+  t,
+  onFindMessage,
+}: {
+  item: OutboxItem;
+  onFindMessage?: (id: string) => Promise<boolean>;
+  client: ReturnType<typeof useHostRuntimeClient>;
+  connected: boolean;
+  t: TFunction;
+}) {
+  const recover = needsProfile(item);
+  const retryable = ["needs_review", "in_flight", "failed"].includes(item.status);
+  const retry = useCallback(() => {
+    if (client) void deliverOutboxItem({ item, client });
+  }, [client, item]);
+  const discard = useCallback(() => {
+    void discardOutboxItem(item.id);
+  }, [item.id]);
+  const findMessage = useMutation({
+    networkMode: "always",
+    mutationFn: async () => {
+      if (!onFindMessage) return;
+      let found: boolean;
+      try {
+        found = await onFindMessage(item.id);
+      } catch (cause) {
+        throw new Error(t("composer.errors.messageLookupFailed"), { cause });
+      }
+      if (!found) throw new Error(t("composer.errors.messageNotFound"));
+    },
+    onError: (error) =>
+      updateOutboxItem(item.id, (current) => ({ ...current, error: error.message })),
+  });
+  const { mutate: findSavedMessage } = findMessage;
+  const find = useCallback(() => findSavedMessage(), [findSavedMessage]);
+  const status = t(
+    (
+      {
+        pending: "composer.outbox.pending",
+        sending: "composer.outbox.sending",
+        failed: "composer.outbox.failed",
+        in_flight: "composer.outbox.inFlight",
+        checking: "composer.outbox.checking",
+        needs_review: "composer.outbox.needsReview",
+      } as const
+    )[item.status],
+  );
+  return (
+    <View style={styles.queueItem}>
+      <View style={styles.outboxDescription}>
+        <Text style={styles.queueText} numberOfLines={2} ellipsizeMode="tail">
+          {item.text || t("composer.outbox.attachmentMessage")}
+        </Text>
+        <Text
+          style={
+            item.status === "needs_review" || item.status === "failed"
+              ? styles.sendErrorText
+              : styles.outboxStatus
+          }
+        >
+          {recover ? t("composer.outbox.missingProfile") : status}
+        </Text>
+        {recover ? (
+          <ProfileRecovery item={item} client={client} connected={connected} t={t} />
+        ) : null}
+        {onFindMessage && (item.status === "needs_review" || item.status === "in_flight") ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={findMessage.isPending}
+            onPress={find}
+            style={styles.viewMessageButton}
+          >
+            {t("composer.viewMessage")}
+          </Button>
+        ) : null}
+        {item.error ? <Text style={styles.sendErrorText}>{item.error}</Text> : null}
+      </View>
+      <View style={styles.queueActions}>
+        {retryable && !recover ? (
+          <Pressable
+            disabled={!connected || !client}
+            onPress={retry}
+            style={[styles.queueActionButton, styles.queueSendButton]}
+            accessibilityRole="button"
+            accessibilityLabel={t(
+              item.status === "failed" ? "composer.outbox.retry" : "composer.outbox.check",
+            )}
+          >
+            <ThemedArrowUp size={ICON_SIZE.sm} uniProps={iconAccentForegroundMapping} />
+          </Pressable>
+        ) : null}
+        {item.status !== "sending" && item.status !== "checking" ? (
+          <Pressable
+            onPress={discard}
+            style={styles.queueActionButton}
+            accessibilityRole="button"
+            accessibilityLabel={t("composer.outbox.discard")}
+          >
+            <ThemedTrash2 size={ICON_SIZE.sm} uniProps={iconForegroundMapping} />
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 interface ComposerProps {
   agentId: string;
   serverId: string;
@@ -587,6 +763,8 @@ interface ComposerProps {
   /** When true, waits for pasted forge links to resolve before enabling submit. */
   waitForForgeAutoAttachOnSubmit?: boolean;
   submitBehavior?: "clear" | "preserve-and-lock";
+  /** The pending prompt already owns the submitted content in the timeline. */
+  hideDraftWhileSubmitting?: boolean;
   /** When true, blurs the input immediately when submitting. */
   blurOnSubmit?: boolean;
   textSource: ComposerTextSource;
@@ -611,6 +789,7 @@ interface ComposerProps {
   commandDraft?: DraftCommandTarget;
   /** Called when a message is about to be sent (any path: keyboard, dictation, queued). */
   onMessageSent?: () => void;
+  onViewSubmittedMessage?: (clientMessageId: string) => Promise<boolean>;
   onComposerHeightChange?: (height: number) => void;
   onAttentionInputFocus?: () => void;
   onAttentionPromptSend?: () => void;
@@ -643,6 +822,12 @@ interface ComposerProps {
 }
 
 const StableMessageInput = memo(MessageInput);
+const hiddenDraftText: TextReplacement = {
+  kind: "initial",
+  key: "pending-draft",
+  documentKey: "pending-draft",
+  text: "",
+};
 
 interface ComposerAutocompleteHandle {
   onKeyPress: (event: ComposerKeyPressEvent) => boolean;
@@ -1052,6 +1237,7 @@ function ComposerContentImpl({
   isSubmitBlocked = false,
   waitForForgeAutoAttachOnSubmit = false,
   submitBehavior = "clear",
+  hideDraftWhileSubmitting = false,
   blurOnSubmit = false,
   textSource,
   onChangeText,
@@ -1070,6 +1256,7 @@ function ComposerContentImpl({
   onFocusInput,
   commandDraft,
   onMessageSent,
+  onViewSubmittedMessage,
   onComposerHeightChange,
   onAttentionInputFocus,
   onAttentionPromptSend,
@@ -1089,16 +1276,53 @@ function ComposerContentImpl({
   // keyed by this, and async work started for an earlier one must not reach the current one.
   const targetKey = buildComposerTargetKey(serverId, agentId);
   const isTargetShown = useCommittedKeyGuard(targetKey);
-  const [sendError, setKeyedSendError] = useKeyedState<string | null>(targetKey, null);
   const reloadFailure = useReloadFailure(serverId, agentId);
-  // Whatever the composer reports next, a send starting included, replaces what Reload agent said.
-  const setSendError = useCallback(
-    (message: string | null) => {
-      clearReloadFailure(serverId, agentId);
-      setKeyedSendError(message);
+  const [sendError, setSendErrorState] = useKeyedState<{
+    message: string;
+    clientMessageId: string | null;
+  } | null>(targetKey, null);
+  const messageLocationVersion = useRef(0);
+  const viewSubmittedMessage = useMutation({
+    networkMode: "always",
+    mutationFn: async () => {
+      if (!sendError?.clientMessageId || !onViewSubmittedMessage) return;
+      const version = messageLocationVersion.current;
+      // The native dock translates the timeline while the keyboard is visible.
+      if (isNative) await KeyboardController.dismiss();
+      if (version !== messageLocationVersion.current || !isTargetShown()) return;
+      let found: boolean;
+      try {
+        found = await onViewSubmittedMessage(sendError.clientMessageId);
+      } catch (cause) {
+        throw new Error(t("composer.errors.messageLookupFailed"), { cause });
+      }
+      if (!found) throw new Error(t("composer.errors.messageNotFound"));
     },
-    [agentId, serverId, setKeyedSendError],
+  });
+  const { reset: resetMessageLocation, mutate: locateSubmittedMessage } = viewSubmittedMessage;
+  const updateSendError = useCallback(
+    (message: string | null, clientMessageId?: string) => {
+      messageLocationVersion.current += 1;
+      resetMessageLocation();
+      setSendErrorState(
+        message === null ? null : { message, clientMessageId: clientMessageId ?? null },
+      );
+    },
+    [resetMessageLocation, setSendErrorState],
   );
+  const setSendError = useCallback(
+    (message: string | null, clientMessageId?: string) => {
+      clearReloadFailure(serverId, agentId);
+      updateSendError(message, clientMessageId);
+    },
+    [serverId, agentId, updateSendError],
+  );
+  useEffect(() => {
+    void hydrateOutbox().catch((error) => {
+      console.warn("[Outbox] Could not load saved messages", error);
+      setSendError(t("composer.errors.failedToSend"));
+    });
+  }, [t, setSendError]);
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const toast = useToast();
@@ -1136,6 +1360,12 @@ function ComposerContentImpl({
     (provider: string) => resolveProviderLabel(provider, providerSnapshotEntries),
     [providerSnapshotEntries],
   );
+  const [foregroundOutboxItemId, setForegroundOutboxItemId] = useState<string | null>(null);
+  const outboxItems = useOutboxStore(
+    useShallow((state) =>
+      state.items.filter((item) => item.serverId === serverId && item.agentId === agentId),
+    ),
+  );
 
   useEffect(() => {
     if (
@@ -1150,9 +1380,9 @@ function ComposerContentImpl({
 
   const handleCancelStagedSwitch = useCallback(() => {
     clearStagedProviderSwitch(serverId, agentId);
-    // Dropping the staged provider is not a new report, so what Reload agent said stays.
-    setKeyedSendError(null);
-  }, [agentId, serverId, setKeyedSendError]);
+    // Cancel clears the staged switch's send error while preserving an earlier reload failure.
+    updateSendError(null);
+  }, [agentId, serverId, updateSendError]);
 
   const handleRetryFailedStartupSettings = useCallback(() => {
     void getHostRuntimeStore().recoverFailedStartupSettings(serverId, agentId, "retry");
@@ -1191,6 +1421,7 @@ function ComposerContentImpl({
   } = composerWorkspaceAttachment.useBinding({
     // What is left out of the next message is a choice about this workspace's attachments.
     scopeKey: parseWorkspaceRef({ serverId, workspaceId })?.key ?? serverId,
+    scopeKeys: attachmentScopeKeys,
     normalAttachments: attachments,
     workspaceAttachments,
     onOpenWorkspaceAttachment,
@@ -1273,6 +1504,10 @@ function ComposerContentImpl({
     editingSession.setAttachmentTrayOccupied(trayOccupied);
     return () => editingSession.setAttachmentTrayOccupied(false);
   }, [editingSession, trayOccupied]);
+  const handleViewSubmittedMessage = useCallback(() => {
+    editingSession.setFullscreen(false);
+    locateSubmittedMessage();
+  }, [editingSession, locateSubmittedMessage]);
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useKeyedState(targetKey, false);
   const [githubSearchQuery, setGithubSearchQuery] = useKeyedState(targetKey, "");
   const [lightboxMetadata, setLightboxMetadata] = useKeyedState<AttachmentMetadata | null>(
@@ -1299,6 +1534,7 @@ function ComposerContentImpl({
     ? installedPluginClientSlashCommands
     : NO_PLUGIN_CLIENT_SLASH_COMMANDS;
   const isComposerLocked = resolveIsComposerLocked(submitBehavior, isSubmitLoading);
+  const hideSubmittedDraft = hideDraftWhileSubmitting && isComposerLocked;
   // Re-renders only when the draft gains or loses a `/` that could be a command.
   const draftHasCommandCandidate = useSyncExternalStore(
     textSource.subscribe,
@@ -1719,8 +1955,15 @@ function ComposerContentImpl({
     async (
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
-      forceSend?: boolean,
+      { forceSend, sendNow }: Pick<MessagePayload, "forceSend" | "sendNow"> = {},
     ) => {
+      const ordinaryChat = inputMode === "chat" && !onSubmitMessage && !stagedSwitch;
+      const activeBehavior = appSettings.sendBehavior === "steer" ? "steer" : "interrupt";
+      const sendBehavior =
+        forceSend || hasPendingPermission ? activeBehavior : appSettings.sendBehavior;
+      const releases = outgoingAttachments.flatMap((a) =>
+        a.kind === "image" ? [retainAttachmentForGarbageCollection(a.metadata.id)] : [],
+      );
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
@@ -1728,7 +1971,7 @@ function ComposerContentImpl({
         allowEmptySubmit,
         forceSend: stagedSwitch && isAgentRunning ? false : forceSend,
         submitBehavior,
-        isAgentRunning: isAgentRunning && supportsQueue,
+        isAgentRunning: !ordinaryChat && isConnected && isAgentRunning && supportsQueue,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
@@ -1742,7 +1985,40 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments);
+          if (inputMode !== "chat" || onSubmitMessage || stagedSwitch) {
+            await submitMessage(submitText, submitAttachments);
+            return;
+          }
+          const payload = splitComposerAttachmentsForSubmit(submitAttachments, {
+            format: resolveComposerAttachmentSubmitFormat({
+              supportsForgeAttachments: supportsForgeSearch,
+            }),
+          });
+          const item = createPendingOutboxItem({
+            id: generateMessageId(),
+            serverId,
+            agentId,
+            text: submitText,
+            images: payload.images,
+            attachments: payload.attachments,
+            sendNow,
+            sendBehavior:
+              isAgentRunning && !forceSend && !hasPendingPermission && supportsQueue
+                ? "queue"
+                : sendBehavior,
+            activeTurnBehavior: activeBehavior,
+          });
+          try {
+            const delivered = await submitOutboxMessage({
+              item,
+              client: isConnected ? client : null,
+              onOptimistic: () => setForegroundOutboxItemId(item.id),
+              onSaved: onMessageSent,
+            });
+            if (delivered) onAttentionPromptSend?.();
+          } finally {
+            setForegroundOutboxItemId((current) => (current === item.id ? null : current));
+          }
         },
         clearDraft,
         getDraftRevision,
@@ -1756,11 +2032,16 @@ function ComposerContentImpl({
           console.error("[AgentInput] Failed to send message:", error);
         },
         failedToSendMessage: t("composer.errors.failedToSend"),
+      }).finally(() => {
+        for (const release of releases) release();
       });
-      completeSubmit({
-        result,
-        outgoingAttachments,
-      });
+      // Preserve-and-lock callers own cleanup, including context kept for a newer draft.
+      if (submitBehavior !== "preserve-and-lock") {
+        completeSubmit({
+          result,
+          outgoingAttachments,
+        });
+      }
     },
     [
       allowEmptySubmit,
@@ -1770,8 +2051,19 @@ function ComposerContentImpl({
       enqueueMessage,
       getDraftRevision,
       hasExternalContent,
+      hasPendingPermission,
+      isConnected,
+      appSettings.sendBehavior,
+      client,
+      inputMode,
+      onSubmitMessage,
+      onMessageSent,
+      onAttentionPromptSend,
+      supportsForgeSearch,
       isAgentRunning,
       supportsQueue,
+      serverId,
+      agentId,
       setSelectedAttachments,
       replaceUserInput,
       setIsProcessing,
@@ -1791,7 +2083,7 @@ function ComposerContentImpl({
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
       }
-      void sendMessageWithContent(payload.text, outgoingAttachments, payload.forceSend);
+      void sendMessageWithContent(payload.text, outgoingAttachments, payload);
     },
     [
       attachments,
@@ -2324,35 +2616,80 @@ function ComposerContentImpl({
     [isFullscreen],
   );
 
-  const attachmentTray = useMemo(
-    () =>
-      renderAttachmentTray({
-        serverId,
-        selectedAttachments,
-        pendingFiles,
-        isComposerLocked,
-        handleOpenAttachment,
-        handleRemoveAttachment,
-        labels: {
-          openImage: t("composer.attachments.openImage"),
-          removeImage: t("composer.attachments.removeImage"),
-          removeFile: t("composer.attachments.removeFile"),
-          openGithub: (kind: string, numberLabel: string) =>
-            t("composer.attachments.openGithub", { kind, number: numberLabel }),
-          removeGithub: (kind: string, numberLabel: string) =>
-            t("composer.attachments.removeGithub", { kind, number: numberLabel }),
-        },
-      }),
-    [
-      handleOpenAttachment,
-      handleRemoveAttachment,
-      isComposerLocked,
+  const attachmentTray = useMemo(() => {
+    if (hideSubmittedDraft) return null;
+    return renderAttachmentTray({
       serverId,
       selectedAttachments,
       pendingFiles,
-      t,
-    ],
+      isComposerLocked,
+      handleOpenAttachment,
+      handleRemoveAttachment,
+      labels: {
+        openImage: t("composer.attachments.openImage"),
+        removeImage: t("composer.attachments.removeImage"),
+        removeFile: t("composer.attachments.removeFile"),
+        openGithub: (kind: string, numberLabel: string) =>
+          t("composer.attachments.openGithub", { kind, number: numberLabel }),
+        removeGithub: (kind: string, numberLabel: string) =>
+          t("composer.attachments.removeGithub", { kind, number: numberLabel }),
+      },
+    });
+  }, [
+    handleOpenAttachment,
+    handleRemoveAttachment,
+    hideSubmittedDraft,
+    isComposerLocked,
+    serverId,
+    selectedAttachments,
+    pendingFiles,
+    t,
+  ]);
+
+  const revealOutboxMessage = useCallback(
+    async (id: string) => {
+      if (!onViewSubmittedMessage) return false;
+      const version = messageLocationVersion.current;
+      editingSession.setFullscreen(false);
+      if (isNative) await KeyboardController.dismiss();
+      if (version !== messageLocationVersion.current) return true;
+      return onViewSubmittedMessage(id);
+    },
+    [editingSession, onViewSubmittedMessage],
   );
+
+  const outboxList = useMemo(() => {
+    // Direct sends already show activity in the transcript.
+    const visibleItems = outboxItems.filter(
+      (item) =>
+        (item.id !== foregroundOutboxItemId ||
+          (item.status !== "pending" && item.status !== "sending")) &&
+        !(isConnected && item.status === "sending" && item.queuedOnHost === false),
+    );
+    if (visibleItems.length === 0) return null;
+    return (
+      <View style={styles.queueTrack}>
+        {visibleItems.map((item) => (
+          <OutboxRow
+            key={item.id}
+            item={item}
+            client={client}
+            connected={isConnected}
+            t={t}
+            onFindMessage={onViewSubmittedMessage ? revealOutboxMessage : undefined}
+          />
+        ))}
+      </View>
+    );
+  }, [
+    client,
+    foregroundOutboxItemId,
+    isConnected,
+    outboxItems,
+    t,
+    onViewSubmittedMessage,
+    revealOutboxMessage,
+  ]);
 
   const autocompleteConfiguration = useMemo(
     () => ({
@@ -2413,7 +2750,7 @@ function ComposerContentImpl({
   // it reveals any failed startup settings with their Retry and Dismiss.
   const commandError = useMemo<ComposerError | null>(() => {
     if (externalError) return externalError;
-    const message = reloadFailure ?? sendError;
+    const message = reloadFailure ?? sendError?.message;
     return message ? { message, dismiss: dismissSendError } : null;
   }, [dismissSendError, externalError, reloadFailure, sendError]);
   const displayError = commandError?.message ?? failedStartupSettings?.errorMessage;
@@ -2427,6 +2764,26 @@ function ComposerContentImpl({
           onDismiss={commandError?.dismiss}
           testID="composer-error"
         >
+          {!externalError && sendError?.clientMessageId && onViewSubmittedMessage ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={viewSubmittedMessage.isPending}
+              style={styles.viewMessageButton}
+              onPress={handleViewSubmittedMessage}
+            >
+              {t("composer.viewMessage")}
+            </Button>
+          ) : null}
+          {!externalError && sendError?.clientMessageId && viewSubmittedMessage.error ? (
+            <Text
+              accessibilityRole="alert"
+              style={styles.sendErrorText}
+              testID="view-submitted-message-error"
+            >
+              {viewSubmittedMessage.error.message}
+            </Text>
+          ) : null}
           {!commandError && failedStartupSettings ? (
             <>
               <Button
@@ -2451,7 +2808,12 @@ function ComposerContentImpl({
       ) : null,
     [
       commandError,
+      externalError,
       displayError,
+      sendError,
+      onViewSubmittedMessage,
+      viewSubmittedMessage,
+      handleViewSubmittedMessage,
       failedStartupSettings,
       handleDismissFailedStartupSettings,
       handleRetryFailedStartupSettings,
@@ -2493,10 +2855,11 @@ function ComposerContentImpl({
   const messageInputNode = (
     <RenderProfile id="MessageInput">
       <StableMessageInput
+        key={hideSubmittedDraft ? "pending-draft" : "editable-draft"}
         ref={messageInputRef}
         editingSession={editingSession}
         submissionError={sendErrorNode}
-        value={textSource.getSnapshot()}
+        value={hideSubmittedDraft ? "" : textSource.getSnapshot()}
         onChangeText={stableOnChangeText}
         onSubmit={stableHandleSubmit}
         hasExternalContent={hasExternalContent}
@@ -2507,7 +2870,7 @@ function ComposerContentImpl({
         isSubmitDisabled={isSubmitDisabled}
         isSubmitLoading={isSubmitLoadingVisible}
         preserveTextOnSubmit={submitBehavior === "preserve-and-lock"}
-        attachments={selectedAttachments}
+        attachments={hideSubmittedDraft ? [] : selectedAttachments}
         cwd={cwd}
         getAttachmentMenuItems={getAttachmentMenuItems}
         onAttachButtonRef={handleAttachButtonRef}
@@ -2540,7 +2903,7 @@ function ComposerContentImpl({
         attachmentSlot={attachmentTray}
         inputMode={inputMode}
         readOnly={readOnly}
-        textReplacement={textReplacement}
+        textReplacement={hideSubmittedDraft ? hiddenDraftText : textReplacement}
         submitLabel={submitLabel}
         prompt={prompt}
       />
@@ -2596,6 +2959,7 @@ function ComposerContentImpl({
               />
             ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
+            {isFullscreen ? null : outboxList}
             {!isFullscreen && sendErrorNode}
 
             <ComposerInputCap fullscreen={isFullscreen}>
@@ -2773,6 +3137,56 @@ const styles = StyleSheet.create((theme: Theme) => ({
     borderColor: theme.colors.border,
     gap: theme.spacing[2],
   },
+  queueTrack: {
+    flexDirection: "column",
+    gap: theme.spacing[2],
+  },
+  queueItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+    backgroundColor: theme.colors.surface1,
+    borderRadius: theme.borderRadius.lg,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.border,
+    gap: theme.spacing[2],
+  },
+  queueText: {
+    flex: 1,
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+  },
+  outboxDescription: {
+    flex: 1,
+    gap: theme.spacing[1],
+  },
+  outboxStatus: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  queueActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  queueActionButton: {
+    width: 32,
+    height: 32,
+    borderRadius: theme.borderRadius.full,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.surface2,
+  },
+  queueSendButton: {
+    backgroundColor: theme.colors.accent,
+  },
+  viewMessageButton: { alignSelf: "flex-start", paddingHorizontal: 0 },
+  sendErrorText: {
+    color: theme.colors.palette.red[500],
+    fontSize: theme.fontSize.base,
+  },
   stagedSwitchLabelRow: {
     flex: 1,
     flexDirection: "row",
@@ -2794,6 +3208,9 @@ const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedImageIcon = withUnistyles(ImageIcon);
 const ThemedCamera = withUnistyles(Camera);
 const ThemedClipboardPaste = withUnistyles(ClipboardPaste);
+const ThemedArrowUp = withUnistyles(ArrowUp);
+const iconAccentForegroundMapping = (theme: Theme) => ({ color: theme.colors.accentForeground });
+const ThemedTrash2 = withUnistyles(Trash2);
 const iconForegroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const iconForegroundMutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
