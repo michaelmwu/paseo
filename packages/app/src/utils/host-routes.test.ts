@@ -288,6 +288,7 @@ describe("host settings section slugs", () => {
   });
 
   it("maps old host settings sections to their new names", () => {
+    expect(normalizeHostSectionSlug("overview")).toBe("connection");
     expect(normalizeHostSectionSlug("connections")).toBe("connection");
     expect(normalizeHostSectionSlug("pair-device")).toBe("devices");
     expect(normalizeHostSectionSlug("agents")).toBe("tools");

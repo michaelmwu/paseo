@@ -13,8 +13,9 @@ import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
 import { StreamTopCoverProvider } from "@/agent-stream/top-overlay";
 import { ChatFindModel, type ChatFindFailure } from "./model";
 import { ChatFindSelectionProvider, useChatFindSelectedMessageId } from "./selection";
+import { useMessageJumpLanding } from "./landing";
 import { createFindViewport } from "./viewport.web";
-import type { ChatFindProps, ChatFindExpansionProps } from "./types";
+import type { ChatFindProps, ChatFindExpansionProps, ChatFindRowHighlightProps } from "./types";
 
 const FAILURE_TEXT: Record<ChatFindFailure, string> = {
   connection: "paneFind.connectionFailure",
@@ -45,6 +46,7 @@ export function ChatFind({
   viewportRef,
   revealLoadedMessage,
   visibleMessageIds,
+  onJumpError,
   children,
 }: ChatFindProps) {
   const { t } = useTranslation();
@@ -84,7 +86,6 @@ export function ChatFind({
   const measureBar = useCallback((event: LayoutChangeEvent) => {
     setBarHeight(event.nativeEvent.layout.height);
   }, []);
-  const coverHeight = state.open ? styles.overlay.top + barHeight : 0;
   useEffect(() => {
     model.updateHistory(epoch, items, rewindSeq);
   }, [model, epoch, items, rewindSeq]);
@@ -92,6 +93,18 @@ export function ChatFind({
   useEffect(() => {
     if (!active) model.close();
   }, [active, model]);
+  // A message result elsewhere (the Command Center) lands here without opening the widget.
+  const { landing, stopLanding } = useMessageJumpLanding({
+    model,
+    state,
+    serverId,
+    agentId,
+    epoch,
+    active,
+    onJumpError,
+  });
+  const widgetHeight = state.open ? styles.overlay.top + barHeight : 0;
+  const coverHeight = landing ? 16 : widgetHeight;
   useEffect(() => {
     if (!active || !isInteractive) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -99,6 +112,8 @@ export function ChatFind({
         return;
       if (isFindShortcut(event, findShortcutPlatform())) {
         event.preventDefault();
+        // Find during a landing takes over its query and match instead of starting again.
+        stopLanding();
         model.open();
         widget.current?.focus();
       }
@@ -106,7 +121,7 @@ export function ChatFind({
     // React Native TextInput stops bubbling key events, including from the composer.
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [active, isInteractive, model]);
+  }, [active, isInteractive, model, stopLanding]);
   const close = useCallback(() => {
     model.close();
     viewportRef.current?.focus?.();
@@ -127,7 +142,7 @@ export function ChatFind({
           {children}
         </ChatFindSelectionProvider>
       </StreamTopCoverProvider>
-      {state.open && (
+      {state.open && !landing && (
         <View style={styles.overlay} onLayout={measureBar}>
           <PaneFind
             ref={widget}
@@ -169,3 +184,8 @@ const styles = StyleSheet.create((theme) => ({
   errorText: { color: theme.colors.foreground, fontSize: theme.fontSize.sm, flex: 1 },
   highlight: { backgroundColor: theme.colors.statusWarning, color: theme.colors.surface0 },
 }));
+
+/** Web marks the landed occurrence in the text itself, so rows need no tint. */
+export function ChatFindRowHighlight({ children }: ChatFindRowHighlightProps) {
+  return children;
+}

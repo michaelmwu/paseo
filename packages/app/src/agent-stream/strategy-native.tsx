@@ -30,6 +30,7 @@ import { useChatFindSelectedMessageId } from "@/agent-stream/chat-find";
 import { useChatColumnRailPadding } from "@/chat-rail";
 import { useNativeSplashHold } from "@/native-splash";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
+import { ChatFindRowHighlight } from "@/agent-stream/chat-find";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { afterPaintScheduler, type AfterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { useIsMobilePanelActive } from "@/mobile-panels/provider";
@@ -687,6 +688,7 @@ function NativeStreamViewport(
 
   useEffect(() => {
     const handle: StreamViewportHandle = {
+      scrollToMessage,
       scrollToBottom: (reason = "jump-to-bottom") => {
         messageJump.cancel();
         bottomAnchorController.requestLocalAnchor({
@@ -698,7 +700,6 @@ function NativeStreamViewport(
         bottomAnchorController.prepareForStickyViewportChange();
       },
       holdRow,
-      scrollToMessage,
     };
     viewportRef.current = handle;
     return () => {
@@ -1009,9 +1010,11 @@ function NativeStreamViewport(
   const renderItem = useStableEvent(
     ({ item, index }: LegendListRenderItemProps<StreamItem>): ReactElement => (
       <RowLayoutSync rowId={item.id} registry={rowLayoutSyncRegistry}>
-        {liveRowIds.has(item.id)
-          ? renderLiveHeadRow(item, index - historyRows.length, segments.liveHead)
-          : renderHistoryMountedRow(item, index, historyItems)}
+        <ChatFindRowHighlight messageId={getStreamItemMessageId(item)}>
+          {liveRowIds.has(item.id)
+            ? renderLiveHeadRow(item, index - historyRows.length, segments.liveHead)
+            : renderHistoryMountedRow(item, index, historyItems)}
+        </ChatFindRowHighlight>
       </RowLayoutSync>
     ),
   );

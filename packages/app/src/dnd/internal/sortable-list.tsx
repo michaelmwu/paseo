@@ -504,6 +504,7 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
   gestureHostPresented,
   virtualized = false,
   renderCell,
+  retainedIndex,
   getItemPayload,
   externalDrop,
   onItemLayout,
@@ -819,6 +820,7 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
           {useVirtualizedList ? (
             <VirtualizedCellContext.Provider value={virtualizedCellCtx}>
               <FlatList
+                paseoRetainedIndex={retainedIndex}
                 data={items}
                 keyExtractor={resolvedKeyExtractor}
                 renderItem={renderVirtualizedItem}
