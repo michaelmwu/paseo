@@ -22,6 +22,7 @@ import { usePluginShortcutSections } from "@/plugins/shortcuts";
 import { useInstalledPlugins } from "@/plugins/registry";
 import {
   buildShortcutSections,
+  filterShortcutHelpSections,
   type ShortcutRow as ShortcutRowModel,
   type ShortcutSection,
 } from "@/core-actions";
@@ -382,7 +383,7 @@ function ShortcutRow({
   );
 }
 
-export function KeyboardShortcutsSection() {
+export function KeyboardShortcutsSection({ searchQuery = "" }: { searchQuery?: string }) {
   const { t } = useTranslation();
   const hardwareKeyboardPresent = useHardwareKeyboardPresent();
   const [capturingBindingId, setCapturingBindingId] = useState<string | null>(null);
@@ -407,6 +408,10 @@ export function KeyboardShortcutsSection() {
         sections: pluginSections,
       }),
     [bindings, pluginSections, t],
+  );
+  const visibleSections = useMemo(
+    () => filterShortcutHelpSections({ sections, query: searchQuery, shortcutOs: getShortcutOs() }),
+    [sections, searchQuery],
   );
   const menuNames = useMemo(
     () => menuNamesByRow(sections.flatMap(rowsOfSection), getShortcutOs()),
@@ -527,7 +532,7 @@ export function KeyboardShortcutsSection() {
 
   return (
     <>
-      {sections.map(function (section, sectionIndex) {
+      {visibleSections.map(function (section, sectionIndex) {
         return (
           <SettingsSection
             key={section.id}
