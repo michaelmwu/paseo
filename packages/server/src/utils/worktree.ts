@@ -300,7 +300,7 @@ export type WorktreeSource =
       /** Where the new branch starts when that is not `baseBranch`, such as a fork's head. */
       startPoint?: string;
     }
-  | { kind: "checkout-branch"; branchName: string }
+  | { kind: "checkout-branch"; branchName: string; remoteRef?: string }
   | { kind: "restore"; branchName: string; baseRef: string | null }
   | { kind: "restore-commit"; commit: string; baseRef: string }
   | { kind: "restore-from-base"; baseRef: string; branchName: string }
@@ -1921,7 +1921,8 @@ async function countUnpushedCommits(gitDir: string): Promise<number> {
     : [];
   // Entries expire oldest first. While the clone is still there, no commit made since is missing,
   // so whatever was only moved to came from the remote.
-  if (headReflog.at(-1)?.action.startsWith("clone:")) {
+  const reflogIsComplete = headReflog.at(-1)?.action.startsWith("clone:") ?? false;
+  if (reflogIsComplete) {
     fetched.push(...reflog.map(({ commit }) => commit).filter((commit) => !madeHere.has(commit)));
   }
 
@@ -1931,7 +1932,8 @@ async function countUnpushedCommits(gitDir: string): Promise<number> {
     git(["rev-list", "--ignore-missing", "--stdin", "--not", "--remotes"], {
       input: lines(madeHere),
     }),
-    // Without a complete reflog, this finds the commits that a branch, a tag or the checkout still has.
+    // Fetched remote tags and local tags share refs/tags/*, so only include --tags once the
+    // reflog has expired; while it is complete, local commits are already in madeHere.
     git(
       [
         "rev-list",
@@ -1939,7 +1941,7 @@ async function countUnpushedCommits(gitDir: string): Promise<number> {
         "--stdin",
         ...head,
         "--branches",
-        "--tags",
+        ...(reflogIsComplete ? [] : ["--tags"]),
         "--not",
         "--remotes",
       ],
@@ -2888,7 +2890,7 @@ async function resolveRestoredWorktreeSourcePlan(
   source: Extract<WorktreeSource, { kind: "restore" }>,
 ): Promise<WorktreeSourcePlan> {
   await validateGitBranchName(cwd, source.branchName);
-  await ensureLocalBranch(cwd, source.branchName);
+  await ensureLocalBranch({ cwd, branchName: source.branchName });
   if (await isBranchCheckedOut(cwd, source.branchName)) {
     throw new BranchAlreadyCheckedOutError(source.branchName);
   }
@@ -3011,7 +3013,7 @@ async function resolveWorktreeSourcePlan({
       return resolveRestoredWorktreeFromBasePlan(cwd, source);
     case "checkout-branch": {
       await validateGitBranchName(cwd, source.branchName);
-      await ensureLocalBranch(cwd, source.branchName);
+      await ensureLocalBranch({ cwd, branchName: source.branchName, remoteRef: source.remoteRef });
       const baseRef = await resolveCheckoutBranchBaseRef(cwd, source.branchName);
       if (await isBranchCheckedOut(cwd, source.branchName)) {
         const branchName = await resolveUniqueLocalBranchName(cwd, source.branchName);
@@ -3360,8 +3362,36 @@ async function resolveCheckoutBranchBaseRef(cwd: string, branchName: string): Pr
   return `refs/heads/${currentBranch && currentBranch !== branchName ? currentBranch : branchName}`;
 }
 
-async function ensureLocalBranch(cwd: string, branchName: string): Promise<void> {
+interface EnsureLocalBranchInput {
+  cwd: string;
+  branchName: string;
+  remoteRef?: string;
+}
+
+async function ensureLocalBranch({
+  cwd,
+  branchName,
+  remoteRef,
+}: EnsureLocalBranchInput): Promise<void> {
   if (await localBranchExists(cwd, branchName)) {
+    return;
+  }
+  if (remoteRef) {
+    await refreshRemoteBaseRef(cwd, remoteRef);
+    try {
+      await runGitCommand(["branch", "--track", branchName, remoteRef], {
+        cwd,
+        envOverlay: { LC_ALL: "C" },
+      });
+    } catch (error) {
+      // Ad-hoc refs in single-branch clones need not belong to a fetch mapping.
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("cannot set up tracking information;")
+      )
+        throw error;
+      await runGitCommand(["branch", "--no-track", branchName, remoteRef], { cwd });
+    }
     return;
   }
   try {

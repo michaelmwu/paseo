@@ -47,6 +47,10 @@ export class AgentModeUnavailableError extends Error {}
 /** The provider took a queued prompt and then refused to start a turn with it. */
 export class AgentTurnStartRejectedError extends Error {}
 
+export class AgentTurnStartTimeoutError extends Error {
+  override name = "AbortError";
+}
+
 export interface StartAgentRunOptions {
   idleOnly?: boolean;
   allowOutOfBand?: boolean;
@@ -427,6 +431,11 @@ export interface SendPromptToAgentParams {
    */
   unarchive?: boolean;
   rejectArchived?: boolean;
+  /**
+   * Called if loading an unarchived agent fails; returning false leaves it unarchived so an
+   * already-acknowledged queued message is not cleared by re-archiving.
+   */
+  rearchiveOnLoadFailure?: () => boolean;
   /** See {@link StartAgentRunOptions.clearPendingPermissions}. */
   clearPendingPermissions?: boolean;
   logger: Logger;
@@ -479,7 +488,7 @@ export async function waitForAgentRunStartWithTimeout(
   const startTimeout = setTimeout(
     () =>
       startAbort.abort(
-        new Error(
+        new AgentTurnStartTimeoutError(
           `${provider} run did not start within ${AGENT_RUN_START_TIMEOUT_MS / 1000} seconds (phase: run start)`,
         ),
       ),
@@ -489,7 +498,12 @@ export async function waitForAgentRunStartWithTimeout(
   const abortSignal = signal ? AbortSignal.any([startAbort.signal, signal]) : startAbort.signal;
   let onAbort: (() => void) | null = null;
   const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(createStartAbortError(abortSignal.reason));
+    onAbort = () =>
+      reject(
+        startAbort.signal.aborted
+          ? startAbort.signal.reason
+          : createStartAbortError(abortSignal.reason),
+      );
     if (abortSignal.aborted) onAbort();
     else abortSignal.addEventListener("abort", onAbort, { once: true });
   });
@@ -498,23 +512,6 @@ export async function waitForAgentRunStartWithTimeout(
   } finally {
     clearTimeout(startTimeout);
     if (onAbort) abortSignal.removeEventListener("abort", onAbort);
-  }
-}
-
-/**
- * The start wait for a queued prompt. A refused start means the prompt was not delivered; a
- * timed out one stays an abort, since the provider may still run it.
- */
-export async function waitForQueuedRunStart(
-  agentManager: Pick<AgentManager, "getAgent">,
-  agentId: string,
-  started: Promise<void>,
-): Promise<void> {
-  try {
-    await waitForAgentRunStartWithTimeout(agentManager, agentId, started);
-  } catch (error) {
-    if (!(error instanceof Error) || error.name === "AbortError") throw error;
-    throw new AgentTurnStartRejectedError(error.message, { cause: error });
   }
 }
 
@@ -651,20 +648,16 @@ export async function sendPreparedPromptToAgent(
   } catch (error) {
     // A send that could not load the agent leaves it where it was: still archived.
     // Concurrent sends share this load, so none of them holds a live session.
-    if (archivedAtToRestore) {
+    if (archivedAtToRestore && params.rearchiveOnLoadFailure?.() !== false) {
       await params.agentManager.archiveSnapshot(params.agentId, archivedAtToRestore);
     }
     throw error;
   }
 
-  const isRunning = () => params.agentManager.hasInFlightRun(params.agentId);
-  if (params.idleOnly && isRunning() && !canEnterDeferredTurn(params)) {
-    throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
-  }
-  await applyQueuedMode(params);
-
+  await prepareDispatchMode(params);
   await params.beforeDispatch?.();
-  if (params.idleOnly && isRunning()) return await steerDeferredTurn(params);
+  if (params.idleOnly && params.agentManager.hasInFlightRun(params.agentId))
+    return await steerDeferredTurn(params);
   if (!params.idleOnly && params.admit?.() === false) {
     throw new Error("Queued agent message was withdrawn");
   }
@@ -684,21 +677,15 @@ export async function sendPreparedPromptToAgent(
   });
 }
 
-/**
- * A mode change waits for idle: a provider can refuse it while any prompt is active, and the queue
- * treats that refusal as final.
- */
-async function applyQueuedMode(
-  params: Pick<SendPromptToAgentParams, "agentManager" | "agentId" | "sessionMode">,
+async function prepareDispatchMode(
+  params: Omit<SendPromptToAgentParams, "source" | "messageId">,
 ): Promise<void> {
+  const isRunning = () => params.agentManager.hasInFlightRun(params.agentId);
+  if (params.idleOnly && isRunning() && !canEnterDeferredTurn(params)) {
+    throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
+  }
   if (params.sessionMode) {
-    try {
-      await params.agentManager.applyAgentConfig(params.agentId, { modeId: params.sessionMode });
-    } catch (error) {
-      // The provider refused the mode. If the session does not list it, no retry can succeed.
-      params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
-      throw error;
-    }
+    await params.agentManager.applyAgentConfig(params.agentId, { modeId: params.sessionMode });
   }
 }
 

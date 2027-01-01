@@ -3184,8 +3184,7 @@ class ClaudeAgentSession implements AgentSession {
         );
       }
     } catch (error) {
-      const failure = this.settlePromptStartFailure(turnId, review, error);
-      if (review || startCanceled) throw failure;
+      this.settlePromptStartFailure(turnId, review, error, startCanceled);
     }
     return { turnId };
   }
@@ -3231,7 +3230,9 @@ class ClaudeAgentSession implements AgentSession {
     turnId: string,
     review: PlanReviewTurn | undefined,
     error: unknown,
-  ): unknown {
+    canceled: boolean,
+  ): void {
+    const attempted = this.activeForegroundTurnId === turnId;
     const failure: unknown = review?.signal.reason ?? error;
     if (this.activeForegroundTurnId === turnId) {
       this.finishForegroundTurn(
@@ -3242,7 +3243,7 @@ class ClaudeAgentSession implements AgentSession {
             ),
       );
     }
-    return failure;
+    if (attempted || review || canceled) throw failure;
   }
 
   private assertPlanReviewReady(review: PlanReviewTurn): void {

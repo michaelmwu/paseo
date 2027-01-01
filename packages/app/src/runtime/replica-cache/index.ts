@@ -1,6 +1,7 @@
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import {
+  AgentTurnChangesSchema,
   AgentBackgroundWorkSummarySchema,
   AgentMetricSchema,
   AgentModeSchema,
@@ -12,6 +13,7 @@ import {
   ToolCallTimelineItemPayloadSchema,
   UserMessageAuthorSchema,
   WorkspaceGitHubRuntimePayloadSchema,
+  WorkspaceScriptPayloadSchema,
 } from "@getpaseo/protocol/messages";
 import { AccessAccountSummarySchema, type AccessAccountSummary } from "@getpaseo/protocol/access";
 import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
@@ -290,6 +292,7 @@ const StoredProjectPlacementSchema = z.strictObject({
 });
 
 const StoredAgentSnapshotSchema = z.strictObject({
+  latestTurnChanges: AgentTurnChangesSchema.nullable().optional(),
   id: z.string(),
   provider: AgentProviderSchema,
   cwd: z.string(),
@@ -347,20 +350,6 @@ const StoredAgentSchema = z.strictObject({
   lastActivityAt: IsoDateSchema,
 });
 
-const WorkspaceScriptSchema = z.strictObject({
-  scriptName: z.string(),
-  type: z.enum(["script", "service"]),
-  hostname: z.string(),
-  port: z.number().int().positive().nullable(),
-  localProxyUrl: z.string().nullable().optional(),
-  publicProxyUrl: z.string().nullable().optional(),
-  proxyUrl: z.string().nullable(),
-  lifecycle: z.enum(["running", "stopped"]),
-  health: z.enum(["healthy", "unhealthy"]).nullable(),
-  exitCode: z.number().nullable(),
-  terminalId: z.string().nullable(),
-});
-
 const WorkspaceGitRuntimeSchema = z
   .strictObject({
     currentBranch: z.string().nullable().optional(),
@@ -414,7 +403,7 @@ const StoredWorkspaceSchema = z.strictObject({
   activityAt: z.null(),
   archivingAt: z.string().nullable(),
   diffStat: z.strictObject({ additions: z.number(), deletions: z.number() }).nullable(),
-  scripts: z.array(WorkspaceScriptSchema),
+  scripts: z.array(WorkspaceScriptPayloadSchema),
   gitRuntime: WorkspaceGitRuntimeSchema,
   githubRuntime: WorkspaceGitHubRuntimePayloadSchema,
   forge: z.string().optional(),
@@ -861,6 +850,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt?.toISOString() ?? null,
     status: agent.status,
+    latestTurnChanges: agent.latestTurnChanges,
     ...serializeActiveTurn(agent.turn),
     capabilities: serializeAgentCapabilities(agent.capabilities),
     currentModeId: agent.currentModeId,

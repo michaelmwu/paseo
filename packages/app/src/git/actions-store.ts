@@ -1,5 +1,5 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { CheckoutPrMergeMethod } from "@getpaseo/protocol/messages";
+import type { CheckoutPrCreateResponse, CheckoutPrMergeMethod } from "@getpaseo/protocol/messages";
 import { create } from "zustand";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { useSessionStore } from "@/stores/session-store";
@@ -138,6 +138,9 @@ function inFlightSlot(key: CheckoutKey, actionId: CheckoutGitAsyncActionId): str
 
 interface CheckoutGitActionsStoreState {
   statusByCheckout: Record<CheckoutKey, StatusMap>;
+  prWorkflowByCheckout: Record<CheckoutKey, boolean>;
+  isPrWorkflowPending: (params: { serverId: string; cwd: string }) => boolean;
+  acquirePrWorkflow: (params: { serverId: string; cwd: string }) => (() => void) | null;
 
   getStatus: (params: {
     serverId: string;
@@ -159,7 +162,16 @@ interface CheckoutGitActionsStoreState {
   forcePush: (params: { serverId: string; cwd: string }) => Promise<void>;
   sync: (params: { serverId: string; cwd: string }) => Promise<void>;
   refresh: (params: { serverId: string; cwd: string }) => Promise<void>;
-  createPr: (params: { serverId: string; cwd: string }) => Promise<void>;
+  preparePr: (params: {
+    serverId: string;
+    cwd: string;
+  }) => Promise<NonNullable<CheckoutPrCreateResponse["payload"]["proposal"]>>;
+  createPr: (params: {
+    serverId: string;
+    cwd: string;
+    proposalId?: string;
+    issueLinks?: Array<{ number: number; relation: "reference" | "close" }>;
+  }) => Promise<void>;
   mergePr: (params: {
     serverId: string;
     cwd: string;
@@ -271,6 +283,20 @@ function runGitSteps(
 
 export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()((set, get) => ({
   statusByCheckout: {},
+  prWorkflowByCheckout: {},
+  isPrWorkflowPending: ({ serverId, cwd }) =>
+    get().prWorkflowByCheckout[checkoutKey(serverId, cwd)] === true,
+  acquirePrWorkflow: ({ serverId, cwd }) => {
+    const key = checkoutKey(serverId, cwd);
+    if (get().prWorkflowByCheckout[key]) return null;
+    set((state) => ({ prWorkflowByCheckout: { ...state.prWorkflowByCheckout, [key]: true } }));
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      set((state) => ({ prWorkflowByCheckout: { ...state.prWorkflowByCheckout, [key]: false } }));
+    };
+  },
 
   getStatus: ({ serverId, cwd, actionId }) => {
     const key = checkoutKey(serverId, cwd);
@@ -320,7 +346,18 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
   refresh: (params) =>
     runGitSteps(params, "refresh", [(client, cwd) => client.checkoutRefresh(cwd)]),
 
-  createPr: (params) => runGitSteps(params, "create-pr", [createPullRequest]),
+  preparePr: async ({ serverId, cwd }) => {
+    const client = resolveClient(serverId);
+    const payload = await client.checkoutPrCreate(cwd, { previewOnly: true });
+    if (payload.error) throw new Error(payload.error.message);
+    if (!payload.proposal) throw new Error("The host did not return a PR preview");
+    return payload.proposal;
+  },
+
+  createPr: ({ serverId, cwd, proposalId, issueLinks }) =>
+    runGitSteps({ serverId, cwd }, "create-pr", [
+      (client, dir) => client.checkoutPrCreate(dir, { proposalId, issueLinks }),
+    ]),
 
   mergePr: async ({ serverId, cwd, method }) => {
     await runCheckoutAction({
@@ -433,5 +470,5 @@ export function __resetCheckoutGitActionsStoreForTests() {
   }
   successTimers.clear();
   inFlight.clear();
-  useCheckoutGitActionsStore.setState({ statusByCheckout: {} });
+  useCheckoutGitActionsStore.setState({ statusByCheckout: {}, prWorkflowByCheckout: {} });
 }

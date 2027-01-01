@@ -1033,6 +1033,7 @@ describe("workspace message schemas", () => {
   });
 
   test("parses fetch_workspaces_response with optional runtime fields", () => {
+    const headSha = "a".repeat(40);
     const checks = [
       { name: "legacy", status: "success", url: null },
       {
@@ -1082,6 +1083,7 @@ describe("workspace message schemas", () => {
                 state: "open",
                 baseRefName: "main",
                 headRefName: "workspace-git-service",
+                headSha,
                 isMerged: false,
                 checks,
               },
@@ -1105,6 +1107,7 @@ describe("workspace message schemas", () => {
       aheadOfOrigin: 2,
     });
     expect(parsed.payload.entries[0]?.githubRuntime?.pullRequest?.title).toBe("Runtime payloads");
+    expect(parsed.payload.entries[0]?.githubRuntime?.pullRequest?.headSha).toBe(headSha);
     expect(parsed.payload.entries[0]?.githubRuntime?.pullRequest?.checks).toEqual(checks);
   });
 

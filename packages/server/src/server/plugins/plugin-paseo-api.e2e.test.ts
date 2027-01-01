@@ -125,6 +125,10 @@ const patchWorkspaceMetadata = defineRpc({
 });
 
 export default function contribute(server: PluginServerContext) {
+  server.handle(
+    defineRpc({ name: "refresh", input: z.string(), output: z.string().nullable() }),
+    async (agentId, { paseo }) => (await paseo.agents.ref(agentId).refresh())?.agent.id ?? null,
+  );
   server.handle(create, async ({ path }, { paseo }) => {
     const workspace = await paseo.workspaces.create({
       source: path ? { kind: "directory", path } : { kind: "managed_directory" },
@@ -205,9 +209,18 @@ export default function contribute(server: PluginServerContext) {
     if (typeof created !== "object" || created === null) {
       throw new Error("Plugin returned an invalid creation result");
     }
-    const existing = await client.createWorkspace({ source: { kind: "managed_directory" } });
-    const existingId = existing.workspace!.id;
-    for (const id of [existingId, Reflect.get(created, "workspaceId")]) {
+    const { workspace } = await client.createWorkspace({
+      source: { kind: "managed_directory" },
+    });
+    const existing = await client.createAgent({
+      workspaceId: workspace!.id,
+      cwd: workspace!.workspaceDirectory,
+      provider: "pi",
+    });
+    await expect(client.invokePluginRpc("paseo-api", "refresh", existing.id)).resolves.toBe(
+      existing.id,
+    );
+    for (const id of [workspace!.id, Reflect.get(created, "workspaceId")]) {
       await expect(client.invokePluginRpc("paseo-api", "lookup", { id })).resolves.toEqual([
         id,
         id,

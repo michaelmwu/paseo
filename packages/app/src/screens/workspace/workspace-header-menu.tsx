@@ -336,6 +336,7 @@ function WorkspaceHeaderMenuCollapsedDesktop({
   collapsedAccessories: WorkspaceHeaderCollapsedAccessories;
 }) {
   const gitMenu = useWorkspaceGitMenuPage({
+    workspaceId: workspace.workspaceId,
     serverId: workspace.serverId,
     cwd: collapsedAccessories.cwd,
   });
@@ -367,13 +368,16 @@ function WorkspaceHeaderMenuCollapsedDesktop({
     </>
   ) : null;
   return (
-    <WorkspaceHeaderMenuDesktopFrame
-      workspace={workspace}
-      extraPages={extraPages}
-      extraItems={extraItems}
-      needsAttention={scriptsMenu.needsAttention}
-      {...workspaceActions}
-    />
+    <>
+      {gitMenu.watchDialog}
+      <WorkspaceHeaderMenuDesktopFrame
+        workspace={workspace}
+        extraPages={extraPages}
+        extraItems={extraItems}
+        needsAttention={scriptsMenu.needsAttention}
+        {...workspaceActions}
+      />
+    </>
   );
 }
 

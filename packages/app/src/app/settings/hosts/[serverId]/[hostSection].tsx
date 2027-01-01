@@ -26,8 +26,9 @@ export default function SettingsHostSectionRoute() {
 
   if (!view) return <Redirect href={buildPluginsRoute()} />;
 
+  // The connection page works without the host, so it stays open when the daemon fails to start.
   return (
-    <HostRouteBootstrapBoundary>
+    <HostRouteBootstrapBoundary allowDaemonError={section === "connection"}>
       <LazySettingsScreen view={view} />
     </HostRouteBootstrapBoundary>
   );

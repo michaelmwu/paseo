@@ -1009,6 +1009,7 @@ export class WorkspaceDirectory {
       this.deps.workspaceRegistry.listActive(),
       this.deps.projectRegistry.list(),
     ]);
+    const projectRoots = new Map(projects.map((project) => [project.projectId, project.rootPath]));
     return activeWorkspaceRecords(workspaces, projects)
       .filter(
         (workspace) => !this.deps.workspaceRegistry.isPublicationDeferred?.(workspace.workspaceId),
@@ -1018,6 +1019,10 @@ export class WorkspaceDirectory {
         id: workspace.workspaceId,
         workspaceDirectory: workspace.cwd,
         workspaceKind: workspace.kind,
+        projectRootPath:
+          workspace.projectId === null
+            ? null
+            : (projectRoots.get(workspace.projectId) ?? workspace.cwd),
         background: workspace.background === true,
         pinnedAt: workspace.pinnedAt ?? null,
         createdAt: workspace.createdAt,
@@ -1830,6 +1835,7 @@ export interface WorkspaceObservationTarget {
   id: string;
   workspaceDirectory: string;
   workspaceKind: WorkspaceDescriptorPayload["workspaceKind"];
+  projectRootPath: string | null;
   background: boolean;
   pinnedAt: string | null;
   createdAt: string;

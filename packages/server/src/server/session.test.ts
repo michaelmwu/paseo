@@ -370,6 +370,7 @@ interface SessionForTestBaseOptions {
   };
   workspaceRegistry?: { get: ReturnType<typeof vi.fn> };
   projectRegistry?: Partial<SessionOptions["projectRegistry"]>;
+  changeRequestWatches?: SessionOptions["changeRequestWatches"];
   workspaceLaunchManager?: SessionOptions["workspaceLaunchManager"];
   terminalManager?: SessionOptions["terminalManager"];
   scriptRuntimeStore?: SessionOptions["scriptRuntimeStore"];
@@ -544,6 +545,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     scheduleService: asScheduleService(),
     liveHeartbeats: asLiveHeartbeats(),
     checkoutDiffManager: asCheckoutDiffManager(checkoutDiffManager),
+    changeRequestWatches: options.changeRequestWatches,
     github: asGitHubService(github),
     workspaceLaunchManager: options.workspaceLaunchManager,
     workspaceGitService: asWorkspaceGitService({
@@ -7930,7 +7932,7 @@ describe("non-agent activeTurnBehavior queue in Session", () => {
           clearPendingPermissions: request.clearPendingPermissions,
           idleOnly: request.idleOnly,
         });
-        return "turn_started";
+        return { disposition: "turn_started", started: Promise.resolve() };
       },
       onError: (error) => {
         throw error;
@@ -7952,7 +7954,7 @@ describe("non-agent activeTurnBehavior queue in Session", () => {
                 config: { title: null },
               } as never)
             : undefined,
-        setTitle: async (id: string, title: string) => {
+        updateAgentMetadata: async (id: string, { title }: { title: string }) => {
           setTitles.push([id, title]);
         },
       },
@@ -8045,7 +8047,7 @@ describe("agent.queue RPCs and live updates in Session", () => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
-      dispatch: async () => "turn_started",
+      dispatch: async () => ({ disposition: "turn_started", started: Promise.resolve() }),
       onError: (error) => {
         throw error;
       },
@@ -8226,7 +8228,7 @@ describe("agent.queue RPCs and live updates in Session", () => {
       paseoHome: receiptDir,
       isRunning: () => running,
       canSteer: () => true,
-      dispatch: () => inFlight.promise,
+      dispatch: async () => ({ disposition: await inFlight.promise, started: Promise.resolve() }),
       onError: (error) => {
         throw error;
       },
@@ -8239,7 +8241,7 @@ describe("agent.queue RPCs and live updates in Session", () => {
       paseoHome: receiptDir,
       agentManager: {
         waitForAgentClose: async () => undefined,
-        setTitle: async () => {},
+        updateAgentMetadata: async () => {},
         getAgent: (id: string) =>
           id === "agent-1"
             ? ({ id: "agent-1", status: "running", config: { title: "Agent 1" } } as never)
@@ -8352,7 +8354,7 @@ describe("agent.queue RPCs and live updates in Session", () => {
       canSteer: () => true,
       dispatch: async (request) => {
         dispatchedBehaviors.push(request.activeTurnBehavior);
-        return inFlight.promise;
+        return { disposition: await inFlight.promise, started: Promise.resolve() };
       },
       onError: (error) => {
         throw error;
@@ -8454,7 +8456,7 @@ describe("agent.queue RPCs and live updates in Session", () => {
       store: createMemoryAgentMessageQueueStore(),
       paseoHome: receiptDir,
       isRunning: () => true,
-      dispatch: async () => "turn_started",
+      dispatch: async () => ({ disposition: "turn_started", started: Promise.resolve() }),
       onError: (error) => {
         throw error;
       },
@@ -8938,7 +8940,7 @@ describe("session agent_update and agent_stream ordering", () => {
           activeTurnBehavior: request.activeTurnBehavior,
           idleOnly: request.idleOnly,
         });
-        return "steered";
+        return { disposition: "steered" };
       },
     });
 
@@ -9003,7 +9005,7 @@ describe("session agent_update and agent_stream ordering", () => {
         dispatchCount += 1;
         await gate.promise;
         if (!request.admit()) throw new Error("not admitted");
-        return "steered";
+        return { disposition: "steered" };
       },
     });
 
@@ -10008,4 +10010,69 @@ describe("session snapshot lastSettledTurnId round-trip", () => {
       await session.cleanup();
     }
   });
+});
+
+test("starts a change request watch only for an eligible agent with automation permission", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const active = createStoredAgentRecord({ id: "active", cwd: "/tmp/repo" });
+  const archived = createStoredAgentRecord({
+    id: "archived",
+    cwd: "/tmp/repo",
+    archivedAt: "2026-11-25T00:00:00Z",
+  });
+  const subscribe = vi.fn<NonNullable<SessionOptions["changeRequestWatches"]>["subscribe"]>();
+  subscribe.mockResolvedValue({
+    url: "https://github.com/acme/repo/pull/42",
+    state: "open",
+    headSha: "head",
+    checksState: "neutral",
+    checks: [],
+    reviewDecision: null,
+    subscribed: true,
+    stale: false,
+  });
+  const session = createSessionForTest({
+    messages,
+    permissions: ["workspace.read", "automation.manage"],
+    changeRequestWatches: { subscribe },
+    agentManager: { getAgent: () => undefined },
+    agentStorage: {
+      get: async (id: string) => [active, archived].find((agent) => agent.id === id),
+    },
+  });
+  const request = {
+    type: "agent.change_request.subscribe.request",
+    agentId: active.id,
+    url: "https://github.com/acme/repo/pull/42",
+    requestId: "read-only",
+  } as const;
+  await session.handleMessage(request);
+  expect(findByType(messages, "rpc_error")?.payload.code).toBe("access_denied");
+  session.setPermissions(["workspace.read", "workspace.write"]);
+  await session.handleMessage({ ...request, requestId: "no-automation" });
+  session.setPermissions(["workspace.read", "workspace.write", "automation.manage"]);
+  await session.handleMessage({ ...request, agentId: archived.id, requestId: "archived" });
+  await session.handleMessage({ ...request, agentId: "missing", requestId: "missing" });
+  expect(subscribe).not.toHaveBeenCalled();
+  await session.handleMessage({ ...request, requestId: "allowed" });
+  expect(subscribe).toHaveBeenCalledExactlyOnceWith(active.id, request.url);
+  expect(
+    messages
+      .filter((message) => message.type === "agent.change_request.subscribe.response")
+      .map(({ payload }) => payload),
+  ).toEqual([
+    {
+      requestId: "no-automation",
+      subscribed: false,
+      error: expect.stringContaining("Automation management permission"),
+    },
+    {
+      requestId: "archived",
+      subscribed: false,
+      error: expect.stringContaining("Agent is archived"),
+    },
+    { requestId: "missing", subscribed: false, error: expect.stringContaining("Unknown agent") },
+    { requestId: "allowed", subscribed: true, error: null },
+  ]);
+  await session.cleanup();
 });

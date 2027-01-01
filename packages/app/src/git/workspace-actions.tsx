@@ -14,17 +14,28 @@ const GIT_MENU_ICON = <ThemedGitBranch size={16} uniProps={mutedIconMapping} />;
 const GIT_MENU_PAGE_ID = "workspace-git-actions";
 
 interface WorkspaceActionsProps {
+  workspaceId: string;
   serverId: string;
   cwd: string;
 }
 
-export function WorkspaceActions({ serverId, cwd }: WorkspaceActionsProps) {
-  const { gitActions } = useGitActions({ serverId, cwd });
+export function WorkspaceActions({ serverId, workspaceId, cwd }: WorkspaceActionsProps) {
+  const { gitActions, watchDialog } = useGitActions({
+    serverId,
+    workspaceId,
+    cwd,
+  });
 
-  return <GitActionsSplitButton gitActions={gitActions} />;
+  return (
+    <>
+      <GitActionsSplitButton gitActions={gitActions} />
+      {watchDialog}
+    </>
+  );
 }
 
 export interface WorkspaceGitMenuPage {
+  watchDialog?: ReactElement | null;
   trigger: ReactElement | null;
   pages: MenuPageDefinition[];
 }
@@ -34,15 +45,17 @@ export interface WorkspaceGitMenuPage {
  * top rows fold labelled accessories.
  */
 export function useWorkspaceGitMenuPage({
+  workspaceId,
   serverId,
   cwd,
 }: {
   serverId: string;
+  workspaceId: string;
   cwd: string | null;
 }): WorkspaceGitMenuPage {
   const { t } = useTranslation();
   const runGitAction = useGitActionRunner();
-  const { gitActions } = useGitActions({ serverId, cwd: cwd ?? "" });
+  const { gitActions, watchDialog } = useGitActions({ workspaceId, serverId, cwd: cwd ?? "" });
 
   return useMemo(() => {
     if (!cwd) {
@@ -57,6 +70,7 @@ export function useWorkspaceGitMenuPage({
     }
     const label = gitActions.primary?.label ?? t("workspace.git.actions.moreActions");
     return {
+      watchDialog,
       trigger: (
         <DropdownMenuSubTrigger
           id={GIT_MENU_PAGE_ID}
@@ -83,5 +97,5 @@ export function useWorkspaceGitMenuPage({
         },
       ],
     };
-  }, [cwd, gitActions, runGitAction, t]);
+  }, [watchDialog, cwd, gitActions, runGitAction, t]);
 }

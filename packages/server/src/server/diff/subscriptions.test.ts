@@ -1,11 +1,18 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, writeFile, rm, mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test } from "vitest";
+import { buildGitPatchArgs, TOTAL_DIFF_MAX_BYTES } from "../../utils/checkout-git.js";
 import { DiffOpcode, type DiffFrame } from "@getpaseo/protocol/binary-frames/index";
 import { DiffSubscriptions } from "./index.js";
 import { createFileObserver } from "../file-observer/index.js";
+import { createPersistedWorkspaceRecord } from "../workspace-registry.js";
+import {
+  captureTurnTree,
+  retainTurnBaseline,
+  retainTurnComparison,
+} from "../agent/turn-changes.js";
 import {
   configureGitProcessPolicy,
   getGitCommandMetrics,
@@ -18,6 +25,97 @@ import {
   DEFAULT_GIT_PROCESS_POLICY,
   resolveGitProcessPolicy,
 } from "../../utils/git-process-scheduler.js";
+
+test.each(["working", "bare"] as const)(
+  "reads archived turn snapshots from a %s backing repo after worktree removal",
+  async (kind) => {
+    const scratch = await mkdtemp(join(tmpdir(), "paseo-archived-turn-diff-"));
+    const seed = join(scratch, "seed");
+    const root = kind === "bare" ? join(scratch, "repo.git") : seed;
+    const checkout = join(scratch, "checkout");
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
+    const now = "2026-03-01T12:00:00.000Z";
+    const workspace = createPersistedWorkspaceRecord({
+      workspaceId: "archived-turn",
+      projectId: "project",
+      cwd: checkout,
+      worktreeRoot: checkout,
+      mainRepoRoot: root,
+      isPaseoOwnedWorktree: true,
+      kind: "worktree",
+      displayName: "Archived turn",
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: now,
+    });
+    const requestWorkingTreeWatch = async () => {
+      throw new Error("Archived snapshots must not watch a checkout");
+    };
+    const streams = new DiffSubscriptions({ requestWorkingTreeWatch }, undefined, {
+      listAll: async () => [workspace],
+    });
+    try {
+      await mkdir(seed);
+      git(seed, "init", "-b", "main");
+      await writeFile(join(seed, "file.ts"), "export const value = 1;\n");
+      git(seed, "add", "file.ts");
+      git(
+        seed,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "initial",
+      );
+      if (kind === "bare") git(scratch, "clone", "--bare", seed, root);
+      const backingGit = (...args: string[]) =>
+        kind === "bare" ? git(root, "--git-dir=.", ...args) : git(root, ...args);
+      backingGit("worktree", "add", "--detach", checkout, "main");
+      const before = await captureTurnTree(checkout);
+      expect(before).toEqual({ checkoutRoot: expect.any(String), commit: expect.any(String) });
+      await retainTurnBaseline(checkout, "agent", before!.commit);
+      await writeFile(join(checkout, "file.ts"), "export const value = 2;\n");
+      const after = await captureTurnTree(checkout);
+      expect(after).toEqual({ checkoutRoot: expect.any(String), commit: expect.any(String) });
+      await retainTurnComparison(checkout, "agent", {
+        turnId: "turn",
+        before: before!.commit,
+        after: after!.commit,
+      });
+      backingGit("worktree", "remove", "--force", checkout);
+
+      const frames: DiffFrame[] = [];
+      const stream = await streams.subscribe(
+        {
+          cwd: checkout,
+          base: { kind: "rev", rev: before!.commit },
+          head: { kind: "rev", rev: after!.commit },
+        },
+        async (frame) => {
+          frames.push(frame);
+        },
+      );
+      await stream.start();
+      expect(frames.at(-1)).toMatchObject({ opcode: DiffOpcode.End, error: null });
+      const bodies = frames.flatMap((frame) =>
+        frame.opcode === DiffOpcode.Bodies ? frame.files : [],
+      );
+      expect(bodies.map((file) => file.path)).toEqual(["file.ts"]);
+      expect(bodies.flatMap((file) => file.hunks.flatMap((hunk) => hunk.lines))).toContainEqual(
+        expect.objectContaining({ type: "add", content: "export const value = 2;" }),
+      );
+      await stream.release();
+    } finally {
+      await streams.close();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  },
+);
 
 async function createObservedWorktreeDiff(prefix: string) {
   const cwd = await mkdtemp(join(tmpdir(), prefix));
@@ -1563,3 +1661,66 @@ test.skipIf(process.platform !== "linux")(
   },
   35000,
 );
+
+test("a full diff budget omits remaining untracked files without running Git for their patches", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "diff-full-"));
+  const streams = new DiffSubscriptions({
+    async requestWorkingTreeWatch(root) {
+      return { repoRoot: root, unsubscribe: async () => {} };
+    },
+  });
+  const frames: DiffFrame[] = [];
+  try {
+    execFileSync("git", ["init", "-b", "main"], { cwd });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "base",
+      ],
+      { cwd },
+    );
+    execFileSync("git", ["config", "diff.noprefix", "true"], { cwd });
+    // Measure Git's headers so three single-line patches fill the budget exactly.
+    let remaining = TOTAL_DIFF_MAX_BYTES;
+    for (const path of ["a", "b", "c"]) {
+      await writeFile(join(cwd, path), "x\n");
+      const args = buildGitPatchArgs("diff", ["--no-index", "--", "/dev/null", path]);
+      const patch = spawnSync("git", args, { cwd });
+      expect(patch.status).toBe(1);
+      const bytes = Math.min(800_000, remaining);
+      await writeFile(join(cwd, path), "x".repeat(bytes - patch.stdout.length + 1) + "\n");
+      remaining -= bytes;
+    }
+    await writeFile(join(cwd, "d"), "later\n");
+    startGitCommandMetrics();
+    const subscription = await streams.subscribe(
+      { cwd, base: { kind: "rev", rev: "HEAD" }, head: { kind: "worktree" }, highlight: false },
+      async (frame) => {
+        frames.push(frame);
+      },
+    );
+    await subscription.start();
+    expect(frames.find((frame) => frame.opcode === DiffOpcode.End)).toMatchObject({
+      omitted: ["d"],
+    });
+    expect(
+      getGitCommandMetrics()
+        .submissions.filter(({ args }) => args.includes("--no-index"))
+        .map(({ args }) => args.at(-1)),
+    ).toEqual(["a", "b", "c"]);
+    await subscription.release();
+  } finally {
+    stopGitCommandMetrics();
+    await streams.close();
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

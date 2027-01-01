@@ -30,7 +30,6 @@ import {
   agentTakeoverHooks,
   sendPreparedPromptToAgent,
   waitForAgentRunStartWithTimeout,
-  waitForQueuedRunStart,
 } from "./agent/agent-prompt.js";
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { loadAgentHistory } from "./agent/agent-loading.js";
@@ -1179,6 +1178,7 @@ export class VoiceAssistantWebSocketServer {
     private readonly mcpServer?: PaseoMcpServer,
     private readonly createWorkspaceArchive?: WorkspaceArchiveFactory,
     projectIconStore?: ProjectIconStore,
+    private readonly changeRequestWatches?: SessionOptions["changeRequestWatches"],
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.loopPresenceClientIds = new Set(wsConfig.loopPresenceClientIds);
@@ -1314,10 +1314,9 @@ export class VoiceAssistantWebSocketServer {
                 clientMessageId: batch.messageIds[0],
                 submittedMessages: batch.submittedMessages,
               },
+              rearchiveOnLoadFailure: batch.rearchiveOnLoadFailure,
             });
-        if (dispatch.disposition === "turn_started")
-          await waitForQueuedRunStart(agentManager, batch.recipientId, dispatch.started);
-        return dispatch.disposition;
+        return dispatch;
       },
       awaitStart: (agentId, started) =>
         waitForAgentRunStartWithTimeout(agentManager, agentId, started),
@@ -1835,8 +1834,8 @@ export class VoiceAssistantWebSocketServer {
     caller: PluginScopedSessionIdentity,
     ws: WebSocketLike,
   ): Promise<{ closed: Promise<void> }> {
+    const liveScope = this.resolveScopedScope(pluginId, caller);
     const livePermissions = this.resolveScopedPermissions(caller);
-    const liveScope = this.resolveScopedScope(caller);
     return this.attachRegisteredPluginSocket(
       ws,
       {
@@ -2664,6 +2663,7 @@ export class VoiceAssistantWebSocketServer {
       workspaceBaseBranch: this.workspaceBaseBranch,
       workspaceLabelService: this.workspaceLabelService ?? undefined,
       directorySync: this.directorySync,
+      changeRequestWatches: this.changeRequestWatches,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
       github: this.github,
@@ -3783,6 +3783,7 @@ export class VoiceAssistantWebSocketServer {
         providerOptionControls: true,
         entityMetadata: true,
         diffSubscription: true,
+        latestTurnChanges: this.agentManager.latestTurnChangesEnabled,
         binaryChunkingV1: true,
         ...(this.frameCodecs.length > 0
           ? { frameCodecs: this.frameCodecs.map((codec) => codec.id) }
@@ -3977,6 +3978,8 @@ export class VoiceAssistantWebSocketServer {
         agentBackgroundWork: true,
         // COMPAT(agentBackgroundWorkStop): added after v0.15.0, remove after 2027-05-03.
         agentBackgroundWorkStop: true,
+        agentChangeRequestSubscribe: this.changeRequestWatches !== undefined,
+        checkoutPrPreview: true,
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain advertisement.
         projectedSubagentTimeline: true,
         wholeTurnTimeline: true,
@@ -5338,15 +5341,18 @@ export class VoiceAssistantWebSocketServer {
     }).permissions;
   }
 
-  private resolveScopedScope(caller: PluginScopedSessionIdentity): SessionScope | undefined {
-    if (caller.parentSessionId) {
-      for (const connection of this.snapshotSessionConnections()) {
-        if (connection.session.getSessionId() === caller.parentSessionId) {
-          return connection.session.getScope();
-        }
-      }
-    }
-    return caller.scope;
+  private resolveScopedScope(
+    pluginId: string,
+    caller: PluginScopedSessionIdentity,
+  ): SessionScope | undefined {
+    if (caller.parentSessionId === undefined) return caller.scope;
+
+    // The caller may have been evicted before the handler first used context.paseo.
+    const parent = this.snapshotSessionConnections().find(
+      ({ session }) => session.getSessionId() === caller.parentSessionId,
+    );
+    if (!parent) throw new Error(`The session that called plugin ${pluginId} has ended`);
+    return parent.session.getScope();
   }
 
   private isAnyPluginSocket(ws: WebSocketLike): boolean {

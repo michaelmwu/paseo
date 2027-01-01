@@ -23,6 +23,7 @@ export type GitActionId =
   | "commit-push-and-create-pr"
   | "create-pr"
   | "view-pr"
+  | "watch-pr"
   | "merge-pr-squash"
   | "merge-pr-merge"
   | "merge-pr-rebase"
@@ -207,6 +208,7 @@ export interface BuildGitActionsInput extends SyncRemotes {
   /** The host can run Fetch, Sync, Pull (Rebase) and Force Push. */
   supportsRemoteOps: boolean;
   shipDefault: "merge" | "pr";
+  watchAvailable?: boolean;
   runtime: Record<GitActionId, GitActionRuntimeState>;
 }
 
@@ -299,6 +301,7 @@ function getActionGroups(input: BuildGitActionsInput): GitActionId[][] {
 
 function getPullRequestActionIds(input: BuildGitActionsInput): GitActionId[] {
   const ids: GitActionId[] = [hasPullRequestLink(input) ? "view-pr" : "create-pr"];
+  if (input.watchAvailable) ids.push("watch-pr");
   if (canMergePr(input)) {
     ids.push(...getAllowedModels(input, DIRECT_MERGE_MODELS).map((model) => model.id));
   }
@@ -442,6 +445,12 @@ function presentAction(input: BuildGitActionsInput, id: GitActionId): ActionPres
         ...labelsFor(input, "createPr"),
         unavailableMessage: getCreatePrUnavailableMessage(input),
       };
+    case "watch-pr": {
+      const label =
+        i18n.t("workspace.git.pr.watch.action", { abbreviation: input.forgeChangeRequestNoun }) +
+        "…";
+      return { commandId: "paseo.git.pr.watch", label, pendingLabel: label, successLabel: label };
+    }
     case "view-pr":
       return presentViewPr(input);
     case "disable-pr-auto-merge":

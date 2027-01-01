@@ -1,3 +1,4 @@
+import { runWithRepositoryRoot } from "../utils/git-repository-discovery.js";
 import {
   codexProfileModes,
   MissingCodexProfile,
@@ -731,6 +732,10 @@ export interface SessionOptions {
   directorySync?: DirectorySyncService;
   workspaceLabelService?: WorkspaceLabelService;
   filesystem?: SessionFileSystem;
+  changeRequestWatches?: Pick<
+    import("./agent/change-request-watches/index.js").ChangeRequestWatches,
+    "subscribe"
+  >;
   scheduleService: ScheduleService;
   checkoutDiffManager: CheckoutDiffManager;
   github?: ForgeService;
@@ -1079,6 +1084,7 @@ export class Session {
   /** The running message search per connection; a newer request from it supersedes it. */
   private readonly messageSearches = new Map<object | undefined, AbortController>();
 
+  private readonly changeRequestWatches?: SessionOptions["changeRequestWatches"];
   private agentManager: AgentManager;
   private readonly agentStorage: AgentStorage;
   private readonly projectRegistry: ProjectRegistry;
@@ -1328,6 +1334,7 @@ export class Session {
       fileObserver: this.workspaceFileObserver,
       logger: this.sessionLogger,
     });
+    this.changeRequestWatches = options.changeRequestWatches;
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -2859,7 +2866,7 @@ export class Session {
             internal: event.agent.internal,
             background: event.agent.background,
             lifecycle: event.agent.lifecycle,
-            pendingPermissionCount: event.agent.pendingPermissions?.size ?? 0,
+            pendingPermissionCount: event.agent.pendingPermissions.size,
             requiresAttention: event.agent.attention?.requiresAttention === true,
             attentionReason: event.agent.attention?.requiresAttention
               ? event.agent.attention.attentionReason
@@ -2896,6 +2903,8 @@ export class Session {
           );
           return;
         }
+
+        if (event.type === "out_of_band_completed") return;
 
         const serializedEvent = serializeAgentStreamEvent(event.event);
         if (!serializedEvent) {
@@ -3059,6 +3068,11 @@ export class Session {
     const { payload, storedRecord } = input;
     payload.title = storedRecord?.title ?? null;
     payload.archivedAt = storedRecord?.archivedAt ?? null;
+    if (this.agentManager.latestTurnChangesEnabled) {
+      payload.latestTurnChanges ??= null;
+    } else {
+      delete payload.latestTurnChanges;
+    }
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
       payload.waitingOn = this.agentManager.getAgentWaitingOn(payload.id);
@@ -3107,7 +3121,11 @@ export class Session {
     record: StoredAgentRecord,
     registeredProviders?: ReadonlySet<string>,
   ): AgentSnapshotPayload {
-    return this.agentProjector.projectStored(record, { registeredProviders });
+    const payload = this.agentProjector.projectStored(record, { registeredProviders });
+    if (this.agentManager.latestTurnChangesEnabled) {
+      payload.latestTurnChanges = record.latestTurnChanges ?? null;
+    }
+    return payload;
   }
 
   private isProviderVisibleToClient(provider: string): boolean {
@@ -3726,6 +3744,7 @@ export class Session {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
       this.dispatchAgentRelationshipMessage(msg) ??
+      this.dispatchAgentBackgroundWork(msg) ??
       this.dispatchAgentTimelineMessage(msg, source)
     );
   }
@@ -4224,6 +4243,16 @@ export class Session {
     }
   }
 
+  private dispatchAgentBackgroundWork(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.change_request.subscribe.request":
+        return this.handleAgentChangeRequestSubscribeRequest(msg);
+      case "agent.background_work.stop.request":
+        return this.handleAgentBackgroundWorkStopRequest(msg);
+      default:
+        return undefined;
+    }
+  }
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -4243,8 +4272,6 @@ export class Session {
         return this.handleProviderSubagentArchiveRequest(msg);
       case "agent.background_work.list.request":
         return this.handleAgentBackgroundWorkListRequest(msg);
-      case "agent.background_work.stop.request":
-        return this.handleAgentBackgroundWorkStopRequest(msg);
       case "agent.queue.sync.request":
         return this.handleAgentQueueSyncRequest(msg, source);
       case "agent.archive.sync.request":
@@ -4917,6 +4944,33 @@ export class Session {
     }
   }
 
+  private async deleteAgentState(
+    agentId: string,
+    agent: Pick<ManagedAgent, "cwd" | "workspaceId" | "latestTurnChanges"> | null,
+  ): Promise<void> {
+    if (!agent) {
+      return this.agentManager.deleteAgentState(agentId);
+    }
+    const cwd = agent.latestTurnChanges?.checkoutRoot ?? agent.cwd;
+    if (agent.workspaceId) {
+      const checkoutExists = await stat(cwd).then(
+        () => true,
+        () => false,
+      );
+      if (!checkoutExists) {
+        // An archived linked worktree's private refs live in the recorded common repository.
+        const workspace = await this.workspaceRegistry.get(agent.workspaceId);
+        const root = workspace?.mainRepoRoot;
+        if (root) {
+          return runWithRepositoryRoot(root, () =>
+            this.agentManager.deleteAgentState(agentId, root),
+          );
+        }
+      }
+    }
+    return this.agentManager.deleteAgentState(agentId, cwd);
+  }
+
   private async handleDeleteAgentRequest(agentId: string, requestId: string): Promise<void> {
     this.sessionLogger.info({ agentId }, `Deleting agent ${agentId} from registry`);
 
@@ -4944,10 +4998,10 @@ export class Session {
       // durable snapshot, otherwise an in-flight background write can recreate it.
       await this.agentManager.flush();
 
-      // History goes before the record: if it cannot be removed, the request fails and the record
-      // stays, so the user still sees the agent, can keep using it, and can delete it again.
+      // Keep the record until snapshot refs and retained state are removed so a failed
+      // deletion can be retried.
       try {
-        await this.agentManager.deleteAgentState(agentId);
+        await this.deleteAgentState(agentId, knownAgent);
       } catch (error) {
         abandonAgentDeleteIfSupported(this.agentStorage, agentId);
         throw error;
@@ -10790,6 +10844,28 @@ export class Session {
     }
   }
 
+  private async handleAgentChangeRequestSubscribeRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.change_request.subscribe.request" }>,
+  ): Promise<void> {
+    let subscribed = false;
+    let error: string | null = null;
+    try {
+      if (!this.authorization.allowsPermission("automation.manage")) {
+        throw new Error("Automation management permission is required to watch a pull request.");
+      }
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      if (!this.changeRequestWatches) throw new Error("Change request watches are unavailable.");
+      ({ subscribed } = await this.changeRequestWatches.subscribe(msg.agentId, msg.url));
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    }
+    this.emit({
+      type: "agent.change_request.subscribe.response",
+      payload: { requestId: msg.requestId, subscribed, error },
+    });
+  }
+
   private async handleAgentBackgroundWorkStopRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.background_work.stop.request" }>,
   ): Promise<void> {
@@ -11420,26 +11496,17 @@ export class Session {
     }
   }
 
-  private async prepareAgentMessage(
-    agentId: string,
-    text: string,
-    caller?: DaemonCaller,
-  ): Promise<void> {
-    await ensureAgentLoaded(agentId, {
-      agentManager: this.agentManager,
-      agentStorage: this.agentStorage,
-      logger: this.sessionLogger,
-      ...(caller ? { caller } : {}),
-    });
-    await this.setProvisionalTitle(agentId, text);
-  }
-
   /** Name an untitled chat after its first message. */
   private async setProvisionalTitle(agentId: string, text: string): Promise<void> {
     const stored = await this.agentStorage.get(agentId);
     if (stored && !stored.title && !stored.lastUserMessageAt) {
-      const { provisionalTitle } = resolveCreateAgentTitles({ initialPrompt: text });
-      if (provisionalTitle) await this.agentManager.setTitle(agentId, provisionalTitle);
+      const { provisionalTitle } = resolveCreateAgentTitles({
+        initialPrompt: text,
+      });
+      if (!provisionalTitle) return;
+      await this.agentManager.updateAgentMetadata(agentId, {
+        title: provisionalTitle,
+      });
     }
   }
 
@@ -11643,6 +11710,15 @@ export class Session {
     return queued ? { deliveryStatus: "queued", messageId } : undefined;
   }
 
+  /**
+   * A direct send is only in memory until the chat has loaded, so the queue saves it first.
+   */
+  private mustSaveBeforeLoading(agentId: string): boolean {
+    return typeof this.agentManager.hasInteractiveSession === "function"
+      ? !this.agentManager.hasInteractiveSession(agentId)
+      : false;
+  }
+
   /** Save a message in the agent's queue, which delivers it in order. */
   private async enqueueAgentMessage(input: {
     agentId: string;
@@ -11656,12 +11732,15 @@ export class Session {
     activeTurnBehavior: AgentMessageBehavior;
     sessionMode?: string;
     providerSwitch?: QueuedProviderSwitch;
+    /** A direct send that is only here to be saved while the agent loads. */
+    direct?: boolean;
   }): Promise<AgentMessageReceipt> {
     const { agentId, messageId, text, identity, sender, activeTurnBehavior } = input;
+    const personSource = input.direct ? "user" : "queue";
     await this.enforceAgentMessagePolicy({
       agentId,
       text,
-      source: sender ? "agent" : "queue",
+      source: sender ? "agent" : personSource,
       activeTurnBehavior,
       messageId,
       caller: identity?.caller,
@@ -11677,7 +11756,7 @@ export class Session {
           : await resolveLocalSenderTitle(sender.agentId, this.agentManager, this.agentStorage),
       };
     } else {
-      await this.prepareAgentMessage(agentId, text, identity?.caller);
+      await this.setProvisionalTitle(agentId, text);
     }
     const author = toQueuedSenderFromIdentity(identity);
     const receipt = await this.agentMessages.enqueue({
@@ -11691,7 +11770,8 @@ export class Session {
       activeTurnBehavior,
       sessionMode: input.sessionMode,
       providerSwitch: input.providerSwitch,
-      clearPendingPermissions: false,
+      direct: input.direct,
+      clearPendingPermissions: input.direct === true,
     });
     void receipt.dispatched.catch((error) => {
       if (error instanceof Error && error.name === "AbortError") return;
@@ -11821,10 +11901,15 @@ export class Session {
       const author = msg.sourceAgentId ? undefined : this.accessSession?.promptAuthor();
       const identity = this.promptIdentity(author, msg.sourceAgentId);
       let messageReceipt: AgentMessageReceipt | undefined;
-      const enqueue = async () => {
+      const directBehavior = requested === "steer" ? "steer" : "interrupt";
+      const enqueue = async (direct?: { messageId: string }) => {
+        const personBehavior = direct ? directBehavior : "queue";
+        const queuedBehavior = msg.sourceAgentId
+          ? this.agentSenderBehavior(requested)
+          : personBehavior;
         messageReceipt = await this.enqueueAgentMessage({
           agentId,
-          messageId,
+          messageId: direct?.messageId ?? messageId,
           fingerprint,
           text: msg.text,
           attachments,
@@ -11832,12 +11917,20 @@ export class Session {
           ...(msg.sourceAgentId
             ? { sender: { agentId: msg.sourceAgentId, serverId: msg.sourceAgentServerId } }
             : {}),
-          activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
+          activeTurnBehavior: queuedBehavior,
           sessionMode: msg.sessionMode,
           providerSwitch: msg.providerSwitch,
+          direct: direct !== undefined,
         });
+        return messageReceipt;
       };
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
+        if (!msg.codexResumeProfile && this.mustSaveBeforeLoading(agentId)) {
+          const direct = { messageId: messageId ?? uuidv4() };
+          await enqueue(direct);
+          await this.agentQueue.flush({ agentId });
+          return "queued";
+        }
         if (msg.codexResumeProfile && this.agentManager.hasInFlightRun(agentId))
           throw new MissingCodexProfile(
             new Error("Wait for the active turn to finish before choosing permissions."),
@@ -11847,12 +11940,11 @@ export class Session {
             agentId,
             text: msg.text,
             source: msg.sourceAgentId ? "agent" : "user",
-            activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
+            activeTurnBehavior: directBehavior,
             messageId,
             caller: identity?.caller,
           });
-          if (!msg.sourceAgentId)
-            await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
+          if (!msg.sourceAgentId) await this.setProvisionalTitle(agentId, msg.text);
         } catch (cause) {
           if (cause instanceof MissingCodexProfile) throw cause;
           throw new MessageDeliveryError({ outcome: "not_submitted", cause });
@@ -11867,7 +11959,7 @@ export class Session {
           identity,
           messageId,
           fingerprint,
-          activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
+          activeTurnBehavior: directBehavior,
           ...(msg.codexResumeProfile
             ? { idleOnly: true, replaceRunning: false, allowDeferredSteer: false }
             : {}),
@@ -11903,7 +11995,7 @@ export class Session {
             agentId,
             messageId,
             request,
-            admit: enqueue,
+            admit: async () => void (await enqueue()),
           });
         else await enqueue();
         await this.agentQueue.flush({ agentId });
