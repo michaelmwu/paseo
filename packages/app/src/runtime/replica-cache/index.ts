@@ -1,6 +1,7 @@
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import {
+  AgentTurnChangesSchema,
   AgentBackgroundWorkSummarySchema,
   AgentMetricSchema,
   AgentModeSchema,
@@ -291,6 +292,7 @@ const StoredProjectPlacementSchema = z.strictObject({
 });
 
 const StoredAgentSnapshotSchema = z.strictObject({
+  latestTurnChanges: AgentTurnChangesSchema.nullable().optional(),
   id: z.string(),
   provider: AgentProviderSchema,
   cwd: z.string(),
@@ -848,6 +850,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt?.toISOString() ?? null,
     status: agent.status,
+    latestTurnChanges: agent.latestTurnChanges,
     ...serializeActiveTurn(agent.turn),
     capabilities: serializeAgentCapabilities(agent.capabilities),
     currentModeId: agent.currentModeId,

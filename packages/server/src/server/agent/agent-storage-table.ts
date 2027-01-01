@@ -859,6 +859,17 @@ export class AgentStorageTable {
     );
   }
 
+  readTurnRecoveryIds(after: string): string[] {
+    return this.database.read((sql) =>
+      sql
+        .all<{ id: string }>(
+          "SELECT id FROM agents WHERE id > ? AND (last_status = 'running' OR json_type(record_json, '$.pendingTurnBaseline') = 'object') ORDER BY id LIMIT 200",
+          after,
+        )
+        .map((row) => row.id),
+    );
+  }
+
   readWithoutWorkspaceId(): StoredAgentRecord[] {
     return this.readRecords("SELECT id, record_json FROM agents WHERE workspace_id IS NULL");
   }

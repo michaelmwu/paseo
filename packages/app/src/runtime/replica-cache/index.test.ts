@@ -2328,11 +2328,18 @@ it("restores agent metadata for plugins when the directory cache reopens", async
   const writer = createCache(storage);
   const baseline = directory();
   const metadata = { "plugin.waiting": { kind: "plan", at: "2026-07-18T08:02:00.000Z" } };
-  baseline.agents.set("agent-1", { ...agent(), metadata });
+  const latestTurnChanges = {
+    turnId: "finished",
+    before: "1".repeat(40),
+    after: "2".repeat(40),
+    checkoutRoot: "/tmp/fixture",
+  };
+  baseline.agents.set("agent-1", { ...agent(), metadata, latestTurnChanges });
   commitDirectory(writer, SERVER_ID, baseline);
   await writer.flush();
 
   const restored = await createCache(storage).readDirectory(SERVER_ID);
+  expect(restored.agents.get("agent-1")?.latestTurnChanges).toEqual(latestTurnChanges);
   expect(
     createPluginAgentSnapshot(restored.agents.get("agent-1")!, "workspace-1").metadata,
   ).toEqual(metadata);

@@ -478,6 +478,7 @@ export interface PaseoDaemonConfig {
   downloadTokenTtlMs?: number;
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
   idleRuntimeCleanup?: boolean;
+  latestTurnChanges?: boolean;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   providerCatalogRefreshTimeoutMs?: number;
@@ -1383,6 +1384,7 @@ async function assemblePaseoDaemon({
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
   const agentManager = new AgentManager({
+    latestTurnChangesEnabled: config.latestTurnChanges,
     messageAcceptanceStore: new MessageAcceptanceStore(
       path.join(config.paseoHome, "message-acceptance"),
     ),
@@ -1466,6 +1468,7 @@ async function assemblePaseoDaemon({
   );
 
   await agentStorage.initialize();
+  await agentManager.recoverTurnBaselines();
   const restartRecovery = createRestartRecovery({
     storage: agentStorage,
     dispatch: createResumeDispatch({
@@ -1539,6 +1542,7 @@ async function assemblePaseoDaemon({
       logger.warn({ err: error }, "Workspace reconciliation did not finish before shutdown"),
     ));
   const checkoutDiffManager = new CheckoutDiffManager({
+    workspaceRegistry,
     logger,
     paseoHome: config.paseoHome,
     workspaceGitService,

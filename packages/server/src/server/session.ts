@@ -1,3 +1,4 @@
+import { runWithRepositoryRoot } from "../utils/git-repository-discovery.js";
 import {
   codexProfileModes,
   MissingCodexProfile,
@@ -3061,6 +3062,11 @@ export class Session {
     const { payload, storedRecord } = input;
     payload.title = storedRecord?.title ?? null;
     payload.archivedAt = storedRecord?.archivedAt ?? null;
+    if (this.agentManager.latestTurnChangesEnabled) {
+      payload.latestTurnChanges ??= null;
+    } else {
+      delete payload.latestTurnChanges;
+    }
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
       payload.waitingOn = this.agentManager.getAgentWaitingOn(payload.id);
@@ -3109,7 +3115,11 @@ export class Session {
     record: StoredAgentRecord,
     registeredProviders?: ReadonlySet<string>,
   ): AgentSnapshotPayload {
-    return this.agentProjector.projectStored(record, { registeredProviders });
+    const payload = this.agentProjector.projectStored(record, { registeredProviders });
+    if (this.agentManager.latestTurnChangesEnabled) {
+      payload.latestTurnChanges = record.latestTurnChanges ?? null;
+    }
+    return payload;
   }
 
   private isProviderVisibleToClient(provider: string): boolean {
@@ -4919,6 +4929,33 @@ export class Session {
     }
   }
 
+  private async deleteAgentState(
+    agentId: string,
+    agent: Pick<ManagedAgent, "cwd" | "workspaceId" | "latestTurnChanges"> | null,
+  ): Promise<void> {
+    if (!agent) {
+      return this.agentManager.deleteAgentState(agentId);
+    }
+    const cwd = agent.latestTurnChanges?.checkoutRoot ?? agent.cwd;
+    if (agent.workspaceId) {
+      const checkoutExists = await stat(cwd).then(
+        () => true,
+        () => false,
+      );
+      if (!checkoutExists) {
+        // An archived linked worktree's private refs live in the recorded common repository.
+        const workspace = await this.workspaceRegistry.get(agent.workspaceId);
+        const root = workspace?.mainRepoRoot;
+        if (root) {
+          return runWithRepositoryRoot(root, () =>
+            this.agentManager.deleteAgentState(agentId, root),
+          );
+        }
+      }
+    }
+    return this.agentManager.deleteAgentState(agentId, cwd);
+  }
+
   private async handleDeleteAgentRequest(agentId: string, requestId: string): Promise<void> {
     this.sessionLogger.info({ agentId }, `Deleting agent ${agentId} from registry`);
 
@@ -4946,10 +4983,10 @@ export class Session {
       // durable snapshot, otherwise an in-flight background write can recreate it.
       await this.agentManager.flush();
 
-      // History goes before the record: if it cannot be removed, the request fails and the record
-      // stays, so the user still sees the agent, can keep using it, and can delete it again.
+      // Keep the record until snapshot refs and retained state are removed so a failed
+      // deletion can be retried.
       try {
-        await this.agentManager.deleteAgentState(agentId);
+        await this.deleteAgentState(agentId, knownAgent);
       } catch (error) {
         abandonAgentDeleteIfSupported(this.agentStorage, agentId);
         throw error;
