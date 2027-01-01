@@ -36,6 +36,10 @@ nav: 定时任务与 heartbeat
 
 Agent 会根据你的描述确定周期、设置和提示词，创建完成后向你汇报。你也可以让它暂停、立即运行一次、更新或删除已有的定时任务。
 
+## 在额度重置后继续 Claude 对话 {#resume-a-claude-chat-after-a-quota-reset}
+
+Claude 拒绝本轮请求并报告确切的额度重置时间时，在聊天中选择 **额度重置后继续**。Paseo 会在报告的重置时间过后一分钟，在同一对话中继续一次。你可以关闭应用，即使 daemon 重启，定时任务也会保留。要撤销这次继续计划，请在聊天中选择 **取消**。如果你发送了新消息或归档了对话，Paseo 会跳过这次继续操作。
+
 ## 通过 CLI 创建与管理 {#create-and-manage-from-the-cli}
 
 在无界面的服务器或脚本中，可以使用 [`paseo schedule`](/docs/reference/cli#paseo-schedule)。

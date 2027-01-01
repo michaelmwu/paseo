@@ -1,3 +1,4 @@
+import type { WorkspacePlacement } from "@/screens/new-workspace/setup-storage";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { create } from "zustand";
 import type { ComposerAttachment } from "@/attachments/types";
@@ -29,9 +30,14 @@ export interface PendingWorkspaceDraftSubmission {
 export interface PendingWorkspaceDraftSetup {
   setup: WorkspaceDraftTabSetup;
   sourceDirectory?: string | null;
+  fresh?: boolean;
 }
 
 interface WorkspaceDraftSubmissionState {
+  placementByScope: Record<string, WorkspacePlacement>;
+  getPlacement(input: { serverId: string; draftKey: string }): WorkspacePlacement | undefined;
+  setPlacement(input: { serverId: string; draftKey: string; placement: WorkspacePlacement }): void;
+  clearPlacement(input: { serverId: string; draftKey: string; creationId: string }): void;
   pendingByDraftId: Record<string, PendingWorkspaceDraftSubmission>;
   setupByDraftId: Record<string, PendingWorkspaceDraftSetup>;
   setPending: (submission: PendingWorkspaceDraftSubmission) => void;
@@ -39,6 +45,7 @@ interface WorkspaceDraftSubmissionState {
     draftId: string;
     setup: WorkspaceDraftTabSetup;
     sourceDirectory?: string | null;
+    fresh?: boolean;
   }) => void;
   clearDraftSetup: (input: { draftId: string }) => void;
   consumePending: (input: {
@@ -63,8 +70,25 @@ function normalizeDraftId(draftId: string): string {
   return draftId.trim();
 }
 
-export const useWorkspaceDraftSubmissionStore = create<WorkspaceDraftSubmissionState>(
-  (set, get) => ({
+export function createWorkspaceDraftSubmissionStore() {
+  return create<WorkspaceDraftSubmissionState>((set, get) => ({
+    placementByScope: {},
+    getPlacement: ({ serverId, draftKey }) =>
+      get().placementByScope[JSON.stringify([serverId, draftKey])],
+    setPlacement: ({ serverId, draftKey, placement }) =>
+      set((state) => ({
+        placementByScope: {
+          ...state.placementByScope,
+          [JSON.stringify([serverId, draftKey])]: placement,
+        },
+      })),
+    clearPlacement: ({ serverId, draftKey, creationId }) =>
+      set((state) => {
+        const key = JSON.stringify([serverId, draftKey]);
+        if (state.placementByScope[key]?.creationId !== creationId) return state;
+        const { [key]: _removed, ...placementByScope } = state.placementByScope;
+        return { placementByScope };
+      }),
     pendingByDraftId: {},
     setupByDraftId: {},
     setPending: (submission) =>
@@ -74,13 +98,17 @@ export const useWorkspaceDraftSubmissionStore = create<WorkspaceDraftSubmissionS
           [submission.draftId]: submission,
         },
       })),
-    setDraftSetup: ({ draftId, setup, sourceDirectory }) => {
+    setDraftSetup: ({ draftId, setup, sourceDirectory, fresh }) => {
       const normalizedDraftId = normalizeDraftId(draftId);
       if (!normalizedDraftId) return;
       set((state) => ({
         setupByDraftId: {
           ...state.setupByDraftId,
-          [normalizedDraftId]: { setup, sourceDirectory: sourceDirectory ?? null },
+          [normalizedDraftId]: {
+            setup,
+            sourceDirectory: sourceDirectory ?? null,
+            ...(fresh ? { fresh: true } : {}),
+          },
         },
       }));
     },
@@ -108,5 +136,6 @@ export const useWorkspaceDraftSubmissionStore = create<WorkspaceDraftSubmissionS
       });
       return pending;
     },
-  }),
-);
+  }));
+}
+export const useWorkspaceDraftSubmissionStore = createWorkspaceDraftSubmissionStore();

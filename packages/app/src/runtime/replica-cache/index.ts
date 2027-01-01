@@ -143,7 +143,7 @@ type StoredTimelineItem = StoredTimelineItemBase &
         text: string;
         author?: UserMessageAuthor;
       }
-    | { kind: "assistant_message"; messageId?: string; text: string }
+    | { kind: "assistant_message"; messageId?: string; text: string; quotaResetAt?: string }
     | { kind: "thought"; text: string; status: "loading" | "ready" }
     | {
         kind: "todo_list";
@@ -256,13 +256,10 @@ type StructuredReplicaUpsert =
 
 // A checkpoint is trusted only when this version wrote it. Earlier writers could store one for a
 // directory the cache no longer held: unversioned ones after an overlapping refresh, version 1
-// after an eviction, version 2 after another tab evicted the host. Version 3 was written before
-// the app received workspaces with no project: the daemon left them out of those responses but
-// still advanced the cursor past them, so catching up from it would never send them. Version 4 was
-// written before asleep agents persisted modes, controls, options, and runtimeInfo (and before the
-// daemon persisted asleep modes and capabilities). Rejecting them revalidates directory contents
-// once without evicting cached rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 5;
+// after an eviction, and version 2 after another tab evicted the host. Versions 3–6 could
+// omit projectless workspaces, asleep agent metadata, launches or checkout facts while advancing the same cursor.
+// Revalidate directories once while keeping the cached rows and timelines.
+const DIRECTORY_CHECKPOINT_VERSION = 7;
 
 const PROJECT_KINDS = new Set<string>(["git", "non_git", "directory"]);
 const WORKSPACE_KINDS = new Set<string>(["directory", "local_checkout", "checkout", "worktree"]);
@@ -326,7 +323,10 @@ const TIMELINE_ITEM_CHECKS: Record<
 > = {
   user_message: (item) => typeof item.text === "string",
   // Reject old caches containing display fragments; refetch the complete source text.
-  assistant_message: (item) => typeof item.text === "string" && !("blockGroupId" in item),
+  assistant_message: (item) =>
+    typeof item.text === "string" &&
+    !("blockGroupId" in item) &&
+    (item.quotaResetAt === undefined || typeof item.quotaResetAt === "string"),
   thought: (item) =>
     typeof item.text === "string" && (item.status === "loading" || item.status === "ready"),
   todo_list: (item) =>
@@ -431,6 +431,7 @@ function isStoredAgentSnapshotCollections(s: Record<string, unknown>): boolean {
     isRecord(s.labels) &&
     // Require metadata so older rows invalidate the agent cursor and refetch from the daemon.
     isRecord(s.metadata) &&
+    (s.latestTurnChanges === null || isRecord(s.latestTurnChanges)) &&
     (s.options === undefined || isRecord(s.options)) &&
     (s.controls === undefined || Array.isArray(s.controls)) &&
     (s.runtimeInfo === undefined || isRecord(s.runtimeInfo)) &&
@@ -678,6 +679,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         ...base,
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
+        ...(item.quotaResetAt ? { quotaResetAt: item.quotaResetAt } : {}),
         text: item.text,
       };
     case "thought":
@@ -811,6 +813,7 @@ function deserializeBuiltinTimelineItem(
         ...base,
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
+        quotaResetAt: item.quotaResetAt,
         text: item.text,
       };
     case "thought":
@@ -923,6 +926,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt?.toISOString() ?? null,
     status: agent.status,
+    latestTurnChanges: agent.latestTurnChanges ?? null,
     ...serializeActiveTurn(agent.turn),
     capabilities: serializeAgentCapabilities(agent.capabilities),
     currentModeId: agent.currentModeId,
@@ -991,6 +995,7 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     projectCustomIconRevision: workspace.projectCustomIconRevision ?? null,
     projectRootPath: workspace.projectRootPath,
     workspaceDirectory: workspace.workspaceDirectory,
+    isPaseoOwnedDirectory: workspace.isPaseoOwnedDirectory,
     worktreeSlug: workspace.worktreeSlug,
     projectKind: workspace.projectKind,
     workspaceKind: workspace.workspaceKind,
@@ -1022,10 +1027,12 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
       exitCode: script.exitCode,
       terminalId: script.terminalId,
     })),
+    launches: workspace.launches,
     gitRuntime: workspace.gitRuntime,
     githubRuntime: workspace.githubRuntime,
     forge: workspace.forge,
     forgeWeb: workspace.forgeWeb,
+    project: workspace.project,
   };
 }
 
