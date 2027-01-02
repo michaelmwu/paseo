@@ -1336,6 +1336,7 @@ describe("ReplicaCache", () => {
     const writer = createCache(storage);
     const answer: StreamItem = {
       ...(timelineItem("Done") as Extract<StreamItem, { kind: "assistant_message" }>),
+      quotaResetAt: "2027-01-02T00:00:00Z",
       turnMetrics: [
         { label: "Model", value: "gemini-3.6-flash" },
         { label: "Cache", value: "64%", tone: "ok" },
