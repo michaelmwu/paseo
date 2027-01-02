@@ -7,7 +7,7 @@ import { StreamTopCoverProvider } from "@/agent-stream/top-overlay";
 import { ChatFindSelectionProvider, useChatFindSelectedMessageId } from "./selection";
 import { useChatFind } from "./use-chat-find";
 import { createFindViewport } from "./viewport.web";
-import type { ChatFindProps, ChatFindExpansionProps } from "./types";
+import type { ChatFindProps, ChatFindExpansionProps, ChatFindRowHighlightProps } from "./types";
 
 export { ChatFindRow } from "./surface";
 
@@ -35,6 +35,7 @@ export function ChatFind({
   viewportRef,
   revealLoadedMessage,
   visibleMessageIds,
+  onJumpError,
   children,
 }: ChatFindProps) {
   const root = useRef<HTMLDivElement>(null);
@@ -51,7 +52,7 @@ export function ChatFind({
     [highlightName],
   );
   const { canOpen, open, selectedItemId, coverHeight, bar } = useChatFind(
-    { agentId, serverId, epoch, rewindSeq, items, viewportRef },
+    { agentId, serverId, epoch, rewindSeq, items, viewportRef, onJumpError },
     viewport,
   );
   useEffect(() => {
@@ -81,3 +82,8 @@ export function ChatFind({
 const styles = StyleSheet.create((theme) => ({
   highlight: { backgroundColor: theme.colors.statusWarning, color: theme.colors.surface0 },
 }));
+
+/** Web marks the landed occurrence in the text itself, so rows need no tint. */
+export function ChatFindRowHighlight({ children }: ChatFindRowHighlightProps) {
+  return children;
+}

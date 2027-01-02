@@ -24,7 +24,7 @@ function rejectSubmission(state: AddProjectFlowState, message: string): AddProje
 export interface AddProjectActions {
   openFolder: (path: string) => void;
   browse: () => void;
-  clone: (repository: GithubRepositoryChoice, location: string) => void;
+  clone: (repository: GithubRepositoryChoice, location: string, folderName?: string) => void;
   /** Expects a name that passed `validateNewFolderName`; the New folder tab only offers those. */
   createFolder: (name: string, location: string) => void;
 }
@@ -32,7 +32,7 @@ export interface AddProjectActions {
 /** What a submission's work reports: the project to open, or why it failed. */
 type SubmissionOutcome =
   | { ok: true; project: WorkspaceProjectDescriptorPayload }
-  | { ok: false; error: string };
+  | { ok: false; error: string; existingCheckout?: string };
 
 /**
  * The three ways a project gets added. Each one records its progress and failure in the flow
@@ -42,8 +42,9 @@ export function useAddProjectActions(input: {
   hostId: string | null;
   setState: Dispatch<SetStateAction<AddProjectFlowState>>;
   onClose: () => void;
+  onAdded?: (hostId: string, projectId: string) => void;
 }): AddProjectActions {
-  const { hostId, setState, onClose } = input;
+  const { hostId, setState, onClose, onAdded } = input;
   const client = useHostRuntimeClient(hostId ?? "");
   const openProject = useOpenProject(hostId);
   const cloneGithubProject = useCloneGithubProject(hostId);
@@ -62,7 +63,11 @@ export function useAddProjectActions(input: {
 
   /** Runs one submission at a time and opens a new workspace for the project it adds. */
   const run = useCallback(
-    async (serverId: string, work: () => Promise<SubmissionOutcome>, fallbackError: string) => {
+    async (
+      serverId: string,
+      work: (isCurrent: () => boolean) => Promise<SubmissionOutcome>,
+      fallbackError: string,
+    ) => {
       if (submissionRef.current) return;
       const submission = Symbol("add-project-submission");
       submissionRef.current = submission;
@@ -70,7 +75,7 @@ export function useAddProjectActions(input: {
       setState(startAddProjectSubmission);
       let outcome: SubmissionOutcome;
       try {
-        outcome = await work();
+        outcome = await work(isCurrent);
       } catch (error) {
         const message = error instanceof Error && error.message ? error.message : fallbackError;
         outcome = { ok: false, error: message };
@@ -78,10 +83,16 @@ export function useAddProjectActions(input: {
       if (!isCurrent()) return;
       submissionRef.current = null;
       if (!outcome.ok) {
-        setState((state) => failAddProjectSubmission(state, outcome.error));
+        setState((state) =>
+          failAddProjectSubmission(state, outcome.error, outcome.existingCheckout),
+        );
         return;
       }
       onClose();
+      if (onAdded) {
+        onAdded(serverId, outcome.project.projectId);
+        return;
+      }
       usePanelStore.getState().showMobileAgent();
       router.navigate(
         buildNewWorkspaceRoute({
@@ -92,7 +103,7 @@ export function useAddProjectActions(input: {
         }),
       );
     },
-    [onClose, setState],
+    [onAdded, onClose, setState],
   );
 
   const openFolder = useCallback(
@@ -128,16 +139,24 @@ export function useAddProjectActions(input: {
   }, [hostId, openFolder, setState]);
 
   const clone = useCallback(
-    (repository: GithubRepositoryChoice, location: string) => {
+    (repository: GithubRepositoryChoice, location: string, folderName?: string) => {
       if (!hostId) return;
       void run(
         hostId,
         async () => {
-          const result = await cloneGithubProject(
-            repository.cloneUrl,
-            location,
-            repository.cloneProtocol,
-          );
+          const result = await cloneGithubProject({
+            repo: repository.cloneUrl,
+            targetDirectory: location,
+            cloneProtocol: repository.cloneProtocol,
+            folderName,
+          });
+          if (!result.ok && result.existingCheckout) {
+            return {
+              ok: false,
+              error: "",
+              existingCheckout: result.existingCheckout,
+            };
+          }
           if (!result.ok) return { ok: false, error: result.error ?? "Unable to clone project" };
           rememberLocation(hostId, location);
           return { ok: true, project: result.project };

@@ -71,6 +71,11 @@ export interface TimelinePrompts {
   rows: PromptTimelineRow[];
 }
 
+export interface TimelineMessages {
+  head: TimelineHead;
+  rows: ProjectedTimelineRow[];
+}
+
 export interface TimelineCommit {
   row: AgentTimelineRow;
   /** Canonical stored row anchor (`timeline_rows.seq_start`). */
@@ -664,6 +669,14 @@ export class AgentTimeline {
   /** What the history shows of messages sent to the agent, to tell which ones reached it. */
   findDeliveryEvidence(scope: TimelineScope, keys: DeliveryKeys): Promise<DeliveryEvidence> {
     return this.run(scope, () => this.backendFor(scope).findDeliveryEvidence(scope, keys));
+  }
+
+  /** The active user and assistant messages and the head they belong to, without tool output. */
+  readMessages(scope: TimelineScope): Promise<TimelineMessages> {
+    return this.run(scope, async () => ({
+      head: await this.requireHead(scope),
+      rows: await this.backendFor(scope).messageRows(scope),
+    }));
   }
 
   lastItem(scope: TimelineScope): Promise<AgentTimelineItem | null> {
