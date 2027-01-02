@@ -45,6 +45,13 @@ describe("permit ls output", () => {
     expect(table).toContain(editRequest.id);
   });
 
+  it("keeps identifiers without copying tool descriptions into cross-host output", () => {
+    const request = { ...writeRequest, description: "private fixture" };
+    const result = listPendingPermissions([{ ...agent, pendingPermissions: [request] }], false);
+    expect(result.data).toMatchObject([{ id: request.id, agentId, description: "-" }]);
+    expect(render(result, { format: "json" })).not.toContain("private fixture");
+  });
+
   it("emits full request ids that permit allow accepts", () => {
     const result = listPendingPermissions([agent]);
 

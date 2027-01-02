@@ -945,19 +945,23 @@ describe("web virtualizer reconcile stability", () => {
     expect(timeline.scrollTop()).toBe(0);
   });
 
-  it("keeps empty-chat placeholder visible when pluginFooters mounts alongside null liveAuxiliary", async () => {
-    const timeline = mountTimeline([], {
-      viewportHeight: 200,
-      listEmptyComponent: <div data-testid="empty-chat">Start chatting with this agent...</div>,
-      pluginFooters: <div data-testid="null-footer-host" />,
-    });
-    await timeline.settle(4);
+  it.each([0, 62])(
+    "shows the empty-chat placeholder with a bottom inset of %i",
+    async (bottomOverlayInset) => {
+      const timeline = mountTimeline([], {
+        viewportHeight: 200,
+        listEmptyComponent: <div data-testid="empty-chat">Start chatting with this agent...</div>,
+        pluginFooters: <div data-testid="null-footer-host" />,
+        bottomOverlayInset,
+      });
+      await timeline.settle(4);
 
-    expect(host.querySelector('[data-testid="empty-chat"]')?.textContent).toBe(
-      "Start chatting with this agent...",
-    );
-    expect(host.querySelector('[data-testid="null-footer-host"]')).not.toBeNull();
-  });
+      expect(host.querySelector('[data-testid="empty-chat"]')?.textContent).toBe(
+        "Start chatting with this agent...",
+      );
+      expect(host.querySelector('[data-testid="null-footer-host"]')).not.toBeNull();
+    },
+  );
 
   it("keeps bottom pinned across async pluginFooters growth, shrink, and unmount without yanking a scrolled-up reader", async () => {
     let setFooterHeight: ((height: number | null) => void) | null = null;

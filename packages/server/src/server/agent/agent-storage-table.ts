@@ -57,6 +57,7 @@ export interface AgentSortSpec {
 }
 
 export type AgentRowOrder =
+  | { kind: "id" }
   | { kind: "sort"; specs: readonly AgentSortSpec[] }
   | { kind: "attention" }
   | { kind: "activity" };
@@ -432,6 +433,8 @@ export function resolveAgentRowOrderDirections(order: AgentRowOrder): ("asc" | "
 }
 
 function resolveOrderTerms(order: AgentRowOrder): OrderTerm[] {
+  // ID is already the final cursor component for every order.
+  if (order.kind === "id") return [];
   if (order.kind === "attention") {
     return [
       { expr: REQUIRES_ATTENTION_INT_SQL, direction: "desc", valueType: "number" },
@@ -745,8 +748,8 @@ export class AgentStorageTable {
       "THEN json_extract(record_json, '$.attentionReason') ELSE NULL END AS attention_reason, " +
       "CASE WHEN json_extract(record_json, '$.requiresAttention') = 1 " +
       "THEN json_extract(record_json, '$.attentionTimestamp') ELSE NULL END AS attention_timestamp, " +
-      "COALESCE(json_extract(record_json, '$.runtimeInfo.model'), json_extract(record_json, '$.config.model')) AS model, " +
-      `${sortSelects.join(", ")} FROM agents WHERE `;
+      "COALESCE(json_extract(record_json, '$.runtimeInfo.model'), json_extract(record_json, '$.config.model')) AS model" +
+      `${sortSelects.map((column) => `, ${column}`).join("")} FROM agents WHERE `;
 
     // When `requiresAttention` is fixed by equality in `attention` order, omitting the constant
     // leading expression from `ORDER BY` lets SQLite stay on `idx_agents_attention` without a
@@ -853,6 +856,17 @@ export class AgentStorageTable {
   readArchivedMidTurn(): StoredAgentRecord[] {
     return this.readRecords(
       `SELECT id, record_json FROM agents WHERE archived_at IS NOT NULL AND ${IS_MID_TURN_SQL}`,
+    );
+  }
+
+  readTurnRecoveryIds(after: string): string[] {
+    return this.database.read((sql) =>
+      sql
+        .all<{ id: string }>(
+          "SELECT id FROM agents WHERE id > ? AND (last_status = 'running' OR json_type(record_json, '$.pendingTurnBaseline') = 'object') ORDER BY id LIMIT 200",
+          after,
+        )
+        .map((row) => row.id),
     );
   }
 

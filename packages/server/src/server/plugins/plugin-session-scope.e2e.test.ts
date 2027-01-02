@@ -19,6 +19,16 @@ import { createImportableAgentClient } from "./test-fixtures/importable-agent-cl
 
 const VERSION = resolveDaemonVersion(import.meta.url);
 
+async function expectCreationDenied(promise: Promise<unknown>, label: string): Promise<void> {
+  // The retry client marks a pre-dispatch denial as definitely not sent.
+  await expect(promise, label).rejects.toMatchObject({
+    name: "CreationNotSentError",
+    code: "access_denied",
+    cause: expect.any(DaemonRpcError),
+  });
+  await expect(promise, label).rejects.toMatchObject({ cause: { code: "access_denied" } });
+}
+
 async function expectAccessDenied(promise: Promise<unknown>, label: string): Promise<void> {
   let caught: unknown;
   try {
@@ -329,11 +339,24 @@ export default function contribute(server: PluginServerContext) {
     // Path-only session can resolve visible project IDs for project.icon.get.
     expect((await alice.getProjectIcon(projectAId)).error).toBeNull();
 
+    await expectAccessDenied(
+      alice.assignWorkspaceProject(wsA.workspace.id, projectBId),
+      "assign to inaccessible project",
+    );
+    await expectAccessDenied(
+      alice.assignWorkspaceProject(wsB.workspace.id, projectAId),
+      "assign inaccessible workspace",
+    );
+    await expectAccessDenied(
+      bob.assignWorkspaceProject(wsA.workspace.id, projectAId),
+      "assign without manage",
+    );
+
     // Direct denials via typed DaemonClient calls.
     await expectAccessDenied(alice.renameProject(projectBId, "Hacked"), "project.rename B");
     await expectAccessDenied(alice.fetchWorkspace(wsB.workspace.id), "fetch_workspace B");
     await expectAccessDenied(alice.archiveWorkspace(wsB.workspace.id), "archive_workspace B");
-    await expectAccessDenied(
+    await expectCreationDenied(
       alice.createWorkspace({ source: { kind: "directory", path: dirB, projectId: projectBId } }),
       "workspace.create B",
     );
@@ -370,7 +393,7 @@ export default function contribute(server: PluginServerContext) {
       alice.resumeAgent({ provider: "claude", sessionId: "unimported-handle" }, { cwd: dirA }),
       "resume_agent unknown handle with in-scope overrides.cwd",
     );
-    await expectAccessDenied(
+    await expectCreationDenied(
       alice.createAgent({
         workspaceId: wsA.workspace.id,
         provider: "claude",

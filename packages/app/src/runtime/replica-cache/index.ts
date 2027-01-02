@@ -1,6 +1,7 @@
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import {
+  AgentTurnChangesSchema,
   AgentBackgroundWorkSummarySchema,
   AgentMetricSchema,
   AgentModeSchema,
@@ -175,6 +176,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     kind: z.literal("assistant_message"),
     messageId: z.string().optional(),
     text: z.string(),
+    quotaResetAt: z.string().optional(),
     // Reject old caches containing display fragments; refetch the complete source text.
   }),
   z.strictObject({
@@ -291,6 +293,7 @@ const StoredProjectPlacementSchema = z.strictObject({
 });
 
 const StoredAgentSnapshotSchema = z.strictObject({
+  latestTurnChanges: AgentTurnChangesSchema.nullable().optional(),
   id: z.string(),
   provider: AgentProviderSchema,
   cwd: z.string(),
@@ -374,6 +377,7 @@ const StoredWorkspaceSchema = z.strictObject({
   projectCustomIconRevision: z.string().nullable(),
   projectRootPath: z.string().nullable(),
   workspaceDirectory: z.string(),
+  isPaseoOwnedDirectory: z.boolean().optional(),
   worktreeSlug: z.string().optional(),
   projectKind: z.enum(["git", "non_git", "directory"]).nullable(),
   workspaceKind: z.enum(["directory", "local_checkout", "checkout", "worktree"]),
@@ -601,6 +605,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
+        ...(item.quotaResetAt ? { quotaResetAt: item.quotaResetAt } : {}),
       };
     case "thought":
       return { ...base, kind: item.kind, text: item.text, status: item.status };
@@ -734,6 +739,7 @@ function deserializeBuiltinTimelineItem(
         kind: item.kind,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
+        ...(item.quotaResetAt ? { quotaResetAt: item.quotaResetAt } : {}),
       };
     case "thought":
       return { ...base, kind: item.kind, text: item.text, status: item.status };
@@ -847,6 +853,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt?.toISOString() ?? null,
     status: agent.status,
+    latestTurnChanges: agent.latestTurnChanges,
     ...serializeActiveTurn(agent.turn),
     capabilities: serializeAgentCapabilities(agent.capabilities),
     currentModeId: agent.currentModeId,
@@ -915,6 +922,7 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     projectCustomIconRevision: workspace.projectCustomIconRevision ?? null,
     projectRootPath: workspace.projectRootPath,
     workspaceDirectory: workspace.workspaceDirectory,
+    isPaseoOwnedDirectory: workspace.isPaseoOwnedDirectory,
     worktreeSlug: workspace.worktreeSlug,
     projectKind: workspace.projectKind,
     workspaceKind: workspace.workspaceKind,

@@ -554,6 +554,7 @@ function computeSnapshotSortValues(
   if (order.kind === "activity") {
     return [resolveAgentListActivityTime(snapshot)];
   }
+  if (order.kind === "id") return [];
   return order.specs.map((spec) => agentSnapshotSortValue(snapshot, spec.key));
 }
 
