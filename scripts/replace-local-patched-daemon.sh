@@ -79,10 +79,14 @@ if [[ -e "$PASEO_BUILD_LINK" || -L "$PASEO_BUILD_LINK" ]]; then
   cp -a -- "$PASEO_BUILD_LINK" "$PASEO_BUILD_LINK.$PASEO_BUILD_STAMP.bak"
 fi
 
+# Older base units use PrivateTmp without a shared location for owner IPC.
 PASEO_BUILD_TEMP="$(mktemp)"
 trap 'rm -f -- "$PASEO_BUILD_TEMP"' EXIT
 printf '%s\n' \
   '[Service]' \
+  'RuntimeDirectory=paseo-owner' \
+  'RuntimeDirectoryMode=0700' \
+  'Environment=XDG_RUNTIME_DIR=/run/paseo-owner' \
   'Environment="HOME=/home/michaelmwu"' \
   "Environment=\"PASEO_HOME=$PASEO_BUILD_HOME\"" \
   "$PASEO_BUILD_LISTEN_DIRECTIVE" \
@@ -100,8 +104,12 @@ ln -sfn -- "$PASEO_BUILD_ROOT/packages/cli/bin/paseo" "$PASEO_BUILD_LINK"
 sudo systemctl daemon-reload
 sudo systemctl restart paseo.service
 
+# Probe the installed CLI from the independent caller, outside PrivateTmp.
+export PATH="$(dirname "$PASEO_BUILD_NODE"):$PATH"
 for PASEO_BUILD_ATTEMPT in {1..30}; do
-  if PASEO_BUILD_STATUS="$("$PASEO_BUILD_NODE" "$PASEO_BUILD_CLI" daemon status --home "$PASEO_BUILD_HOME")" \
+  if PASEO_BUILD_STATUS="$("$PASEO_BUILD_LINK" daemon status --home "$PASEO_BUILD_HOME")" \
+    && grep -Fxq 'connectedDaemon: reachable' <<< "$PASEO_BUILD_STATUS" \
+    && grep -Eq '^ownerEndpoint: /run/paseo-owner/paseo/owner-[0-9a-f]+[.]sock$' <<< "$PASEO_BUILD_STATUS" \
     && grep -Fxq 'daemonVersion: 0.23.4-nightly.20270101.2' <<< "$PASEO_BUILD_STATUS"; then
     printf '%s\n' "$PASEO_BUILD_STATUS"
     exit 0
@@ -111,5 +119,5 @@ done
 
 sudo systemctl --no-pager --full status paseo.service || true
 sudo journalctl -u paseo.service -n 30 --no-pager
-echo 'The new daemon did not report version 0.23.4-nightly.20270101.2. Inspect the service output above.' >&2
+echo 'Could not verify Paseo 0.23.4-nightly.20270101.2 through the shared owner socket. Check the service runtime directory and CLI status.' >&2
 exit 1
