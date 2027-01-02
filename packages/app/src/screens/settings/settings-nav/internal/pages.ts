@@ -38,7 +38,7 @@ export const APP_PAGE_LABEL_KEYS: Record<SettingsSectionSlug, string> = {
 };
 
 export const HOST_PAGE_LABEL_KEYS: Record<HostSectionSlug, string> = {
-  connection: "settings.hostSections.connection",
+  connection: "settings.hostSections.overview",
   providers: "settings.hostSections.providers",
   "agent-profiles": "settings.hostSections.agentProfiles",
   tools: "settings.hostSections.tools",

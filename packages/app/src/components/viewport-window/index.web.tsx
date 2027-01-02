@@ -5,15 +5,9 @@ import {
   ViewportWindowCell,
   ViewportWindowProvider,
 } from "./internal/viewport-window-react";
-import type {
-  ViewportWindowBinding,
-  ViewportWindowProps,
-  ViewportWindowScrollProps,
-} from "./types";
+import type { ViewportWindowBinding, ViewportWindowProps } from "./types";
 
 export const usesViewportWindow = true;
-
-const EMPTY_SCROLL_PROPS: ViewportWindowScrollProps = {};
 
 /**
  * Windows the `ViewportWindowCell`s under one scroll container: only those near its viewport
@@ -33,7 +27,13 @@ export function ViewportWindow({
   }, [model, scrollRef]);
   const binding = useMemo<ViewportWindowBinding>(
     () => ({
-      scrollProps: scrollProps ?? EMPTY_SCROLL_PROPS,
+      scrollProps: {
+        ...scrollProps,
+        onContentSizeChange: (width, height) => {
+          scrollProps?.onContentSizeChange?.(width, height);
+          model.notifyContentLayout();
+        },
+      },
       onContentLayout: model.notifyContentLayout,
     }),
     [model, scrollProps],

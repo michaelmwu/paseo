@@ -104,6 +104,12 @@ const list = defineRpc({
   output: z.object({ agentIds: z.array(z.string()) }),
 });
 
+const lookup = defineRpc({
+  name: "lookup",
+  input: z.object({ workspaceId: z.string() }),
+  output: z.unknown(),
+});
+
 const append = defineRpc({
   name: "append",
   input: z.object({ agentId: z.string(), status: z.string() }),
@@ -144,6 +150,18 @@ export default function contribute(server: PluginServerContext) {
     const result = await paseo.agents.list({ page: { limit: 100 } });
     return { agentIds: result.entries.map((entry) => entry.agent.id) };
   });
+  server.handle(lookup, async ({ workspaceId }, { paseo }) => {
+    const read = async (api: typeof paseo) => {
+      const workspace = await api.workspaces.ref(workspaceId).refresh();
+      const result = await api.agents.list({ page: { limit: 100 } });
+      return {
+        id: workspace?.id,
+        projectId: workspace?.projectId,
+        agentIds: result.entries.map((entry) => entry.agent.id),
+      };
+    };
+    return { service: await read(server.paseo), scoped: await read(paseo) };
+  });
   server.handle(append, ({ agentId, status }, { paseo }) =>
     paseo.agents.ref(agentId).timeline.append({
       type: "plugin",
@@ -182,6 +200,16 @@ export default function contribute(server: PluginServerContext) {
 
   try {
     await client.connect();
+    const existing = await client.createWorkspace({
+      source: { kind: "managed_directory" },
+      idempotencyKey: "before-plugin-load",
+    });
+    const scratch = existing.workspace!;
+    const existingAgent = await client.createAgent({
+      workspaceId: scratch.id,
+      cwd: scratch.workspaceDirectory!,
+      provider: "pi",
+    });
     await client.patchDaemonConfig({ pluginsEnabled: true });
     await expect(client.installDirectoryPlugin(pluginDirectory)).resolves.toMatchObject({
       id: "paseo-api",
@@ -199,16 +227,8 @@ export default function contribute(server: PluginServerContext) {
     if (typeof created !== "object" || created === null) {
       throw new Error("Plugin returned an invalid creation result");
     }
-    const { workspace } = await client.createWorkspace({
-      source: { kind: "managed_directory" },
-    });
-    const existing = await client.createAgent({
-      workspaceId: workspace!.id,
-      cwd: workspace!.workspaceDirectory,
-      provider: "pi",
-    });
-    await expect(client.invokePluginRpc("paseo-api", "refresh", existing.id)).resolves.toBe(
-      existing.id,
+    await expect(client.invokePluginRpc("paseo-api", "refresh", existingAgent.id)).resolves.toBe(
+      existingAgent.id,
     );
     const managed = z
       .object({ workspaceId: z.string(), agentId: z.string() })
@@ -220,6 +240,18 @@ export default function contribute(server: PluginServerContext) {
     expect(listed).toEqual({
       agentIds: expect.arrayContaining([Reflect.get(created, "agentId"), managed.agentId]),
     });
+    const expected = {
+      id: scratch.id,
+      projectId: null,
+      agentIds: expect.arrayContaining([
+        existingAgent.id,
+        managed.agentId,
+        Reflect.get(created, "agentId"),
+      ]),
+    };
+    await expect(
+      client.invokePluginRpc("paseo-api", "lookup", { workspaceId: scratch.id }),
+    ).resolves.toEqual({ service: expected, scoped: expected });
     const agentId = Reflect.get(created, "agentId");
     await expect(
       client.invokePluginRpc("paseo-api", "append", { agentId, status: "running" }),

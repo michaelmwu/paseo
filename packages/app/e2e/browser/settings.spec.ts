@@ -540,6 +540,31 @@ test.describe("Settings navigation and composer integration", () => {
 // ---------------------------------------------------------------------------
 
 test.describe("Settings host page and connections", () => {
+  for (const compact of [false, true]) {
+    test(`personal Overview opens from the ${compact ? "compact" : "wide"} host directory`, async ({
+      page,
+    }, testInfo) => {
+      const id = getServerId();
+      if (compact) await page.setViewportSize({ width: 390, height: 844 });
+      await gotoAppShell(page);
+      if (compact) await openCompactSettings(page, buildNewWorkspaceRoute({ serverId: id }));
+      else await openSettings(page);
+      await expect(page.getByTestId("settings-add-host")).toBeVisible();
+      if (compact) await openCompactSettingsHost(page, id);
+      else await expectSettingsHostOpen(page, id);
+      const row = page.getByTestId("settings-host-section-connection");
+      await expect(row).toHaveAccessibleName("Overview");
+      await row.click();
+      await expectHostConnectionPage(page, id);
+      await expectHostLabelDisplayed(page);
+      await page.screenshot({
+        path: testInfo.outputPath(compact ? "overview-compact.png" : "overview-wide.png"),
+        animations: "disabled",
+      });
+      await page.goto(`/settings/hosts/${encodeURIComponent(id)}/overview`);
+      await expectHostConnectionPage(page, id);
+    });
+  }
   test.describe.configure({ timeout: 180_000 });
 
   test("visits host sections, direct provider routes, and persists restart recovery", async ({
@@ -602,7 +627,7 @@ test.describe("Settings host page and connections", () => {
       ]) {
         await page.goto(address);
         await expectHostConnectionPage(page, serverId);
-        await expectSettingsHeader(page, "Connection");
+        await expectSettingsHeader(page, "Overview");
         await expectHostLabelDisplayed(page);
       }
       await expectHostActionCards(page, serverId);

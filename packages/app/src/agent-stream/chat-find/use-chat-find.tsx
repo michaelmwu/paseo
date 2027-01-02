@@ -18,6 +18,7 @@ import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
 import { ChatFindModel, type ChatFindFailure, type ChatFindOperations } from "./model";
 import type { ChatFindProps } from "./types";
+import { useMessageJumpLanding } from "./landing";
 
 const FAILURE_TEXT: Record<ChatFindFailure, string> = {
   connection: "paneFind.connectionFailure",
@@ -38,7 +39,11 @@ export function useChatFind(
     rewindSeq,
     items,
     viewportRef,
-  }: Pick<ChatFindProps, "agentId" | "serverId" | "epoch" | "rewindSeq" | "items" | "viewportRef">,
+    onJumpError,
+  }: Pick<
+    ChatFindProps,
+    "agentId" | "serverId" | "epoch" | "rewindSeq" | "items" | "viewportRef" | "onJumpError"
+  >,
   viewport: Pick<ChatFindOperations, "reveal" | "clear">,
 ): {
   /** Whether this pane is the one the find shortcut is meant for. */
@@ -78,7 +83,7 @@ export function useChatFind(
   const measureBar = useCallback((event: LayoutChangeEvent) => {
     setBarHeight(event.nativeEvent.layout.height);
   }, []);
-  const coverHeight = state.open ? styles.overlay.top + barHeight : 0;
+  const widgetHeight = state.open ? styles.overlay.top + barHeight : 0;
   useEffect(() => {
     model.updateHistory(epoch, items, rewindSeq);
   }, [model, epoch, items, rewindSeq]);
@@ -86,11 +91,21 @@ export function useChatFind(
   useEffect(() => {
     if (!active) model.close();
   }, [active, model]);
+  const { landing, stopLanding } = useMessageJumpLanding({
+    model,
+    state,
+    serverId,
+    agentId,
+    epoch,
+    active,
+    onJumpError,
+  });
   const open = useCallback(() => {
+    stopLanding();
     model.open();
     widget.current?.focus();
     return true;
-  }, [model]);
+  }, [model, stopLanding]);
   const close = useCallback(() => {
     model.close();
     viewportRef.current?.focus?.();
@@ -103,33 +118,34 @@ export function useChatFind(
     status = state.count
       ? t("paneFind.position", { current: state.occurrence + 1, total: state.count })
       : t("paneFind.noMatches");
-  const bar = state.open ? (
-    <View style={styles.overlay} onLayout={measureBar}>
-      <PaneFind
-        ref={widget}
-        query={state.query}
-        status={status}
-        canNavigate={state.phase === "ready" && state.count > 0}
-        onQueryChange={model.setQuery}
-        onNext={model.next}
-        onPrevious={model.previous}
-        onClose={close}
-      />
-      {state.failure && (
-        <View style={styles.error}>
-          <Text style={styles.errorText}>{t(FAILURE_TEXT[state.failure])}</Text>
-          <Button size="sm" variant="ghost" onPress={model.retry}>
-            {t("paneFind.retry")}
-          </Button>
-        </View>
-      )}
-    </View>
-  ) : null;
+  const bar =
+    state.open && !landing ? (
+      <View style={styles.overlay} onLayout={measureBar}>
+        <PaneFind
+          ref={widget}
+          query={state.query}
+          status={status}
+          canNavigate={state.phase === "ready" && state.count > 0}
+          onQueryChange={model.setQuery}
+          onNext={model.next}
+          onPrevious={model.previous}
+          onClose={close}
+        />
+        {state.failure && (
+          <View style={styles.error}>
+            <Text style={styles.errorText}>{t(FAILURE_TEXT[state.failure])}</Text>
+            <Button size="sm" variant="ghost" onPress={model.retry}>
+              {t("paneFind.retry")}
+            </Button>
+          </View>
+        )}
+      </View>
+    ) : null;
   return {
     canOpen: active && isInteractive,
     open,
     selectedItemId: state.selectedItemId,
-    coverHeight,
+    coverHeight: landing ? 16 : widgetHeight,
     bar,
   };
 }

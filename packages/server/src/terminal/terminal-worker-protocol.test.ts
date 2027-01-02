@@ -39,3 +39,8 @@ it("drains v8 (0.23.x) and v9 workers under v10 neutral framing and cuts <= v7",
   expect(classifyTerminalWorkerProtocol(10, 8)).toBe("newer");
   expect(classifyTerminalWorkerProtocol(10, 9)).toBe("newer");
 });
+
+it("drains v5 terminals while v6 supplies creation timestamps", () => {
+  expect(classifyTerminalWorkerProtocol(6, 6)).toBe("current");
+  expect(classifyTerminalWorkerProtocol(5, 6)).toBe("previous");
+});

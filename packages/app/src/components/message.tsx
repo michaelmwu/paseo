@@ -124,6 +124,7 @@ interface UserMessageProps {
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
   isPending?: boolean;
+  isHighlighted?: boolean;
   disableOuterSpacing?: boolean;
   /** Draws the whole prompt, past its preview height, without changing what the reader chose. */
   renderFullContent?: boolean;
@@ -281,6 +282,11 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     flexDirection: "row",
     justifyContent: "flex-end",
     ...(isWeb ? { userSelect: "text" as const } : {}),
+  },
+  highlightedBubble: {
+    outlineStyle: "solid",
+    outlineWidth: theme.borderWidth[2],
+    outlineColor: theme.colors.accent,
   },
   content: {
     alignItems: "flex-end",
@@ -447,6 +453,10 @@ function canRewindUserMessage(
   return hasRewindCapabilities(capabilities) && isRewindableMessage(messageId, hasContent);
 }
 
+function showUserMessageActions(pending: boolean, hasContent: boolean, visible: boolean) {
+  return !pending && hasContent && visible;
+}
+
 function UserMessageBody({
   itemId,
   sender,
@@ -463,6 +473,7 @@ function UserMessageBody({
   isFirstInGroup,
   isLastInGroup,
   isPending,
+  isHighlighted = false,
   disableOuterSpacing,
   renderFullContent,
   attachmentRoom,
@@ -487,7 +498,11 @@ function UserMessageBody({
   const hasText = message.trim().length > 0;
   const hasAttachments = attachmentRoom !== null;
   const hasContent = hasText || hasAttachments;
-  const showTrailingRow = !isPending && hasContent && (revealsWithoutHover || isHovered);
+  const showTrailingRow = showUserMessageActions(
+    isPending,
+    hasContent,
+    revealsWithoutHover || isHovered,
+  );
   const showRewind = canRewindUserMessage(capabilities, messageId, hasContent);
   const formattedTimestamp = useMemo(
     () => formatMessageTimestamp(new Date(timestamp)),
@@ -501,6 +516,10 @@ function UserMessageBody({
   const containerStyle = useMemo(
     () => getUserMessageContainerStyle(resolvedDisableOuterSpacing, isFirstInGroup, isLastInGroup),
     [resolvedDisableOuterSpacing, isFirstInGroup, isLastInGroup],
+  );
+  const bubbleStyle = useMemo(
+    () => [userMessageStylesheet.bubble, isHighlighted && userMessageStylesheet.highlightedBubble],
+    [isHighlighted],
   );
   const trailingRowStyle = useMemo(
     () => [
@@ -521,7 +540,7 @@ function UserMessageBody({
       >
         {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
         <MessageAuthor serverId={serverId} author={author} />
-        <View style={userMessageStylesheet.bubble}>
+        <View style={bubbleStyle} testID={isHighlighted ? "user-message-highlight" : undefined}>
           <MessagePreview
             itemId={itemId}
             text={message}
