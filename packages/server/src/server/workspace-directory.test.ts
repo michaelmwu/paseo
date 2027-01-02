@@ -1270,6 +1270,7 @@ test("Git observation targets exclude archived records without hydrating app des
       id: "observed",
       workspaceDirectory: "/workspace/observed",
       workspaceKind: "local_checkout",
+      projectRootPath: "/workspace/active",
       background: false,
       pinnedAt: null,
       createdAt: NOW,
