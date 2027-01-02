@@ -16,6 +16,12 @@ Linux x64, staged only. The daemon, CLI and web export share source `67352f8faf1
 - Retain #4525 and personal worker protocol 9 over tagged 8. The Minibox worker reported 9 at validation. This candidate drains v8 but cannot adopt v10 from a newer nightly. Do not switch from a running v10 worker expecting terminal continuity. #15375 is not in this tag. Keep #9334 named forwarding and #9321 learned routes.
 - No tagged equivalent for schedule search/reuse, #10346 CLI context, #13730 attention, #14548 read-only commands, personal fixtures, provider guards or Docker packaging. Preserve the plugin read RPCs, no extra MCP authority. Earlier holds and external plugin pins remain unchanged. No installation, plugin changes, service restart, deployment, native builds or live-provider runs.
 
+## Linux replacement helper
+
+When porting `scripts/replace-local-patched-daemon.sh`, keep the systemd runtime directory and the external owner socket check together. A daemon can serve Desktop while its owner socket is hidden in the service's private `/tmp`. Run the helper from an independent login during an approved maintenance window. Its `--check` mode only checks artifacts and listener settings.
+
+For a read-only check from a fresh SSH session, put `$HOME/.local/bin` on `PATH` so the CLI can find Node. Run `paseo daemon status --home "$HOME/.paseo"` and confirm the expected version, a reachable daemon and an owner socket under `/run/paseo-owner/paseo/`.
+
 ## Verification on Linux x64
 
 Locked npm ci (scripts disabled), reviewed postinstall, server/CLI and audio builds, Expo static web export and 24 MiB per-file size check passed. Workspace typecheck, lint and format check passed. CLI version 0.23.2 and --check --config-listen passed with config-managed loopback. All build and test jobs used paseo-resources.
