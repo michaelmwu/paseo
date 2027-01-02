@@ -618,6 +618,7 @@ async function applyRequestedSessionMode(
   params: Omit<SendPromptToAgentParams, "source" | "messageId">,
 ) {
   if (params.sessionMode) {
+    if (!params.sessionMode.trim()) throw new AgentModeUnavailableError("Mode ID cannot be empty");
     try {
       await params.agentManager.applyAgentConfig(params.agentId, { modeId: params.sessionMode });
     } catch (error) {
