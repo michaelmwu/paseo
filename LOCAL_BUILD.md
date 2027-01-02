@@ -18,6 +18,12 @@ Linux x64, staged only. The daemon, CLI and web export share source `8ac47f54837
 - #15826 c134c2899 and the Grok series add provider transformers, including ordinary steering. Keep guarded deferred steering exclusive to opted-in runtimes. Retain #11339 queue readiness, one-shot cleanup veto and #10958 question handling. #15846 c9819d026 changes ACP session search, not delivery. Keep #14432 pending steering without #11725. Grok/Cursor usage changes do not replace 508-dev #21 wrapper attestation or #11807 + NightMachinery #1 re-login.
 - #13346 845d563df and #15849 10d7a01d5 change terminal environment, #15850 8275f851c and #14206 14319ba48 change display. Keep #4525 leases and worker v10 compatibility. #15789 88a869bb3 adds reconnect tests, not #9321 learning or #9334 named forwarding. No replacement for personal Docker archive packaging or portable fixtures. Earlier exclusions still apply.
 
+## Linux replacement helper
+
+When porting `scripts/replace-local-patched-daemon.sh`, keep the systemd runtime directory and the external owner socket check together. A daemon can serve Desktop while its owner socket is hidden in the service's private `/tmp`. Run the helper from an independent login during an approved maintenance window. Its `--check` mode only checks artifacts and listener settings.
+
+For a read-only check from a fresh SSH session, put `$HOME/.local/bin` on `PATH` so the CLI can find Node. Run `paseo daemon status --home "$HOME/.paseo"` and confirm the expected version, a reachable daemon and an owner socket under `/run/paseo-owner/paseo/`.
+
 ## Verification on Linux x64
 
 Locked npm ci with scripts disabled, reviewed postinstall, dependency builds, daemon/CLI/audio builds, Expo web export and size gate passed. Workspace typecheck, lint and formatting passed after simplifying the ACP capability branches. CLI 0.23.4-nightly.20270101.2 and `--check --config-listen` passed with config-managed loopback. All build and test jobs ran through paseo-resources. No service changes, deployment, live-provider use, plugin activation or native packages.
