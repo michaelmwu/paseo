@@ -23,7 +23,10 @@ CREATE INDEX IF NOT EXISTS idx_message_receipts_prune
 
 export const messageReceiptsSchema: SchemaModule = {
   name: "message_receipts",
-  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }],
+  migrations: [
+    { up: (sql) => sql.exec(SCHEMA_V1) },
+    { up: (sql) => sql.exec("ALTER TABLE message_receipts ADD COLUMN failure TEXT") },
+  ],
 };
 
 /** Also the shape of the JSON file each receipt had before `paseo.db`. */
@@ -31,6 +34,12 @@ export const MessageReceiptSchema = z.object({
   fingerprint: z.string(),
   state: z.enum(["pending", "completed"]),
   agentId: z.string(),
+  failure: z
+    .object({
+      recovery: z.literal("choose_codex_permissions").optional(),
+      outcome: z.enum(["not_submitted", "rejected"]),
+    })
+    .optional(),
 });
 
 export type MessageReceipt = z.infer<typeof MessageReceiptSchema>;
@@ -52,13 +61,18 @@ export class MessageReceiptsTable {
 
   get(key: string): MessageReceipt | null {
     const row = this.database.read((sql) =>
-      sql.get(
-        "SELECT agent_id AS agentId, fingerprint, state FROM message_receipts " +
+      sql.get<{ agentId: string; fingerprint: string; state: string; failure: string | null }>(
+        "SELECT agent_id AS agentId, fingerprint, state, failure FROM message_receipts " +
           "WHERE receipt_key = ?",
         key,
       ),
     );
-    return row ? MessageReceiptSchema.parse(row) : null;
+    return row
+      ? MessageReceiptSchema.parse({
+          ...row,
+          failure: row.failure ? JSON.parse(row.failure) : undefined,
+        })
+      : null;
   }
 
   save(key: string, receipt: MessageReceipt): void {
@@ -67,7 +81,7 @@ export class MessageReceiptsTable {
         sql,
         { key, receipt, updatedAtMs: Date.now() },
         "ON CONFLICT (receipt_key) DO UPDATE SET agent_id = excluded.agent_id, " +
-          "fingerprint = excluded.fingerprint, state = excluded.state, " +
+          "fingerprint = excluded.fingerprint, state = excluded.state, failure = excluded.failure, " +
           "updated_at_ms = excluded.updated_at_ms",
       );
     });
@@ -114,12 +128,13 @@ export class MessageReceiptsTable {
 function insertReceipt(sql: WriteSql, row: ImportedReceipt, onConflict: string): void {
   const { key, receipt, updatedAtMs } = row;
   sql.run(
-    "INSERT INTO message_receipts (receipt_key, agent_id, fingerprint, state, updated_at_ms) " +
-      `VALUES (?, ?, ?, ?, ?) ${onConflict}`,
+    "INSERT INTO message_receipts (receipt_key, agent_id, fingerprint, state, updated_at_ms, failure) " +
+      `VALUES (?, ?, ?, ?, ?, ?) ${onConflict}`,
     key,
     receipt.agentId,
     receipt.fingerprint,
     receipt.state,
     updatedAtMs,
+    receipt.state === "pending" && receipt.failure ? JSON.stringify(receipt.failure) : null,
   );
 }

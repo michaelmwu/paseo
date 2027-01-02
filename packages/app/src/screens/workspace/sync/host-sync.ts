@@ -1,3 +1,4 @@
+import { useWorkspacePortForwardLifetime } from "@/desktop/workspace-port-forward";
 import { useEffect } from "react";
 import { prefetchProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useRunAfterWorkspaceSwitch } from "@/mobile-panels/switch-cover";
@@ -30,6 +31,8 @@ export function useScriptStatusDemand(
   { serverId, workspaceId }: WorkspaceRef,
   isFocused: boolean,
 ): void {
+  const descriptor = useWorkspace(serverId, workspaceId);
+  useWorkspacePortForwardLifetime(serverId, workspaceId, descriptor, isFocused);
   useEffect(() => {
     if (!isFocused) return;
     return getHostRuntimeStore().acquireScriptStatusDemand(serverId, workspaceId);

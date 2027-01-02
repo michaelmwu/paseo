@@ -968,7 +968,12 @@ describe("ReplicaCache", () => {
   it("round-trips explicit directory and timeline commits", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
-    commitDirectory(writer, SERVER_ID, directory());
+    const snapshot = directory();
+    snapshot.workspaces.set(
+      "workspace-1",
+      normalizeWorkspaceDescriptor({ ...workspacePayload(), isPaseoOwnedDirectory: true }),
+    );
+    commitDirectory(writer, SERVER_ID, snapshot);
     writer.commitTimeline(SERVER_ID, "agent-1", timeline());
     await writer.flush();
 
@@ -977,7 +982,10 @@ describe("ReplicaCache", () => {
     const restoredTimeline = await reader.readTimeline(SERVER_ID, "agent-1");
 
     expect(restoredDirectory.agents.get("agent-1")?.title).toBe("Cached agent");
-    expect(restoredDirectory.workspaces.get("workspace-1")?.name).toBe("main");
+    expect(restoredDirectory.workspaces.get("workspace-1")).toMatchObject({
+      name: "main",
+      isPaseoOwnedDirectory: true,
+    });
     expect(restoredDirectory.projects.get("project-1")?.projectDisplayName).toBe("Paseo");
     expect(restoredDirectory.checkpoint).toEqual({ agents: { generation: "g", afterSeq: 12 } });
     expect(restoredTimeline).toEqual(timeline());
@@ -2320,11 +2328,18 @@ it("restores agent metadata for plugins when the directory cache reopens", async
   const writer = createCache(storage);
   const baseline = directory();
   const metadata = { "plugin.waiting": { kind: "plan", at: "2026-07-18T08:02:00.000Z" } };
-  baseline.agents.set("agent-1", { ...agent(), metadata });
+  const latestTurnChanges = {
+    turnId: "finished",
+    before: "1".repeat(40),
+    after: "2".repeat(40),
+    checkoutRoot: "/tmp/fixture",
+  };
+  baseline.agents.set("agent-1", { ...agent(), metadata, latestTurnChanges });
   commitDirectory(writer, SERVER_ID, baseline);
   await writer.flush();
 
   const restored = await createCache(storage).readDirectory(SERVER_ID);
+  expect(restored.agents.get("agent-1")?.latestTurnChanges).toEqual(latestTurnChanges);
   expect(
     createPluginAgentSnapshot(restored.agents.get("agent-1")!, "workspace-1").metadata,
   ).toEqual(metadata);

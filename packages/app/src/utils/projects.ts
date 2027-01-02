@@ -3,6 +3,7 @@ import {
   type ProjectDescriptor,
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
+import type { LocalProjectLink } from "@/projects/local-project-links";
 import type { HostProjectListItem } from "@/projects/host-project-model";
 import {
   buildWorkspaceStructure,
@@ -61,6 +62,9 @@ export interface ProjectHost {
 }
 
 export interface BuildProjectsInput {
+  localProjectLinks?: Iterable<LocalProjectLink>;
+  hydratedProjectLinkServerIds?: Iterable<string>;
+  unhydratedProjectLinkServerIds?: Iterable<string>;
   hosts: ProjectHost[];
 }
 
@@ -128,13 +132,17 @@ interface ProjectGroup {
   hostsByServerId: Map<string, HostGroup>;
 }
 
-function buildHostProjectEntries(hosts: ProjectHost[]): HostProjectListItem[] {
+function buildHostProjectEntries(input: BuildProjectsInput): HostProjectListItem[] {
+  const localProjectLinks = Array.from(input.localProjectLinks ?? []);
   return buildWorkspaceStructure({
-    sessions: hosts.map((host) => ({
+    localProjectLinks,
+    hydratedProjectLinkServerIds: input.hydratedProjectLinkServerIds,
+    unhydratedProjectLinkServerIds: input.unhydratedProjectLinkServerIds,
+    sessions: input.hosts.map((host) => ({
       serverId: host.serverId,
       projects: host.projects,
-      // Workspace membership is attached below in descriptor order.
-      workspaces: [],
+      // Verify saved links against Git facts before attaching workspaces in descriptor order.
+      workspaces: localProjectLinks.length ? host.workspaces : [],
     })),
   }).projects;
 }
@@ -279,7 +287,7 @@ function addHostProjects(
 export function buildProjects(input: BuildProjectsInput): BuildProjectsResult {
   const groups = new Map<string, ProjectGroup>();
   const placementsByHost = new Map<string, HostProjectPlacement[]>();
-  for (const project of buildHostProjectEntries(input.hosts)) {
+  for (const project of buildHostProjectEntries(input)) {
     for (const placement of project.hosts) {
       let placements = placementsByHost.get(placement.serverId);
       if (!placements) {

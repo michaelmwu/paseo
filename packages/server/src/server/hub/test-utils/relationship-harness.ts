@@ -534,7 +534,7 @@ export class HubRelationshipHarness {
   private readonly providerPrompts: AgentPromptInput[] = [];
   private readonly operations = new Set<Promise<unknown>>();
   private readonly claimedCliSockets = new Set<WebSocket>();
-  private readonly promptsToFail = new Set<string>();
+  private readonly promptsToFail = new Map<string, Error>();
   private failNextSessionClose = false;
   private failNextModeChange = false;
   private observedEnrollments = 0;
@@ -561,8 +561,10 @@ export class HubRelationshipHarness {
         },
         onStartTurn: (prompt) => {
           const promptText = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
-          if (this.promptsToFail.delete(promptText)) {
-            throw new Error("Requested provider prompt startup failure");
+          const failure = this.promptsToFail.get(promptText);
+          if (failure) {
+            this.promptsToFail.delete(promptText);
+            throw failure;
           }
           this.providerPrompts.push(prompt);
         },
@@ -778,8 +780,11 @@ export class HubRelationshipHarness {
     this.remote.completeRevocation();
   }
 
-  failProviderPromptStart(prompt = "Create through the Hub"): void {
-    this.promptsToFail.add(prompt);
+  failProviderPromptStart(
+    prompt = "Create through the Hub",
+    error = new Error("Requested provider prompt startup failure"),
+  ): void {
+    this.promptsToFail.set(prompt, error);
   }
 
   failNextProviderModeChange(): void {

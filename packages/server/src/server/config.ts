@@ -1,3 +1,4 @@
+import { loadLoopPresenceConfig } from "./loop-presence.js";
 import { configurationEnvironment } from "./config-environment.js";
 import { DEFAULT_DAEMON_PORT } from "./daemon-config-layout.js";
 import { existsSync } from "node:fs";
@@ -735,6 +736,7 @@ export function resolveConfigFromPersisted(
   const voiceLlm = resolveVoiceLlmConfig(env, persisted);
   return {
     ...settings,
+    latestTurnChanges: persisted.agents?.latestTurnChanges ?? false,
     listen: listenConfig.listen,
     paseoHome,
     desktopManaged: env.PASEO_DESKTOP_MANAGED === "1",
@@ -747,6 +749,7 @@ export function resolveConfigFromPersisted(
     agentClients: {},
     deprecatedConfigWarnings: collectDeprecatedConfigWarnings(env, persisted),
     webUi: resolveWebUiConfig(paseoHome, env, cli, persisted),
+    loopPresence: loadLoopPresenceConfig(env, persisted.daemon?.loopPresence),
     auth: resolveAuthConfig(env, persisted),
     openai,
     speech,

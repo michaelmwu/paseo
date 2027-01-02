@@ -5,6 +5,10 @@ import { getForgePresentation } from "@/git/forge";
 
 export interface BranchPickerDetail {
   name: string;
+  /** Present only for details returned by the exact-ref lookup. */
+  refName?: string;
+  branchName?: string;
+  remoteName?: string;
   committerDate: number;
   hasLocal?: boolean;
   hasRemote?: boolean;
@@ -17,6 +21,8 @@ export type PickerItem =
       kind: "branch";
       name: string;
       refName: string;
+      branchName?: string;
+      remoteName?: string;
       accessibilityLabel: string;
       divergenceLabel?: string;
       committerDate?: number;
@@ -28,7 +34,7 @@ export type PickerItem =
 
 export type PickerCheckoutRequest = Pick<
   CreatePaseoWorktreeInput,
-  "action" | "refName" | "checkoutSource" | "githubPrNumber"
+  "action" | "refName" | "refMode" | "checkoutSource" | "githubPrNumber"
 >;
 
 /** What a new worktree does with the picked ref: start a new branch from it, or work on it. */
@@ -72,10 +78,34 @@ function divergenceAccessibility(ahead: number, behind: number, counterpart: str
   return `${commitCount(behind)} behind ${counterpart}`;
 }
 
+function exactBranchPickerItem({
+  detail,
+  refName,
+}: {
+  detail: BranchPickerDetail;
+  refName: string;
+}): PickerItem {
+  const remote = detail.remoteName ?? refQualifier(refName);
+  const name = `${detail.branchName ?? branchNameFromRef(refName)} (${remote})`;
+  return {
+    kind: "branch",
+    name,
+    refName,
+    ...(detail.branchName !== undefined ? { branchName: detail.branchName } : {}),
+    ...(detail.remoteName !== undefined ? { remoteName: detail.remoteName } : {}),
+    accessibilityLabel: `${name}, ${remote} branch`,
+    committerDate: detail.committerDate,
+  };
+}
+
 export function buildBranchPickerItems(details: readonly BranchPickerDetail[]): PickerItem[] {
   const items: PickerItem[] = [];
 
   for (const detail of details) {
+    if (detail.refName) {
+      items.push(exactBranchPickerItem({ detail, refName: detail.refName }));
+      continue;
+    }
     const hasKnownProvenance = detail.hasLocal !== undefined || detail.hasRemote !== undefined;
     if (!hasKnownProvenance) {
       items.push({
@@ -155,6 +185,19 @@ export function branchNameFromRef(refName: string): string {
   return refName;
 }
 
+/** The local branch a checkout would use, when its identity is known. */
+export function checkoutBranchName(item: Extract<PickerItem, { kind: "branch" }>): string | null {
+  if (item.branchName !== undefined) return item.branchName;
+  // COMPAT(branchSuggestionIdentity): added after v0.17.4; remove after 2027-11-25.
+  // Older hosts do not identify configured remotes. Never guess a non-origin holder.
+  if (
+    item.refName.startsWith(REMOTE_TRACKING_PREFIX) &&
+    !item.refName.startsWith(`${REMOTE_TRACKING_PREFIX}origin/`)
+  )
+    return null;
+  return branchNameFromRef(item.refName);
+}
+
 // Where a ref lives, for disambiguating two rows that would otherwise read the same.
 function refQualifier(refName: string): string | null {
   if (refName.startsWith("refs/heads/")) return "local";
@@ -214,10 +257,11 @@ export function pickerItemToCheckoutRequest(
   if (!item) return undefined;
   switch (item.kind) {
     case "branch":
-      // A checkout works on the local branch; both the origin row and the local row stand for it.
-      return action === "checkout"
-        ? { action, refName: branchNameFromRef(item.refName) }
-        : { action, refName: item.refName };
+      return {
+        action,
+        refName: item.refName,
+        ...(action === "checkout" ? { refMode: "exact" as const } : {}),
+      };
     case "github-pr": {
       const headRefName = item.item.headRefName?.trim();
       const forge = item.item.forge ?? "github";
@@ -256,7 +300,7 @@ export function startsNewBranch(request: PickerCheckoutRequest | undefined): boo
 
 /**
  * The rows of one ref list. Checking out works on the local branch, so the origin and local rows
- * of a branch are one choice there: one row per branch, named by the branch, keeping the selected
+ * of a branch are one choice there. Other remotes keep their distinct ref and label. Keep the selected
  * row's id so its checkmark stays.
  */
 export function refListOptions(input: {
@@ -273,6 +317,15 @@ export function refListOptions(input: {
   for (const option of ofKind) {
     const item = itemById.get(option.id);
     if (item?.kind !== "branch") continue;
+    if (
+      item.refName.startsWith(REMOTE_TRACKING_PREFIX) &&
+      (item.remoteName !== undefined
+        ? item.remoteName !== "origin"
+        : !item.refName.startsWith(`${REMOTE_TRACKING_PREFIX}origin/`))
+    ) {
+      rowByBranch.set(option.id, option);
+      continue;
+    }
     const branchName = branchNameFromRef(item.refName);
     if (rowByBranch.has(branchName) && option.id !== selectedOptionId) continue;
     rowByBranch.set(branchName, { ...option, label: branchName });

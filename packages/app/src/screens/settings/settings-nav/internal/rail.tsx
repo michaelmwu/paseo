@@ -1,3 +1,4 @@
+import { SettingsSearch, type SearchProps } from "./search";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Plus from "lucide-react-native/icons/plus";
 import Server from "lucide-react-native/icons/server";
@@ -70,6 +71,7 @@ export type RailSelection =
 
 interface SettingsRailProps {
   selection: RailSelection | null;
+  search?: SearchProps;
   onOpenAppPage: (page: SettingsSectionSlug) => void;
   onOpenHostPage: (serverId: string, page: HostSectionSlug) => void;
   /** Leaves for a page of a host the detail pane is not about. */
@@ -84,6 +86,7 @@ interface SettingsRailProps {
  * holding its pages. One host is open at a time.
  */
 export function SettingsRail({
+  search,
   selection,
   onOpenAppPage,
   onOpenHostPage,
@@ -136,55 +139,60 @@ export function SettingsRail({
           {...scroll}
         >
           <RowsAtInterfaceSize onRescale={rescale}>
-            <SidebarSectionLabel title={t("settings.groups.app")} />
-            <SidebarSectionBody first="headerRow" last="headerRow">
-              {appPages.map((page) => {
-                const selected = selection?.serverId === null && selection.page === page.id;
-                return (
-                  <AppPageRow
-                    key={page.id}
-                    page={page}
-                    onOpen={onOpenAppPage}
-                    selected={selected}
-                    frame="rail"
-                    ref={selected ? revealRow : undefined}
+            {search ? <SettingsSearch frame="rail" search={search} /> : null}
+            {!search?.query.trim() ? (
+              <>
+                <SidebarSectionLabel title={t("settings.groups.app")} />
+                <SidebarSectionBody first="headerRow" last="headerRow">
+                  {appPages.map((page) => {
+                    const selected = selection?.serverId === null && selection.page === page.id;
+                    return (
+                      <AppPageRow
+                        key={page.id}
+                        page={page}
+                        onOpen={onOpenAppPage}
+                        selected={selected}
+                        frame="rail"
+                        ref={selected ? revealRow : undefined}
+                      />
+                    );
+                  })}
+                </SidebarSectionBody>
+                {hosts.map((host) => (
+                  <RailHostSection
+                    key={host.serverId}
+                    host={host}
+                    isOpen={railHost.openServerId === host.serverId}
+                    selectedPage={selection?.serverId === host.serverId ? selection.page : null}
+                    onOpen={openHost}
+                    onClose={railHost.close}
+                    onOpenPage={onOpenHostPage}
+                    selectedRowRef={revealRow}
                   />
-                );
-              })}
-            </SidebarSectionBody>
-            {hosts.map((host) => (
-              <RailHostSection
-                key={host.serverId}
-                host={host}
-                isOpen={railHost.openServerId === host.serverId}
-                selectedPage={selection?.serverId === host.serverId ? selection.page : null}
-                onOpen={openHost}
-                onClose={railHost.close}
-                onOpenPage={onOpenHostPage}
-                selectedRowRef={revealRow}
-              />
-            ))}
-            <SidebarSectionAction
-              title={t("settings.addHost")}
-              icon={Plus}
-              onPress={onAddHost}
-              testID="settings-add-host"
-            />
-            {enableBuiltInDaemon.visible ? (
-              <SidebarSectionAction
-                title={t("settings.enableBuiltInDaemon")}
-                icon={Server}
-                onPress={enableBuiltInDaemon.onPress}
-                testID="settings-enable-built-in-daemon"
-              />
+                ))}
+                <SidebarSectionAction
+                  title={t("settings.addHost")}
+                  icon={Plus}
+                  onPress={onAddHost}
+                  testID="settings-add-host"
+                />
+                {enableBuiltInDaemon.visible ? (
+                  <SidebarSectionAction
+                    title={t("settings.enableBuiltInDaemon")}
+                    icon={Server}
+                    onPress={enableBuiltInDaemon.onPress}
+                    testID="settings-enable-built-in-daemon"
+                  />
+                ) : null}
+                <SidebarSectionAction
+                  title={t(PLUGINS_SHORTCUT.labelKey)}
+                  icon={PLUGINS_SHORTCUT.icon}
+                  trailingIcon={PLUGINS_SHORTCUT.trailingIcon}
+                  onPress={onOpenPlugins}
+                  testID={PLUGINS_SHORTCUT.testID}
+                />
+              </>
             ) : null}
-            <SidebarSectionAction
-              title={t(PLUGINS_SHORTCUT.labelKey)}
-              icon={PLUGINS_SHORTCUT.icon}
-              trailingIcon={PLUGINS_SHORTCUT.trailingIcon}
-              onPress={onOpenPlugins}
-              testID={PLUGINS_SHORTCUT.testID}
-            />
           </RowsAtInterfaceSize>
         </ScrollView>
       </View>

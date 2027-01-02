@@ -249,18 +249,27 @@ test("a directory workspace pushes its Git status as soon as git init runs in it
   await expectGitStatusPushAfterGitInit(client, workspace);
 }, 30_000);
 
-test("a workspace with no project pushes its Git status as soon as git init runs in it", async () => {
-  const daemon = await createTestPaseoDaemon();
-  cleanupDaemons.add(daemon);
-  const client = await connectStatusObserver(daemon);
+test.each([false, true])(
+  "a managed workspace pushes git init in its own folder (assigned=%s)",
+  async (assigned) => {
+    const daemon = await createTestPaseoDaemon();
+    cleanupDaemons.add(daemon);
+    const client = await connectStatusObserver(daemon);
 
-  const created = await client.createWorkspace({
-    source: { kind: "managed_directory" },
-    title: "Parser spike",
-  });
-  const workspace = created.workspace!;
-  expect(workspace.projectId).toBeNull();
-  expect(workspace.workspaceKind).toBe("directory");
+    const created = await client.createWorkspace({
+      source: { kind: "managed_directory" },
+      title: "Parser spike",
+    });
+    const workspace = created.workspace!;
+    expect(workspace.projectId).toBeNull();
+    expect(workspace.workspaceKind).toBe("directory");
 
-  await expectGitStatusPushAfterGitInit(client, workspace);
-}, 30_000);
+    if (assigned) {
+      const target = await createTempDir("paseo-adopt-workspace-");
+      const project = await client.addProject(target);
+      await client.assignWorkspaceProject(workspace.id, project.project!.projectId);
+    }
+    await expectGitStatusPushAfterGitInit(client, workspace);
+  },
+  30_000,
+);

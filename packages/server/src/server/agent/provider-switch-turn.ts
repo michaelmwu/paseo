@@ -45,6 +45,7 @@ export async function switchProviderAndSend(
   }
   return sendPreparedPromptToAgent({
     ...send,
+    allowDeferredSteer: false,
     runOptions: { clientMessageId: messageId },
     beforeDispatch: async () => {
       if (alreadyOnTarget) await applySettings(agentManager, agentId, providerSwitch);

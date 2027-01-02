@@ -1,5 +1,7 @@
 import {
   useCallback,
+  useContext,
+  useSyncExternalStore,
   useLayoutEffect,
   useRef,
   type MutableRefObject,
@@ -9,6 +11,7 @@ import {
 import type { ViewStyle } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
 import { SidebarSurfaceProvider, useSidebarSurface } from "@/components/sidebar-surface";
+import { SidebarRowRevealContext } from "@/components/sidebar/sidebar-list-scroll";
 import { isNative as platformIsNative } from "@/constants/platform";
 import { usesTouchLongPressHold } from "@/constants/touch-timing";
 import { SortableList, type SortableListRenderItemInfo } from "@/dnd";
@@ -49,7 +52,10 @@ export function useSidebarDragPressGuard(isDragging: boolean): SidebarDragPressG
   return { didDragRef, onPressIn, consumeDidDrag };
 }
 
+const noopSubscribe = () => () => {};
+
 export interface SidebarDragSequenceProps<T> {
+  kind: "project" | "workspace";
   items: readonly T[];
   keyExtractor: (item: T) => string;
   renderItem: (info: SortableListRenderItemInfo<T>) => ReactElement;
@@ -68,6 +74,7 @@ export interface SidebarDragSequenceProps<T> {
  * the root `<DragOverlayHost>` preview.
  */
 export function SidebarDragSequence<T>({
+  kind,
   items,
   keyExtractor,
   renderItem,
@@ -77,6 +84,20 @@ export function SidebarDragSequence<T>({
   containerStyle,
   parentGestureRef,
 }: SidebarDragSequenceProps<T>) {
+  const revealStore = useContext(SidebarRowRevealContext);
+  const readRevealKey = useCallback(() => {
+    const request = revealStore?.getState().request;
+    if (!request || !platformIsNative) return null;
+    if (kind === "project") return request.projectKey ?? null;
+    return request.key.startsWith("workspace:") ? request.key.slice("workspace:".length) : null;
+  }, [kind, revealStore]);
+  const revealKey = useSyncExternalStore(
+    platformIsNative && revealStore ? revealStore.subscribe : noopSubscribe,
+    readRevealKey,
+    readRevealKey,
+  );
+  const revealIndex =
+    revealKey === null ? -1 : items.findIndex((item) => keyExtractor(item) === revealKey);
   const bridgeModel = useSidebarModelPortalBridge();
   const sidebarSurface = useSidebarSurface();
   const switchCommand = useSidebarWorkspaceSwitch();
@@ -118,7 +139,7 @@ export function SidebarDragSequence<T>({
       disabled={disabled}
       simultaneousGestureRef={parentGestureRef}
       retainedGestureHost
-      virtualized={platformIsNative}
+      virtualized={platformIsNative && revealIndex < 0}
       style={containerStyle}
     />
   );

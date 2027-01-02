@@ -74,13 +74,15 @@ export async function resolveAgentPrompt(input: {
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentAttachment[];
   logger?: Logger;
+  /** Compute the original prompt for a receipt read without creating any upload. */
+  receiptOnly?: boolean;
 }): Promise<ResolvedAgentPrompt> {
   const inlineImages = input.images ?? [];
   if (inlineImages.length > 0 && !input.paseoHome) {
     throw new Error("paseoHome is required to save inline images.");
   }
   const savedInlineImages = await Promise.all(
-    inlineImages.map((image) =>
+    (input.receiptOnly ? [] : inlineImages).map((image) =>
       writeUploadedImage({ paseoHome: input.paseoHome as string, ...image }),
     ),
   );
@@ -97,6 +99,15 @@ export async function resolveAgentPrompt(input: {
   }
 
   const uploadedPayloads: Array<{ data: string; mimeType: string }> = [];
+  if (input.receiptOnly) {
+    for (const image of inlineImages) {
+      const bytes = Buffer.from(image.data, "base64");
+      uploadedPayloads.push({
+        data: bytes.toString("base64"),
+        mimeType: sniffRasterMimeType(bytes) ?? image.mimeType,
+      });
+    }
+  }
   if (uploadedImageAttachments.length > 0) {
     if (!input.paseoHome) {
       throw new Error("paseoHome is required to resolve uploaded image attachments.");

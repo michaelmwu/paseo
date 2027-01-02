@@ -56,6 +56,7 @@ interface TestPaseoDaemonOptions {
   voiceLlmProviderExplicit?: boolean;
   voiceLlmModel?: string | null;
   dictationFinalTimeoutMs?: number;
+  loopPresence?: PaseoDaemonConfig["loopPresence"];
   auth?: PaseoDaemonConfig["auth"];
   pushNotifications?: PushNotifications;
   webUi?: PaseoDaemonConfig["webUi"];
@@ -266,6 +267,7 @@ async function prepareTestDaemonConfig(
     relayPublicUseTls: options.relayPublicUseTls,
     relayRequireProtectedSecurity: options.relayRequireProtectedSecurity,
     appBaseUrl: "https://app.paseo.sh",
+    loopPresence: options.loopPresence,
     auth: options.auth,
     pushNotifications: options.pushNotifications,
     webUi: options.webUi,

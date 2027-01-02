@@ -1,3 +1,4 @@
+import type { WorkspaceLaunchContext, WorkspaceLaunchService } from "./workspace-launch-manager.js";
 import { createFixedRelayControl } from "./test-utils/relay-control.js";
 import { createTerminalManager } from "../terminal/terminal-manager.js";
 import {
@@ -369,6 +370,8 @@ interface SessionForTestBaseOptions {
   };
   workspaceRegistry?: { get: ReturnType<typeof vi.fn> };
   projectRegistry?: Partial<SessionOptions["projectRegistry"]>;
+  changeRequestWatches?: SessionOptions["changeRequestWatches"];
+  workspaceLaunchManager?: SessionOptions["workspaceLaunchManager"];
   terminalManager?: SessionOptions["terminalManager"];
   scriptRuntimeStore?: SessionOptions["scriptRuntimeStore"];
   getDaemonTcpPort?: () => number | null;
@@ -542,8 +545,13 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     scheduleService: asScheduleService(),
     liveHeartbeats: asLiveHeartbeats(),
     checkoutDiffManager: asCheckoutDiffManager(checkoutDiffManager),
+    changeRequestWatches: options.changeRequestWatches,
     github: asGitHubService(github),
-    workspaceGitService: asWorkspaceGitService(workspaceGitService),
+    workspaceLaunchManager: options.workspaceLaunchManager,
+    workspaceGitService: asWorkspaceGitService({
+      peekSnapshot: () => null,
+      ...workspaceGitService,
+    }),
     daemonConfigStore: asDaemonConfigStore({
       readServicePorts: async () => undefined,
       get: vi.fn(() => ({
@@ -5546,6 +5554,171 @@ describe("session workspace script handling", () => {
   });
 });
 
+describe("session workspace launch handling", () => {
+  test("blocks fork workspace launches until setup clears the automation block", async () => {
+    const messages: unknown[] = [];
+    const workspaceId = "fork-workspace";
+    const untrustedSource = {
+      kind: "change_request",
+      forge: "github",
+      number: 42,
+      headRepository: "contributor/project",
+    } as const;
+    const project = createPersistedProjectRecord({
+      projectId: "project-1",
+      rootPath: "/tmp/project",
+      kind: "git",
+      displayName: "project",
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    });
+    const trustedWorkspace = createPersistedWorkspaceRecord({
+      workspaceId,
+      projectId: project.projectId,
+      cwd: "/tmp/fork-workspace",
+      kind: "worktree",
+      displayName: "fork",
+      branch: "fork",
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    });
+    let workspace: typeof trustedWorkspace = { ...trustedWorkspace, untrustedSource };
+    const getWorkspace = vi.fn(async () => workspace);
+    const launch = {
+      launchName: "dev",
+      lifecycle: "running" as const,
+      active: true,
+      portBase: 41000,
+      portEnd: 41099,
+      portCount: 100,
+      composeProjectName: "paseo-test",
+      endpoints: [],
+      exitCode: null,
+      terminalId: "launch-terminal",
+    };
+    const starts: Array<{ context: WorkspaceLaunchContext; launchName: string }> = [];
+    const workspaceLaunchManager: WorkspaceLaunchService = {
+      buildSnapshot: async () => [],
+      async start(context, launchName) {
+        starts.push({ context, launchName });
+        return launch;
+      },
+      async stop() {
+        return launch;
+      },
+      runWorkspaceOperation: (_workspaceId, operation) => operation(),
+      async disposeWorkspace() {},
+    };
+    const session = createSessionForTest({
+      messages,
+      workspaceRegistry: { get: getWorkspace },
+      projectRegistry: { get: vi.fn(async () => project) },
+      workspaceLaunchManager,
+    });
+    const context = {
+      workspaceId,
+      workspaceDirectory: "/tmp/fork-workspace",
+      projectConfigDirectory: "/tmp/project",
+      projectSlug: "project-a33e35d3",
+      branchName: "fork",
+    };
+    const request = {
+      type: "workspace.launch.start.request" as const,
+      requestId: "start-launch",
+      workspaceId,
+      launchName: "dev",
+    };
+
+    await session.handleMessage(request);
+    expect(starts).toEqual([]);
+    expect(messages).toContainEqual({
+      type: "workspace.launch.start.response",
+      payload: {
+        requestId: "start-launch",
+        workspaceId,
+        launchName: "dev",
+        launch: null,
+        error: "Scripts are blocked for PR #42 from contributor/project. Run setup to allow them.",
+      },
+    });
+
+    workspace = trustedWorkspace;
+    await session.handleMessage(request);
+    expect(starts).toEqual([{ context, launchName: "dev" }]);
+    expect(messages.at(-1)).toEqual({
+      type: "workspace.launch.start.response",
+      payload: { requestId: "start-launch", workspaceId, launchName: "dev", launch, error: null },
+    });
+  });
+
+  test("rejects archived workspaces before starting a launch", async () => {
+    const messages: SessionOutboundMessage[] = [];
+    const projectRegistry = { get: vi.fn() };
+    const launch = {
+      launchName: "dev",
+      lifecycle: "running" as const,
+      active: true,
+      portBase: 41000,
+      portEnd: 41099,
+      portCount: 100,
+      composeProjectName: "paseo-test",
+      endpoints: [],
+      exitCode: null,
+      terminalId: "launch-terminal",
+    };
+    const start = vi.fn(async () => launch);
+    const workspaceLaunchManager: WorkspaceLaunchService = {
+      buildSnapshot: async () => [],
+      start,
+      async stop() {
+        return launch;
+      },
+      runWorkspaceOperation: (_workspaceId, operation) => operation(),
+      async disposeWorkspace() {},
+    };
+    const session = createSessionForTest({
+      messages,
+      workspaceRegistry: {
+        get: vi.fn().mockResolvedValue(
+          createPersistedWorkspaceRecord({
+            workspaceId: "archived-workspace",
+            projectId: "project-1",
+            cwd: "/tmp/archived-workspace",
+            kind: "worktree",
+            displayName: "archived-workspace",
+            branch: "archived-workspace",
+            createdAt: "2026-09-01T00:00:00.000Z",
+            updatedAt: "2026-09-01T00:00:00.000Z",
+            archivedAt: "2026-09-01T00:00:00.000Z",
+          }),
+        ),
+      },
+      projectRegistry,
+      workspaceLaunchManager,
+    });
+
+    await session.handleMessage({
+      type: "workspace.launch.start.request",
+      requestId: "start-archived-launch",
+      workspaceId: "archived-workspace",
+      launchName: "dev",
+    });
+
+    expect(start).not.toHaveBeenCalled();
+    expect(projectRegistry.get).not.toHaveBeenCalled();
+    expect(messages).toContainEqual({
+      type: "workspace.launch.start.response",
+      payload: {
+        requestId: "start-archived-launch",
+        workspaceId: "archived-workspace",
+        launchName: "dev",
+        launch: null,
+        error: "Workspace not found: archived-workspace",
+      },
+    });
+  });
+});
+
 describe("session pull request timeline handling", () => {
   test("routes GitHub search requests through ForgeService", async () => {
     const messages: unknown[] = [];
@@ -8723,6 +8896,41 @@ describe("session agent_update and agent_stream ordering", () => {
     };
   }
 
+  test("Codex permission retries require a direct message with a failed recovery receipt", async () => {
+    const attempts: string[] = [];
+    const fixture = createModernAgentSteerFixture({
+      prefix: "paseo-profile-retry-",
+      dispatch: async () => {
+        attempts.push("dispatch");
+        return "steered";
+      },
+    });
+    try {
+      for (const fields of [
+        { messageId: undefined },
+        { messageId: "m-source", sourceAgentId: "sender-1" },
+        { messageId: "m-queue", activeTurnBehavior: "queue" as const },
+        { messageId: "m-unrecorded" },
+      ]) {
+        fixture.messages.length = 0;
+        await fixture.session.handleMessage({
+          type: "send_agent_message_request",
+          agentId: "agent-1",
+          text: "Synthetic retry",
+          requestId: "check-" + (fields.messageId ?? "empty"),
+          codexResumeProfile: ":workspace",
+          ...fields,
+        });
+        expect(findByType(fixture.messages, "send_agent_message_response")).toMatchObject({
+          payload: { accepted: false },
+        });
+      }
+      expect(attempts).toEqual([]);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   test("agent-originated send_agent_message defaults omitted activeTurnBehavior to steer for modern clients and keeps explicit queue", async () => {
     const dispatched: Array<{ activeTurnBehavior: string; idleOnly: boolean }> = [];
     const fixture = createModernAgentSteerFixture({
@@ -9802,4 +10010,69 @@ describe("session snapshot lastSettledTurnId round-trip", () => {
       await session.cleanup();
     }
   });
+});
+
+test("starts a change request watch only for an eligible agent with automation permission", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const active = createStoredAgentRecord({ id: "active", cwd: "/tmp/repo" });
+  const archived = createStoredAgentRecord({
+    id: "archived",
+    cwd: "/tmp/repo",
+    archivedAt: "2026-11-25T00:00:00Z",
+  });
+  const subscribe = vi.fn<NonNullable<SessionOptions["changeRequestWatches"]>["subscribe"]>();
+  subscribe.mockResolvedValue({
+    url: "https://github.com/acme/repo/pull/42",
+    state: "open",
+    headSha: "head",
+    checksState: "neutral",
+    checks: [],
+    reviewDecision: null,
+    subscribed: true,
+    stale: false,
+  });
+  const session = createSessionForTest({
+    messages,
+    permissions: ["workspace.read", "automation.manage"],
+    changeRequestWatches: { subscribe },
+    agentManager: { getAgent: () => undefined },
+    agentStorage: {
+      get: async (id: string) => [active, archived].find((agent) => agent.id === id),
+    },
+  });
+  const request = {
+    type: "agent.change_request.subscribe.request",
+    agentId: active.id,
+    url: "https://github.com/acme/repo/pull/42",
+    requestId: "read-only",
+  } as const;
+  await session.handleMessage(request);
+  expect(findByType(messages, "rpc_error")?.payload.code).toBe("access_denied");
+  session.setPermissions(["workspace.read", "workspace.write"]);
+  await session.handleMessage({ ...request, requestId: "no-automation" });
+  session.setPermissions(["workspace.read", "workspace.write", "automation.manage"]);
+  await session.handleMessage({ ...request, agentId: archived.id, requestId: "archived" });
+  await session.handleMessage({ ...request, agentId: "missing", requestId: "missing" });
+  expect(subscribe).not.toHaveBeenCalled();
+  await session.handleMessage({ ...request, requestId: "allowed" });
+  expect(subscribe).toHaveBeenCalledExactlyOnceWith(active.id, request.url);
+  expect(
+    messages
+      .filter((message) => message.type === "agent.change_request.subscribe.response")
+      .map(({ payload }) => payload),
+  ).toEqual([
+    {
+      requestId: "no-automation",
+      subscribed: false,
+      error: expect.stringContaining("Automation management permission"),
+    },
+    {
+      requestId: "archived",
+      subscribed: false,
+      error: expect.stringContaining("Agent is archived"),
+    },
+    { requestId: "missing", subscribed: false, error: expect.stringContaining("Unknown agent") },
+    { requestId: "allowed", subscribed: true, error: null },
+  ]);
+  await session.cleanup();
 });
