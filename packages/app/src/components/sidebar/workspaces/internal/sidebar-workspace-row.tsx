@@ -11,6 +11,7 @@ import {
   useSidebarSurfaceStyles,
 } from "@/components/sidebar-surface";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { useSidebarRevealRow } from "@/components/sidebar/sidebar-list-scroll";
 import {
   SidebarWorkspaceContextMenu,
   SidebarWorkspaceMenu,
@@ -183,14 +184,18 @@ function SidebarWorkspaceRowBound({
     });
   const handleMarkAsRead = useCallback(() => {
     void clearAttention().catch((error) => {
-      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as read");
+      toast.error(
+        error instanceof Error ? error.message : t("sidebar.workspace.toasts.markAsReadFailed"),
+      );
     });
-  }, [clearAttention, toast]);
+  }, [clearAttention, t, toast]);
   const handleMarkAsUnread = useCallback(() => {
     void markUnread().catch((error) => {
-      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as unread");
+      toast.error(
+        error instanceof Error ? error.message : t("sidebar.workspace.toasts.markAsUnreadFailed"),
+      );
     });
-  }, [markUnread, toast]);
+  }, [markUnread, t, toast]);
 
   return (
     <>
@@ -323,6 +328,7 @@ function SidebarWorkspaceRowInner({
     [isSelectionMode, isBulkSelected, selected],
   );
   const dropdownOpenInFileManagerPath = workspace.workspaceDirectory ?? workspace.projectRootPath;
+  const revealRow = useSidebarRevealRow(`workspace:${workspace.workspaceKey}`);
 
   return (
     <SidebarWorkspaceRowFrame
@@ -373,7 +379,7 @@ function SidebarWorkspaceRowInner({
           isHovered,
         });
         const rowNode = (
-          <View style={styles.workspaceRowContainer} {...hoverHandlers}>
+          <View {...revealRow} style={styles.workspaceRowContainer} {...hoverHandlers}>
             <SidebarWorkspaceContextMenu
               contextMenuOpen={contextMenuOpen}
               onContextMenuOpenChange={onContextMenuOpenChange}
@@ -395,7 +401,7 @@ function SidebarWorkspaceRowInner({
               archiveShortcutKeys={effectiveArchiveShortcutKeys}
               isPinned={isPinned}
               onTogglePin={onTogglePin}
-              openInFileManagerPath={workspace.workspaceDirectory}
+              openInFileManagerPath={dropdownOpenInFileManagerPath}
               disabled={isArchiving}
               enabled={!isEditingTitle && !isSelectionMode}
               aria-selected={isSelectionMode ? undefined : selected}
@@ -543,6 +549,7 @@ function SidebarWorkspaceActionSlot({
             workspaceKey={workspace.workspaceKey}
             serverId={workspace.serverId}
             workspaceId={workspace.workspaceId}
+            projectless={workspace.projectViewKey === null && workspace.archivingAt === null}
             workspaceLabels={workspace.labels}
             onCopyPath={onCopyPath}
             onCopyBranchName={onCopyBranchName}

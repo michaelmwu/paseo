@@ -15,6 +15,7 @@ type RowIcon = ComponentType<{ size?: number; color?: string }>;
 
 export interface ResultRow {
   id: string;
+  section?: string;
   title: string;
   subtitle: string | null;
   icon: RowIcon;
@@ -34,6 +35,7 @@ interface ResultListProps {
   notice: ResultListNotice | null;
   onSelect: (index: number) => void;
   disabled?: boolean;
+  selectOnFocus?: boolean;
   testID: string;
 }
 
@@ -64,6 +66,7 @@ function ResultRowView({
   index,
   active,
   disabled,
+  selectOnFocus,
   activeItemRef,
   onActiveLayout,
   onSelect,
@@ -72,14 +75,20 @@ function ResultRowView({
   index: number;
   active: boolean;
   disabled: boolean;
+  selectOnFocus: boolean;
   activeItemRef: RefObject<View | null>;
   onActiveLayout: () => void;
   onSelect: (index: number) => void;
 }) {
   const handlePress = useCallback(() => onSelect(index), [index, onSelect]);
   const style = useMemo(
-    () => [styles.row, index > 0 && settingsStyles.rowBorder, active && styles.rowActive],
-    [active, index],
+    () => [
+      styles.row,
+      row.section ? styles.sectionRow : styles.unsectionedRow,
+      index > 0 && settingsStyles.rowBorder,
+      active && styles.rowActive,
+    ],
+    [active, index, row.section],
   );
   const accessibilityState = useMemo(() => ({ selected: active, disabled }), [active, disabled]);
   return (
@@ -91,7 +100,7 @@ function ResultRowView({
       disabled={disabled}
       onPress={handlePress}
       // Tabbing to a row picks it, so Enter commits the row that has focus.
-      onFocus={handlePress}
+      onFocus={selectOnFocus ? handlePress : undefined}
       style={style}
       highlightStyle={styles.rowActive}
       testID={row.testID}
@@ -125,6 +134,7 @@ export function ResultList({
   notice,
   onSelect,
   disabled = false,
+  selectOnFocus = true,
   testID,
 }: ResultListProps) {
   const scrollRef = useRef<NativeScrollView>(null);
@@ -159,16 +169,23 @@ export function ResultList({
           >
             <View ref={contentRef} collapsable={false}>
               {rows.map((row, index) => (
-                <ResultRowView
-                  key={row.id}
-                  row={row}
-                  index={index}
-                  active={index === activeIndex}
-                  disabled={disabled}
-                  activeItemRef={activeItemRef}
-                  onActiveLayout={onItemLayout}
-                  onSelect={onSelect}
-                />
+                <View key={row.id}>
+                  {row.section && row.section !== rows[index - 1]?.section ? (
+                    <Text accessibilityRole="header" style={styles.section}>
+                      {row.section}
+                    </Text>
+                  ) : null}
+                  <ResultRowView
+                    row={row}
+                    index={index}
+                    active={index === activeIndex}
+                    disabled={disabled}
+                    selectOnFocus={selectOnFocus}
+                    activeItemRef={activeItemRef}
+                    onActiveLayout={onItemLayout}
+                    onSelect={onSelect}
+                  />
+                </View>
               ))}
             </View>
           </ScrollView>
@@ -179,6 +196,13 @@ export function ResultList({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  section: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    paddingHorizontal: theme.spacing[4],
+    lineHeight: SUBTITLE_LINE_HEIGHT,
+    paddingVertical: theme.spacing[0.5],
+  },
   frame: {
     flex: 1,
     minHeight: 0,
@@ -188,19 +212,24 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minHeight: 0,
   },
-  // Every row is as tall as a two-line row, so rows without a subtitle do not break the rhythm.
   row: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: theme.spacing[3] * 2 + TITLE_LINE_HEIGHT + SUBTITLE_LINE_HEIGHT,
     paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[3],
     justifyContent: "flex-start",
     outlineOffset: -2,
     gap: theme.spacing[3],
   },
   rowActive: {
     backgroundColor: theme.colors.surface2,
+  },
+  unsectionedRow: {
+    minHeight: TITLE_LINE_HEIGHT + SUBTITLE_LINE_HEIGHT + theme.spacing[3] * 2,
+    paddingVertical: theme.spacing[3],
+  },
+  sectionRow: {
+    minHeight: 44,
+    paddingVertical: theme.spacing[1],
   },
   iconSlot: {
     width: 16,
