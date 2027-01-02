@@ -1834,6 +1834,7 @@ test("disabled recovery closes stale active records without resuming sessions", 
   });
   let sessionsCreated = 0;
   let sessionsResumed = 0;
+  const recoveryStartedAt = Date.now();
   const handle = await createTestPaseoDaemon({
     paseoHomeRoot: root,
     resumeOnStartup: false,
@@ -1848,18 +1849,31 @@ test("disabled recovery closes stale active records without resuming sessions", 
   });
   const client = new DaemonClient({ url: `ws://127.0.0.1:${handle.port}/ws` });
   try {
-    const expected = records.map((record) =>
-      record.lastStatus === "running" || record.lastStatus === "initializing"
-        ? { ...record, resumeOnStartup: false, lastStatus: "closed" as const }
-        : record,
-    );
-    const sortedExpected = expected.sort((a, b) => a.id.localeCompare(b.id));
-    expect(await handle.daemon.agentStorage.countAll()).toBe(sortedExpected.length);
-    expect(
-      Array.from(
-        (await handle.daemon.agentStorage.getMany(records.map((record) => record.id))).values(),
-      ).sort((a, b) => a.id.localeCompare(b.id)),
-    ).toEqual(sortedExpected);
+    const recoveryCompletedAt = Date.now();
+    expect(await handle.daemon.agentStorage.countAll()).toBe(records.length);
+    const stored = Array.from(
+      (await handle.daemon.agentStorage.getMany(records.map((record) => record.id))).values(),
+    ).sort((a, b) => a.id.localeCompare(b.id));
+    const storedById = new Map(stored.map((record) => [record.id, record]));
+    const expected = records.map((record) => {
+      if (record.lastStatus !== "running" && record.lastStatus !== "initializing") {
+        return record;
+      }
+      const repaired = storedById.get(record.id)!;
+      const { lifecycleChangedAt, updatedAt } = repaired;
+      expect(lifecycleChangedAt).toBeGreaterThanOrEqual(recoveryStartedAt);
+      expect(lifecycleChangedAt).toBeLessThanOrEqual(recoveryCompletedAt);
+      expect(Date.parse(updatedAt)).toBeGreaterThanOrEqual(recoveryStartedAt);
+      expect(Date.parse(updatedAt)).toBeLessThanOrEqual(recoveryCompletedAt);
+      return {
+        ...record,
+        resumeOnStartup: false,
+        lastStatus: "closed" as const,
+        lifecycleChangedAt,
+        updatedAt,
+      };
+    });
+    expect(stored).toEqual(expected.sort((a, b) => a.id.localeCompare(b.id)));
     // A fresh reader proves the repaired states were written, rather than projected only in memory.
     expect(
       (await readAllHomeAgentRecords(paseoHome)).sort((a, b) => a.id.localeCompare(b.id)),

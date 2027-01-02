@@ -30,6 +30,38 @@ import { createTestWorkspaceRegistry } from "./test-utils/workspace-registry.js"
 
 const NOW = "2026-03-01T12:00:00.000Z";
 
+test("projects launch state into workspace descriptors", () => {
+  const launches: NonNullable<WorkspaceDescriptorPayload["launches"]> = [
+    {
+      launchName: "dev",
+      lifecycle: "running",
+      active: true,
+      portBase: 43000,
+      portEnd: 43003,
+      portCount: 4,
+      composeProjectName: "paseo_test",
+      endpoints: [],
+      exitCode: null,
+      terminalId: "launch-terminal",
+    },
+  ];
+  const descriptor = projectWorkspaceDescriptorRecord({
+    workspace: createPersistedWorkspaceRecord({
+      workspaceId: "launch-workspace",
+      projectId: "project",
+      cwd: "/workspace",
+      kind: "directory",
+      displayName: "Workspace",
+      createdAt: NOW,
+      updatedAt: NOW,
+    }),
+    resolvedProjectRecord: null,
+    includeGitData: false,
+    launches,
+  });
+  expect(descriptor.launches).toEqual(launches);
+});
+
 function projectRegistry(projects: PersistedProjectRecord[], reads?: string[]) {
   return {
     list: async () => projects,
@@ -1189,7 +1221,7 @@ describe("WorkspaceDirectory empty projects", () => {
 test("Git observation targets exclude archived records without hydrating app descriptors", async () => {
   const workspace = (
     id: string,
-    projectId: string,
+    projectId: string | null,
     archivedAt: string | null = null,
   ): PersistedWorkspaceRecord => ({
     workspaceId: id,
@@ -1222,6 +1254,7 @@ test("Git observation targets exclude archived records without hydrating app des
       get: async () => null,
       listActive: async () => [
         workspace("observed", "active"),
+        workspace("standalone", null),
         workspace("hidden-project", "archived"),
       ],
     },
@@ -1238,6 +1271,17 @@ test("Git observation targets exclude archived records without hydrating app des
       id: "observed",
       workspaceDirectory: "/workspace/observed",
       workspaceKind: "local_checkout",
+      projectRootPath: "/workspace/active",
+      background: false,
+      pinnedAt: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    {
+      id: "standalone",
+      workspaceDirectory: "/workspace/standalone",
+      workspaceKind: "local_checkout",
+      projectRootPath: null,
       background: false,
       pinnedAt: null,
       createdAt: NOW,

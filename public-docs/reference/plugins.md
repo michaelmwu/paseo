@@ -2227,7 +2227,7 @@ The hook covers prompts sent through the daemon API, which the app, CLI, and SDK
 
 ### agent.turn.before
 
-A live turn starts. Receives `{ agent, turnId }`. History replay does not fire it.
+A live turn starts. Receives `{ agent, turnId }`. History replay does not fire it. When `captureOwner` is `"core"`, the daemon owns Git turn capture. A plugin can read the optional `latestTurnChanges` comparison from the refreshed agent snapshot after settlement. Both turn notifications carry the marker when core capture is enabled.
 
 ```ts
 server.addHook("agent.turn.before", async ({ agent, turnId }) => {
@@ -5535,6 +5535,46 @@ Inside an RPC or subscription handler, `context` carries `{ paseo, account, orig
 Use `context.paseo` for caller-triggered work. Reserve `server.paseo` on `PluginServerContext` for background timers, webhooks, or explicitly privileged work: it runs as the plugin's own `plugin:<id>` service account (`service: true`) with Owner permissions and never stamps human chat attribution.
 
 Backend code can use Node APIs and dependencies installed in the plugin directory. Follow the [SDK event contract](/docs/sdk/providers-and-events) for cleanup and timeline replacements.
+
+### Publish plugin commands for the CLI and integrations {#plugin-commands}
+
+Call `registerPluginCommands` once in your server entry. Give each command a versioned ID, a description, an effect and Zod object schemas. The SDK uses those schemas for discovery and for validating inputs and results. Only side-effect-free commands with `effect: "read"` are supported.
+
+```ts
+import {
+  definePluginCommand,
+  registerPluginCommands,
+  type PluginServerContext,
+} from "@getpaseo/plugin/server";
+import { z } from "zod";
+
+export default function contribute(server: PluginServerContext) {
+  const builds = ["main", "main", "next"];
+  const status = definePluginCommand({
+    id: "status.v1",
+    description: "Count builds by branch",
+    effect: "read",
+    input: z.strictObject({ branch: z.string() }),
+    output: z.strictObject({ count: z.number().int().nonnegative() }),
+    execute({ branch }) {
+      return { count: builds.filter((name) => name === branch).length };
+    },
+  });
+  registerPluginCommands(server, { commands: [status] });
+  return () => {};
+}
+```
+
+```bash
+paseo plugin commands builds --json
+echo '{"branch":"main"}' | paseo plugin run builds status.v1 --server-id SERVER_ID --stdin --json
+```
+
+Replace `SERVER_ID` with the returned `serverId`. Node integrations can use `listPluginCommands(client, pluginId)` and `runPluginCommand(client, {serverId, pluginId, id, effect: "read", input})` from `@getpaseo/client/node/lean`. Each run refreshes the catalog and returns `{serverId, pluginId, id, data}`.
+
+The registration’s `permissions` apply to both discovery and execution and default to `daemon.manage`. Use `context.paseo` from the handler’s second argument for caller-scoped access. Only run trusted plugins. Declaring a read cannot sandbox a handler. MCP adapters should allowlist hosts, plugins and command IDs and treat schemas and results as untrusted. Registration adds no tools to the external MCP server.
+
+Limit the catalog to 32 commands and 64 KiB, with descriptions up to 500 characters. Input and result data are limited to 16 KiB and 512 KiB respectively. Plugins implementing the existing `reads.describe.v1` and `reads.query.v1` convention already speak the read-only protocol. Register these handlers only once.
 
 ## Stream events from the daemon {#subscriptions}
 

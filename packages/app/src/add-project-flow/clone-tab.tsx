@@ -1,13 +1,17 @@
-import { useMemo } from "react";
-import { View } from "react-native";
+import { useCallback, useMemo } from "react";
+import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { useHostProjects } from "@/projects/host-projects";
+import { missingRemoteRepo } from "./missing-remote";
 import { GitHubIcon } from "@/components/icons/github-icon";
-import { FormTextInput } from "@/components/ui/form-field";
+import { Field, FormTextInput } from "@/components/ui/form-field";
 import { isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 import { ICON_SIZE } from "@/styles/theme";
 import type { AddProjectActions } from "./use-add-project-actions";
 import type { AddProjectFlowState, AddProjectHost, GithubRepositoryChoice } from "./model";
+import { getCloneFolderName } from "./model";
+import { validateNewFolderName } from "./options";
 import { LocationField } from "./location-field";
 import {
   buildManualGithubRepositoryChoices,
@@ -52,8 +56,13 @@ function cloneEmptyText(host: AddProjectHost, query: string): string {
 }
 
 export interface CloneTabView extends AddProjectTabView {
+  existingCheckout?: string;
   location: string;
   destination: string;
+  repository: GithubRepositoryChoice | null;
+  folderName: string;
+  nameError: string | null;
+  canChooseFolderName: boolean;
 }
 
 const CLONE_UNAVAILABLE = "Update the host to clone projects";
@@ -73,10 +82,39 @@ export function useCloneTab(input: {
     enabled: state.tab === "clone" && canClone && host?.canSearchGithubRepositories === true,
   });
 
-  const choices = useMemo(
-    () => (canClone ? buildCloneChoices(query, search.items) : []),
-    [canClone, query, search.items],
-  );
+  const hostIds = useMemo(() => state.hosts.map((item) => item.serverId), [state.hosts]);
+  const projects = useHostProjects(hostIds);
+  const choices = useMemo(() => {
+    if (!canClone || !host) return [];
+    const normalized = query.trim().toLowerCase();
+    const labels = new Map(state.hosts.map((item) => [item.serverId, item.label]));
+    const suggestions = new Map<string, GithubRepositoryChoice>();
+    for (const project of projects) {
+      const repo = missingRemoteRepo(project, projects, host.serverId);
+      if (!repo) continue;
+      const key = repo.toLowerCase();
+      if (!key.includes(normalized) && !`https://github.com/${key}.git`.includes(normalized))
+        continue;
+      const previous = suggestions.get(key);
+      const sourceHosts = new Set(previous?.sourceHosts);
+      for (const source of project.hosts) {
+        const label = labels.get(source.serverId);
+        if (label) sourceHosts.add(label);
+      }
+      suggestions.set(key, {
+        id: `remote:${key}`,
+        nameWithOwner: repo,
+        cloneUrl: `https://github.com/${repo}.git`,
+        description: [...sourceHosts].join(", "),
+        sourceHosts: [...sourceHosts],
+        updatedAt: null,
+      });
+    }
+    const github = buildCloneChoices(query, search.items).filter(
+      (item) => !suggestions.has(item.nameWithOwner.toLowerCase()),
+    );
+    return [...suggestions.values(), ...github];
+  }, [canClone, host, projects, query, search.items, state.hosts]);
   const rows = useMemo<ResultRow[]>(
     () =>
       choices.map((repository) => ({
@@ -85,6 +123,7 @@ export function useCloneTab(input: {
           ? `${repository.nameWithOwner} via ${repository.cloneProtocol.toUpperCase()}`
           : repository.nameWithOwner,
         subtitle: repository.description,
+        section: repository.sourceHosts ? "From your other hosts" : "GitHub",
         icon: GitHubIcon,
         testID: `add-project-flow-repository-${repository.id}`,
       })),
@@ -93,13 +132,27 @@ export function useCloneTab(input: {
   // While the search for new text runs, the rows on screen answer the old text. None of them is
   // picked until the new answer arrives or the user picks one, unless it is the typed URL.
   const awaitingRows =
-    search.pending && state.clone.selectedId === null && !isTypedChoice(choices[0]);
+    search.pending &&
+    state.clone.selectedId === null &&
+    !isTypedChoice(choices[0]) &&
+    !choices[0]?.sourceHosts;
   const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.clone.selectedId);
   const repository = choices[activeIndex] ?? null;
   const location = state.clone.location ?? defaultLocation;
-  const destination = repository
-    ? joinDirectoryPath(location, checkoutName(repository.nameWithOwner))
-    : location;
+  const canChooseFolderName = host?.canChooseCloneFolderName === true;
+  let folderName = "";
+  if (repository)
+    folderName = canChooseFolderName
+      ? getCloneFolderName(state, repository)
+      : checkoutName(repository.nameWithOwner);
+  const nameError = repository ? validateNewFolderName(folderName) : null;
+  const destination =
+    repository && !nameError ? joinDirectoryPath(location, folderName.trim()) : location;
+
+  const existingCheckout =
+    state.submission.status === "failed" && state.submission.tab === "clone"
+      ? state.submission.existingCheckout
+      : undefined;
 
   return useMemo<CloneTabView>(() => {
     const unavailable = host && canClone ? null : CLONE_UNAVAILABLE;
@@ -108,23 +161,37 @@ export function useCloneTab(input: {
     else if (search.error) notice = { kind: "error", text: search.error };
     else if (search.pending) notice = { kind: "pending", text: "Searching..." };
     else notice = { kind: "empty", text: cloneEmptyText(host, query) };
+    const clone =
+      repository && !nameError
+        ? () =>
+            actions.clone(repository, location, canChooseFolderName ? folderName.trim() : undefined)
+        : null;
     return {
       rows,
       activeIndex,
       notice,
       unavailable,
+      existingCheckout,
       location,
       destination,
+      repository,
+      folderName,
+      nameError,
+      canChooseFolderName,
       primary: {
-        label: "Clone project",
-        submit: repository ? () => actions.clone(repository, location) : null,
+        label: existingCheckout ? "Use existing checkout" : "Clone project",
+        submit: existingCheckout ? () => actions.openFolder(existingCheckout) : clone,
       },
     };
   }, [
     actions,
     activeIndex,
     canClone,
+    canChooseFolderName,
+    folderName,
+    nameError,
     destination,
+    existingCheckout,
     host,
     location,
     query,
@@ -145,6 +212,8 @@ export function CloneTab({
   onQueryChange,
   onSelectRow,
   onLocationChange,
+  onFolderNameChange,
+  onBrowseLocation,
 }: {
   view: CloneTabView;
   query: string;
@@ -156,8 +225,16 @@ export function CloneTab({
   onQueryChange: (query: string) => void;
   onSelectRow: (index: number) => void;
   onLocationChange: (location: string) => void;
+  onFolderNameChange: (repository: GithubRepositoryChoice, name: string) => void;
+  onBrowseLocation?: () => void;
 }) {
   const editable = !disabled && !view.unavailable;
+  const changeFolderName = useCallback(
+    (name: string) => {
+      if (view.repository) onFolderNameChange(view.repository, name);
+    },
+    [onFolderNameChange, view.repository],
+  );
   return (
     <View style={styles.body}>
       <FormTextInput
@@ -182,12 +259,45 @@ export function CloneTab({
         disabled={disabled}
         testID={RESULTS_TEST_ID}
       />
+      {view.existingCheckout ? (
+        <Text style={styles.hint} testID="add-project-matching-checkout">
+          {view.existingCheckout} already contains this repository. Use its current branch and local
+          changes, or choose another folder.
+        </Text>
+      ) : null}
+      {!view.existingCheckout && view.repository?.sourceHosts ? (
+        <Text style={styles.hint}>
+          Clones a fresh checkout from GitHub. Local edits, unpushed commits, credentials and
+          sessions stay on their original hosts.
+        </Text>
+      ) : null}
+      {view.repository ? (
+        <Field
+          label="Folder name"
+          error={view.nameError}
+          hint={view.canChooseFolderName ? undefined : "Update the host to choose a folder name"}
+        >
+          <FormTextInput
+            key={`${hostId}:${view.repository.id}`}
+            initialValue={view.folderName}
+            onChangeText={changeFolderName}
+            onSubmitEditing={isWeb ? undefined : (view.primary.submit ?? undefined)}
+            accessibilityLabel="Folder name"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="go"
+            editable={editable && view.canChooseFolderName}
+            invalid={Boolean(view.nameError)}
+          />
+        </Field>
+      ) : null}
       <LocationField
         hostId={hostId}
         location={view.location}
         destination={view.destination}
         recommendedPaths={recommendedPaths}
         onChange={onLocationChange}
+        onBrowse={onBrowseLocation}
         disabled={!editable}
         testID="add-project-flow-location"
       />
@@ -196,6 +306,7 @@ export function CloneTab({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   body: {
     flex: 1,
     minHeight: 0,
