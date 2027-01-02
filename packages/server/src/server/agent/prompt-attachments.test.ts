@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import photon from "@silvia-odwyer/photon-node";
@@ -151,7 +160,7 @@ describe("resolveAgentPrompt uploaded images", () => {
     const imagePath = join(home, "uploads", "upload_1", "photo.png");
     await writeFile(imagePath, rawBytes);
 
-    const resolved = await resolveAgentPrompt({
+    const input = {
       paseoHome: home,
       text: "Two images",
       images: [{ data: rawBytes.toString("base64"), mimeType: "image/png" }],
@@ -166,8 +175,14 @@ describe("resolveAgentPrompt uploaded images", () => {
           role: "image",
         },
       ],
-    });
+    } satisfies Parameters<typeof resolveAgentPrompt>[0];
 
+    const before = await readdir(join(home, "uploads"));
+    const check = await resolveAgentPrompt({ ...input, receiptOnly: true });
+    expect(await readdir(join(home, "uploads"))).toEqual(before);
+    const resolved = await resolveAgentPrompt(input);
+    expect(check.prompt).toEqual(resolved.prompt);
+    expect(check.clientUploadedImages).toEqual(resolved.clientUploadedImages);
     expect(resolved.uploadedImages).toHaveLength(2);
     expect(resolved.clientUploadedImages.map((image) => image.id)).toEqual(["upload_1"]);
   });

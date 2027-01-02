@@ -1,3 +1,4 @@
+import { SettingsSearch, type SearchProps } from "./search";
 import Plus from "lucide-react-native/icons/plus";
 import Server from "lucide-react-native/icons/server";
 import { useCallback, useMemo, type ReactNode } from "react";
@@ -17,11 +18,13 @@ import { CONNECTION_PAGE, PLUGINS_SHORTCUT, useAppPages, useDaemonPages } from "
 
 /** The first Settings screen on a phone: this app's pages, the saved hosts, then Plugins. */
 export function SettingsRootList({
+  search,
   onOpenAppPage,
   onOpenHost,
   onOpenPlugins,
   onAddHost,
 }: {
+  search?: SearchProps;
   onOpenAppPage: (page: SettingsSectionSlug) => void;
   onOpenHost: (serverId: string) => void;
   onOpenPlugins: () => void;
@@ -33,42 +36,47 @@ export function SettingsRootList({
   const enableBuiltInDaemon = useEnableBuiltInDaemonOption();
   return (
     <TileLists testID="settings-sidebar" label={t("settings.title")}>
-      <TileGroup label={t("settings.groups.app")}>
-        {appPages.map((page) => (
-          <AppPageRow key={page.id} page={page} onOpen={onOpenAppPage} frame="tile" />
-        ))}
-      </TileGroup>
-      <TileGroup label={t("settings.sections.hosts")}>
-        {hosts.map((host) => (
-          <HostRow key={host.serverId} host={host} onOpen={onOpenHost} />
-        ))}
-        <NavRow
-          label={t("settings.addHost")}
-          icon={Plus}
-          onPress={onAddHost}
-          frame="tile"
-          testID="settings-add-host"
-        />
-        {enableBuiltInDaemon.visible ? (
-          <NavRow
-            label={t("settings.enableBuiltInDaemon")}
-            icon={Server}
-            onPress={enableBuiltInDaemon.onPress}
-            frame="tile"
-            testID="settings-enable-built-in-daemon"
-          />
-        ) : null}
-      </TileGroup>
-      <TileGroup>
-        <NavRow
-          label={t(PLUGINS_SHORTCUT.labelKey)}
-          icon={PLUGINS_SHORTCUT.icon}
-          trailingIcon={PLUGINS_SHORTCUT.trailingIcon}
-          onPress={onOpenPlugins}
-          frame="tile"
-          testID={PLUGINS_SHORTCUT.testID}
-        />
-      </TileGroup>
+      {search ? <SettingsSearch frame="tile" search={search} /> : null}
+      {!search?.query.trim() ? (
+        <>
+          <TileGroup label={t("settings.groups.app")}>
+            {appPages.map((page) => (
+              <AppPageRow key={page.id} page={page} onOpen={onOpenAppPage} frame="tile" />
+            ))}
+          </TileGroup>
+          <TileGroup label={t("settings.sections.hosts")}>
+            {hosts.map((host) => (
+              <HostRow key={host.serverId} host={host} onOpen={onOpenHost} />
+            ))}
+            <NavRow
+              label={t("settings.addHost")}
+              icon={Plus}
+              onPress={onAddHost}
+              frame="tile"
+              testID="settings-add-host"
+            />
+            {enableBuiltInDaemon.visible ? (
+              <NavRow
+                label={t("settings.enableBuiltInDaemon")}
+                icon={Server}
+                onPress={enableBuiltInDaemon.onPress}
+                frame="tile"
+                testID="settings-enable-built-in-daemon"
+              />
+            ) : null}
+          </TileGroup>
+          <TileGroup>
+            <NavRow
+              label={t(PLUGINS_SHORTCUT.labelKey)}
+              icon={PLUGINS_SHORTCUT.icon}
+              trailingIcon={PLUGINS_SHORTCUT.trailingIcon}
+              onPress={onOpenPlugins}
+              frame="tile"
+              testID={PLUGINS_SHORTCUT.testID}
+            />
+          </TileGroup>
+        </>
+      ) : null}
     </TileLists>
   );
 }

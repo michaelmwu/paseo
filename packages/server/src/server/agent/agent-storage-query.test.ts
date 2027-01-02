@@ -547,6 +547,7 @@ describe("AgentStorage bounded SQLite queries & SCHEMA_V3", () => {
     );
 
     const cases: Array<{ name: string; order: AgentRowOrder; expected: string[] }> = [
+      { name: "id ASC", order: { kind: "id" }, expected: ["a-02", "b-02", "c-04", "m-03", "z-01"] },
       {
         name: "updated_at DESC",
         order: { kind: "sort", specs: [{ key: "updated_at", direction: "desc" }] },

@@ -1,3 +1,4 @@
+import { MatchingHost, useSettingsMatches } from "./settings/settings-nav/internal/search";
 import { AppearanceText as Text } from "@/appearance/text";
 import { useAddHost } from "@/hosts/add-host";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1230,6 +1231,26 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
     confirmLeave(() => returnFromSettings({ kind: "root" }, { canOpenSidebar }));
   }, [confirmLeave, isCompactLayout, hosts.length]);
 
+  const [query, setQuery] = useState("");
+  const matches = useSettingsMatches(query);
+  const search = useMemo(
+    () => ({
+      query,
+      setQuery,
+      onOpenAppPage: handleSelectSection,
+      onOpenHostPage: handleOpenHostPage,
+      onOpenPlugins: handleOpenPlugins,
+    }),
+    [query, handleSelectSection, handleOpenHostPage, handleOpenPlugins],
+  );
+  const openSearchPage = useCallback(
+    (serverId: string, page: HostSectionSlug) => {
+      setQuery("");
+      handleOpenHostPage(serverId, page);
+    },
+    [handleOpenHostPage],
+  );
+  const matchingSections = useMemo(() => new Set(matches.map((m) => m.section)), [matches]);
   const titleSlots = useTitleSlots(view, host);
 
   const aboutDiagnostics = useMemo(
@@ -1302,6 +1323,54 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
     return null;
   })();
 
+  const renderMatch = (id: string) => {
+    switch (id) {
+      case "general":
+        return <GeneralSection settings={settings} handleLanguageChange={handleLanguageChange} />;
+      case "general.integrations":
+        return <IntegrationsSection />;
+      case "appearance":
+        return <AppearanceSection />;
+      case "sidebar":
+        return <SidebarNavSection />;
+      case "usage":
+        return hosts.length === 1 ? <HostUsagePage serverId={hosts[0]!.serverId} /> : null;
+      case "chat.sending":
+        return <SendingSection />;
+      case "chat.display":
+        return <ChatSection />;
+      case "chat.location":
+        return <OpenLocationSection />;
+      case "chat.editor":
+        return <EditorSection />;
+      case "chat.terminal":
+        return <TerminalSection />;
+      case "chat.files":
+        return <FilesSection />;
+      case "chat.browser":
+        return <BrowserDataSection />;
+      case "shortcuts":
+        return <KeyboardShortcutsSection searchQuery={query} />;
+      case "notifications":
+        return (
+          <>
+            <NotificationsSection />
+            {isDesktopApp ? <DesktopPermissionsSection /> : null}
+          </>
+        );
+      case "about":
+        return (
+          <AboutSection
+            appVersionText={appVersionText}
+            nightlyBuildDetails={nightlyBuildDetails}
+            isDesktopApp={isDesktopApp}
+            diagnostics={aboutDiagnostics}
+          />
+        );
+      default:
+        return null;
+    }
+  };
   const listAndItem = renderListAndItem({
     view,
     title: pageTitle ?? "",
@@ -1331,6 +1400,7 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
         onLayout={onContentLayout}
       >
         <SettingsRootList
+          search={search}
           onOpenAppPage={handleSelectSection}
           onOpenHost={handleOpenHostRoot}
           onOpenPlugins={handleOpenPlugins}
@@ -1360,6 +1430,7 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
         {isCompactLayout ? null : (
           <WindowChromeRegion corners="top-left">
             <SettingsRail
+              search={search}
               selection={railSelectionOf(view)}
               onOpenAppPage={handleSelectSection}
               onOpenHostPage={handleOpenHostPage}
@@ -1375,18 +1446,38 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
             style={isCompactLayout ? desktopStyles.compactContentPane : desktopStyles.contentPane}
             testID={isCompactLayout ? undefined : "settings-detail-pane"}
           >
-            {listAndItem ?? (
-              <PageLayout
-                title={pageTitle}
-                host={host}
-                onBack={isCompactLayout ? handleBackFromDetail : undefined}
-                actions={titleSlots.actions}
-                status={titleSlots.status}
-                titleTestID={isCompactLayout ? undefined : "settings-detail-header-title"}
-                testID={isCompactLayout ? undefined : "settings-detail-scroll-body"}
-              >
-                {content}
+            {!isCompactLayout && query.trim() ? (
+              <PageLayout title={t("common.actions.search")}>
+                <View testID="settings-search-results">
+                  {hosts.map((h) => (
+                    <MatchingHost
+                      key={h.serverId}
+                      host={h}
+                      sections={matchingSections}
+                      frame="detail"
+                      onOpen={openSearchPage}
+                    />
+                  ))}
+                  {!matches.length ? <Text>{t("common.empty.noResults")}</Text> : null}
+                  {matches.map((entry) => (
+                    <View key={entry.id}>{renderMatch(entry.id)}</View>
+                  ))}
+                </View>
               </PageLayout>
+            ) : (
+              (listAndItem ?? (
+                <PageLayout
+                  title={pageTitle}
+                  host={host}
+                  onBack={isCompactLayout ? handleBackFromDetail : undefined}
+                  actions={titleSlots.actions}
+                  status={titleSlots.status}
+                  titleTestID={isCompactLayout ? undefined : "settings-detail-header-title"}
+                  testID={isCompactLayout ? undefined : "settings-detail-scroll-body"}
+                >
+                  {content}
+                </PageLayout>
+              ))
             )}
           </View>
         </WindowChromeRegion>

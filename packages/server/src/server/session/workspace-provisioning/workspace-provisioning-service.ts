@@ -19,6 +19,7 @@ import {
 } from "../../workspace-registry-model.js";
 import {
   compareWorkspaceAge,
+  withProjectMembershipLock,
   createPersistedWorkspaceRecord,
   type PersistedProjectRecord,
   type PersistedWorkspaceRecord,
@@ -292,17 +293,20 @@ export function createWorkspaceProvisioningService(deps: {
       if (!workspace.projectId) {
         return;
       }
-      const projectHasActiveWorkspace = (await workspaceRegistry.listActive()).some(
-        (candidate) => candidate.projectId === workspace.projectId && !candidate.archivedAt,
-      );
-      if (projectHasActiveWorkspace) {
-        return;
-      }
-      if (previousProject?.archivedAt && (await projectRegistry.get(workspace.projectId))) {
-        await projectRegistry.upsert(previousProject);
-      } else if (!previousProject) {
-        await projectRegistry.remove(workspace.projectId);
-      }
+      const projectId = workspace.projectId;
+      await withProjectMembershipLock(projectRegistry, projectId, async () => {
+        const projectHasActiveWorkspace = (await workspaceRegistry.listActive()).some(
+          (candidate) => candidate.projectId === projectId && !candidate.archivedAt,
+        );
+        if (projectHasActiveWorkspace) {
+          return;
+        }
+        if (previousProject?.archivedAt && (await projectRegistry.get(projectId))) {
+          await projectRegistry.upsert(previousProject);
+        } else if (!previousProject) {
+          await projectRegistry.remove(projectId);
+        }
+      });
     } catch (error) {
       logger.error(
         { err: error, workspaceId: workspace.workspaceId, projectId: workspace.projectId },

@@ -555,6 +555,7 @@ test.describe("Settings host page and connections", () => {
       await openHostConnectionPage(page, serverId);
       await expectHostConnectionsCard(page, port);
       await expectHostLabelDisplayed(page);
+      await page.screenshot({ path: test.info().outputPath("per-host-connection.png") });
       await clickEditHostLabel(page);
       await expectHostLabelEditMode(page, TEST_HOST_LABEL);
       await page.keyboard.press("Escape");

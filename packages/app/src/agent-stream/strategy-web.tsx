@@ -1754,8 +1754,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     !boundary.hasMountedHistory &&
     !boundary.hasVirtualizedHistory &&
     !boundary.hasLiveHead &&
-    !liveAuxiliary &&
-    bottomOverlayInset === 0;
+    !liveAuxiliary;
 
   return (
     <div style={viewportStyle}>

@@ -674,6 +674,7 @@ function createConformanceDeps(options?: {
       send({
         prompt: direct.prompt,
         uploadedImages: direct.uploadedImages ?? [],
+        submittedMessages: [],
         authorsByMessageId: new Map(),
         messageId: direct.messageId,
         sessionMode: direct.sessionMode,

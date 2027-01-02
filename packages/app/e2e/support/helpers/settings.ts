@@ -576,7 +576,9 @@ export async function pasteIntoMiddleOfDirectHost(
   pastedText: string,
 ): Promise<void> {
   await typeDirectHostCharacters(page, initialHost);
-  await page.keyboard.press("Home");
+  // Home scrolls the page on macOS. Collapse the full selection at its start.
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ArrowLeft");
   for (let index = 0; index < offset; index += 1) {
     await page.keyboard.press("ArrowRight");
   }

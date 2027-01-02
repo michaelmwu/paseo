@@ -149,6 +149,18 @@ describe("agent lifecycle commands", () => {
     expect(manager.cancelledAgentIds).toEqual(["agent-1"]);
   });
 
+  test("forwards Stop during preparation even before a turn is registered", async () => {
+    const storage = new FakeLifecycleAgentStorage();
+    const manager = new FakeLifecycleAgentManager(storage);
+    manager.liveAgents.set("agent-1", managedAgent("agent-1", "idle"));
+    const result = await cancelAgentRunCommand(
+      { agentManager: manager, agentStorage: storage, logger },
+      "agent-1",
+    );
+    expect(manager.cancelledAgentIds).toEqual(["agent-1"]);
+    expect(result.cancelled).toBe(false);
+  });
+
   test("accepts a stop when the run settles during cancellation", async () => {
     const storage = new FakeLifecycleAgentStorage();
     const manager = new FakeLifecycleAgentManager(storage);

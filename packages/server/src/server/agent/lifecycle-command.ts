@@ -12,7 +12,6 @@ export type LifecycleAgentSnapshot = Pick<ManagedAgent, "id" | "cwd" | "lifecycl
 
 export interface LifecycleAgentManager {
   getAgent(agentId: string): LifecycleAgentSnapshot | null;
-  hasInFlightRun(agentId: string): boolean;
   cancelAgentRun(agentId: string): Promise<AgentRunCancellationResult>;
   stopPendingResume(agentId: string): Promise<void>;
   archiveAgentForClient(
@@ -63,19 +62,8 @@ export async function cancelAgentRunCommand(
     return { cancelled: false };
   }
 
-  const hasInFlightRun = agentManager.hasInFlightRun(agentId);
-  if (!hasInFlightRun) {
-    logger.trace(
-      { agentId, lifecycle: agent.lifecycle, hasInFlightRun },
-      "cancelAgentRunCommand: skipping because agent is not running",
-    );
-    return { cancelled: false };
-  }
-
-  logger.debug(
-    { agentId, lifecycle: agent.lifecycle, hasInFlightRun },
-    "cancelAgentRunCommand: interrupting",
-  );
+  // Reconnect and native plan approval can be pending before a run exists.
+  logger.debug({ agentId, lifecycle: agent.lifecycle }, "cancelAgentRunCommand: interrupting");
   const startedAt = Date.now();
   const cancellation = await agentManager.cancelAgentRun(agentId);
   logger.debug(

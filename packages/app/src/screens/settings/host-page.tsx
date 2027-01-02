@@ -1,3 +1,4 @@
+import { HostInstructionsSection } from "./host-instructions-section";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
@@ -353,7 +354,12 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
     return <HostNotFound />;
   }
 
-  return <ConnectedDevicesView serverId={serverId} renderConnectionAlert={renderConnectionAlert} />;
+  return (
+    <>
+      <ConnectedDevicesView serverId={serverId} renderConnectionAlert={renderConnectionAlert} />
+      <HostInstructionsSection key={serverId} host={host} />
+    </>
+  );
 }
 
 export function HostToolsPage({ serverId }: { serverId: string }) {
@@ -489,7 +495,13 @@ function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostDaemonPage({ serverId }: { serverId: string }) {
+export function HostDaemonPage({
+  serverId,
+  group,
+}: {
+  serverId: string;
+  group?: "status" | "runtime" | "danger";
+}) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
@@ -501,17 +513,21 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected} />
+      {!group || group === "status" ? (
+        <>
+          <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected} />
 
-      {isLocalDaemon ? <LocalDaemonSection /> : null}
+          {isLocalDaemon ? <LocalDaemonSection /> : null}
 
-      {!isLocalDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
-
-      <HostAgentRuntimeSection serverId={serverId} />
-
-      <SettingsSection title={t("settings.host.daemon.dangerZone")}>
-        <RestartDaemonCard host={host} />
-      </SettingsSection>
+          {!isLocalDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
+        </>
+      ) : null}
+      {!group || group === "runtime" ? <HostAgentRuntimeSection serverId={serverId} /> : null}
+      {!group || group === "danger" ? (
+        <SettingsSection title={t("settings.host.daemon.dangerZone")}>
+          <RestartDaemonCard host={host} />
+        </SettingsSection>
+      ) : null}
     </View>
   );
 }
@@ -1397,7 +1413,13 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostTerminalsPage({ serverId }: { serverId: string }) {
+export function HostTerminalsPage({
+  serverId,
+  group,
+}: {
+  serverId: string;
+  group?: "agents" | "profiles";
+}) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
@@ -1411,12 +1433,12 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
   return (
     <View>
       <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected && hasConfig} />
-      {isConnected || hasConfig ? (
+      {group !== "profiles" && (isConnected || hasConfig) ? (
         <SettingsSection title={t("settings.host.terminalAgents.title")}>
           <EnableTerminalAgentHooksCard serverId={serverId} />
         </SettingsSection>
       ) : null}
-      <TerminalProfilesSection serverId={serverId} />
+      {group !== "agents" ? <TerminalProfilesSection serverId={serverId} /> : null}
     </View>
   );
 }

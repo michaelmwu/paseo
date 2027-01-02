@@ -222,3 +222,36 @@ test("receipt lookups and pruning use their indexes", async () => {
     "idx_message_receipts_prune",
   );
 });
+
+test("imports a definite refusal and clears it durably after one same-ID retry", async () => {
+  const directory = await createTempDir("receipt-refusal-");
+  const legacy = path.join(directory, "agent-requests");
+  await mkdir(legacy);
+  const input = { agentId: "agent", messageId: "retry", request: {} };
+  const key = fingerprintRequest(["send", input.agentId, input.messageId]);
+  await writeFile(
+    path.join(legacy, key + ".json"),
+    JSON.stringify({
+      agentId: input.agentId,
+      fingerprint: fingerprintRequest(input.request),
+      state: "pending",
+      failure: { outcome: "not_submitted", recovery: "choose_codex_permissions" },
+    }),
+  );
+  const first = startDaemon(directory);
+  expect(await first.requests.getStatus(input)).toMatchObject({
+    status: "rejected",
+    failure: { outcome: "not_submitted" },
+  });
+  first.shutDown();
+  const second = startDaemon(directory);
+  const send = vi.fn(async (dispatch: () => Promise<void>) => {
+    await dispatch();
+  });
+  await second.requests.send({ ...input, requireFailedReceipt: true, send });
+  second.shutDown();
+  const third = startDaemon(directory);
+  expect(await third.requests.getStatus(input)).toEqual({ status: "accepted" });
+  await third.requests.send({ ...input, send });
+  expect(send).toHaveBeenCalledTimes(1);
+});

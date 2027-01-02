@@ -65,6 +65,12 @@ export const GIT_COMMANDS = [
     labelKey: "workspace.git.actions.createPr.label",
   },
   {
+    id: "paseo.git.pr.watch",
+    bindingId: "git-pr-watch",
+    title: "Watch PR",
+    labelKey: "workspace.git.pr.watch.action",
+  },
+  {
     id: "paseo.git.pr.view",
     bindingId: "git-pr-view",
     title: "View PR",

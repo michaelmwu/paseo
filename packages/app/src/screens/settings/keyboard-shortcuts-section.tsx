@@ -424,7 +424,7 @@ export function ResetAllShortcutsAction() {
   );
 }
 
-export function KeyboardShortcutsSection() {
+export function KeyboardShortcutsSection({ searchQuery }: { searchQuery?: string } = {}) {
   const { t } = useTranslation();
   const hardwareKeyboardPresent = useHardwareKeyboardPresent();
   const [capturingBindingId, setCapturingBindingId] = useState<string | null>(null);
@@ -452,8 +452,16 @@ export function KeyboardShortcutsSection() {
     [bindings, pluginSections, t],
   );
   const visibleSections = useMemo(
-    () => visibleShortcutSections({ sections, search, shortcutOs: getShortcutOs() }),
-    [search, sections],
+    () =>
+      visibleShortcutSections({
+        sections,
+        search:
+          searchQuery === undefined
+            ? search
+            : searchShortcuts({ sections, query: searchQuery, shortcutOs: getShortcutOs() }),
+        shortcutOs: getShortcutOs(),
+      }),
+    [search, sections, searchQuery],
   );
   const handleSearch = useCallback(
     (query: string) => setSearch(searchShortcuts({ sections, query, shortcutOs: getShortcutOs() })),
@@ -581,20 +589,22 @@ export function KeyboardShortcutsSection() {
 
   return (
     <>
-      <SettingsSection>
-        <View style={styles.searchRow}>
-          <SearchField
-            ref={searchRef}
-            value={search.query}
-            onChangeText={handleSearch}
-            onFocus={cancelCapture}
-            placeholder={t("settings.shortcuts.searchPlaceholder")}
-            clearAccessibilityLabel={t("settings.shortcuts.clearSearch")}
-            clearOnEscape
-            testID="shortcuts-search"
-          />
-        </View>
-      </SettingsSection>
+      {searchQuery === undefined ? (
+        <SettingsSection>
+          <View style={styles.searchRow}>
+            <SearchField
+              ref={searchRef}
+              value={search.query}
+              onChangeText={handleSearch}
+              onFocus={cancelCapture}
+              placeholder={t("settings.shortcuts.searchPlaceholder")}
+              clearAccessibilityLabel={t("settings.shortcuts.clearSearch")}
+              clearOnEscape
+              testID="shortcuts-search"
+            />
+          </View>
+        </SettingsSection>
+      ) : null}
       <View style={heldResults.style} onLayout={heldResults.onLayout}>
         {visibleSections.map((section) => (
           <SettingsSection key={section.id} title={section.title}>

@@ -115,6 +115,7 @@ function createInput(
       sync: IDLE,
       "create-pr": IDLE,
       "view-pr": IDLE,
+      "watch-pr": IDLE,
       "merge-pr-squash": IDLE,
       "merge-pr-merge": IDLE,
       "merge-pr-rebase": IDLE,

@@ -9,6 +9,7 @@ import {
   AgentMetricSchema,
   AgentOptionControlSchema,
   AgentStatusSchema,
+  AgentTurnChangesSchema,
 } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
 import { importLegacyAgentRecords } from "./agent-storage-legacy.js";
@@ -114,6 +115,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   title: z.string().nullable().optional(),
   labels: z.record(z.string(), z.string()).default({}),
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
+  lifecycleChangedAt: z.number().int().nonnegative().optional(),
+  lastTurnOutcome: z.enum(["completed", "failed", "cancelled"]).optional(),
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
   lastModeId: z.string().nullable().optional(),
@@ -136,6 +139,10 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   lastAvailableModes: z.array(STORED_AGENT_MODE_SCHEMA).optional().catch(undefined),
   lastCommands: z.array(STORED_AGENT_SLASH_COMMAND_SCHEMA).nullable().optional().catch(undefined),
   persistence: PERSISTENCE_HANDLE_SCHEMA,
+  latestTurnChanges: AgentTurnChangesSchema.optional(),
+  pendingTurnBaseline: z
+    .object({ checkoutRoot: z.string().min(1), commit: AgentTurnChangesSchema.shape.before })
+    .optional(),
   previousSessions: z.array(PERSISTENCE_HANDLE_OBJECT_SCHEMA).optional(),
   sessionMetrics: z.array(AgentMetricSchema).optional(),
   lastError: z.string().nullable().optional(),
@@ -300,6 +307,9 @@ function mergeStoredAgentSnapshot(
   },
 ): StoredAgentRecord {
   const record = toStoredAgentRecord(agent, resolveSnapshotFields(agent, existing, overrides));
+  if (agent.pendingTurnBaseline === undefined) {
+    record.pendingTurnBaseline = existing?.pendingTurnBaseline;
+  }
   preserveSameProviderSessionTruth(record, existing);
   if (existing && existing.archivedAt !== undefined) {
     record.archivedAt = existing.archivedAt;
@@ -451,6 +461,18 @@ export class AgentStorage {
     return this.preferCached(table.readArchivedMidTurn());
   }
 
+  async *turnRecoveryRecords(): AsyncGenerator<StoredAgentRecord> {
+    await this.flush();
+    const table = await this.load();
+    let after = "";
+    for (;;) {
+      const ids = table.readTurnRecoveryIds(after);
+      if (!ids.length) return;
+      yield* (await this.getMany(ids)).values();
+      after = ids[ids.length - 1]!;
+    }
+  }
+
   async countAll(): Promise<number> {
     const table = await this.load();
     return table.count();
@@ -594,6 +616,11 @@ export class AgentStorage {
     // editing its record from editing the stored one. A record no read could parse, say from a
     // provider's stray value, is kept as written rather than failing the write.
     const copy: StoredAgentRecord = JSON.parse(encodeAgentRecord(record));
+    if (previous && previous.lastStatus !== copy.lastStatus) copy.lifecycleChangedAt = Date.now();
+    else if (previous?.lifecycleChangedAt !== undefined)
+      copy.lifecycleChangedAt = previous.lifecycleChangedAt;
+    if (previous?.lastTurnOutcome && previous.lastSettledTurnId === copy.lastSettledTurnId)
+      copy.lastTurnOutcome ??= previous.lastTurnOutcome;
     const next = STORED_AGENT_SCHEMA.safeParse(copy).data ?? copy;
     const changed = table.writeIfChanged(next);
     onStored?.();

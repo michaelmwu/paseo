@@ -98,6 +98,11 @@ const create = defineRpc({
   output: z.object({ workspaceId: z.string(), agentId: z.string() }),
 });
 
+const lookup = defineRpc({
+  name: "lookup",
+  input: z.object({ id: z.string() }),
+  output: z.array(z.string().nullable()),
+});
 const list = defineRpc({
   name: "list",
   input: z.object({}),
@@ -140,9 +145,14 @@ export default function contribute(server: PluginServerContext) {
     });
     return { workspaceId: workspace.id, agentId: agent.id };
   });
+  server.handle(lookup, async ({ id }, { paseo }) =>
+    Promise.all([paseo, server.paseo].map(async api => (await api.workspaces.ref(id).refresh())?.id ?? null))
+  );
   server.handle(list, async (_input, { paseo }) => {
     const result = await paseo.agents.list({ page: { limit: 100 } });
-    return { agentIds: result.entries.map((entry) => entry.agent.id) };
+    const service = await server.paseo.agents.list({ page: { limit: 100 } });
+    const visible = new Set(service.entries.map(entry=>entry.agent.id));
+    return { agentIds: result.entries.map((entry) => entry.agent.id).filter(id=>visible.has(id)) };
   });
   server.handle(append, ({ agentId, status }, { paseo }) =>
     paseo.agents.ref(agentId).timeline.append({
@@ -210,6 +220,12 @@ export default function contribute(server: PluginServerContext) {
     await expect(client.invokePluginRpc("paseo-api", "refresh", existing.id)).resolves.toBe(
       existing.id,
     );
+    for (const id of [workspace!.id, Reflect.get(created, "workspaceId")]) {
+      await expect(client.invokePluginRpc("paseo-api", "lookup", { id })).resolves.toEqual([
+        id,
+        id,
+      ]);
+    }
     const managed = z
       .object({ workspaceId: z.string(), agentId: z.string() })
       .parse(await client.invokePluginRpc("paseo-api", "create", {}));

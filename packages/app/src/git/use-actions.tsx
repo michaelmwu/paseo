@@ -1,3 +1,5 @@
+import { usePrWatchSetup } from "@/git/pull-request-panel/watch-action";
+import { confirmDialog } from "@/utils/confirm-dialog";
 import { useState, useCallback, useEffect, useMemo, type ReactElement } from "react";
 import Info from "lucide-react-native/icons/info";
 import { withUnistyles } from "react-native-unistyles";
@@ -164,11 +166,13 @@ function readCheckoutFacts(gitStatus: CheckoutStatusPayload | null): CheckoutFac
 }
 
 interface UseGitActionsInput {
+  workspaceId?: string | null;
   serverId: string;
   cwd: string;
 }
 
 interface UseGitActionsResult {
+  watchDialog: ReactElement | null;
   gitActions: GitActions;
   branchLabel: string;
   isGit: boolean;
@@ -179,7 +183,11 @@ interface OperationToasts {
   failure: string;
 }
 
-export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActionsResult {
+export function useGitActions({
+  workspaceId,
+  serverId,
+  cwd,
+}: UseGitActionsInput): UseGitActionsResult {
   const { t } = useTranslation();
   const toast = useToast();
   const reportError = useGitErrorToast();
@@ -200,6 +208,19 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
     cwd,
     enabled: isGit,
   });
+  const abbreviation = getForgePresentation(forge).changeRequestAbbrev;
+  const watchTarget = useMemo(
+    () =>
+      workspaceId && prStatus?.state === "open" && !prStatus.isMerged
+        ? { serverId, workspaceId, url: prStatus.url, title: prStatus.title, abbreviation }
+        : null,
+    [abbreviation, prStatus, serverId, workspaceId],
+  );
+  const { dialog: watchDialog, open: openWatch } = usePrWatchSetup(watchTarget);
+  const prPreviewSupported = useSessionStore(
+    (s) => s.sessions[serverId]?.serverInfo?.features?.checkoutPrPreview === true,
+  );
+  const preparing = useCheckoutGitActionsStore((s) => s.isPrWorkflowPending({ serverId, cwd }));
   const prIcon = useMemo(() => renderForgePrIcon(forge), [forge]);
   const baseRefLabel = useMemo(
     () => formatBaseRefLabel(baseRef, t("workspace.git.diff.base")),
@@ -273,6 +294,61 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
     const target = { serverId, cwd };
     const vocabulary = forgeVocabulary(forge);
 
+    async function startPr(commitFirst: boolean) {
+      if (!prPreviewSupported) {
+        report(
+          commitFirst ? store.commitPushAndCreatePr(target) : store.createPr(target),
+          toasts("createPr.success", "failedCreatePr"),
+        );
+        return;
+      }
+      const release = store.acquirePrWorkflow(target);
+      if (!release) return;
+      try {
+        if (commitFirst) await store.commitAndPush(target);
+        const proposal = await store.preparePr({ serverId, cwd });
+        const issueLinks: Array<{ number: number; relation: "reference" | "close" }> = [];
+        for (const issue of proposal.issues) {
+          const link = await confirmDialog({
+            title: t("workspace.git.actions.createPr.relatedIssueTitle", {
+              number: issue.number,
+            }),
+            message: `${issue.title}\n${issue.url}`,
+            confirmLabel: t("workspace.git.actions.createPr.linkIssue"),
+            cancelLabel: t("workspace.git.actions.createPr.skipIssue"),
+          });
+          if (!link) continue;
+          const close = await confirmDialog({
+            title: t("workspace.git.actions.createPr.closeIssueTitle", {
+              number: issue.number,
+            }),
+            message: t("workspace.git.actions.createPr.closeIssueMessage"),
+            confirmLabel: t("workspace.git.actions.createPr.closeIssue"),
+            cancelLabel: t("workspace.git.actions.createPr.referenceOnly"),
+          });
+          issueLinks.push({ number: issue.number, relation: close ? "close" : "reference" });
+        }
+        const issueUrls = new Map(proposal.issues.map((issue) => [issue.number, issue.url]));
+        const issueSummary = issueLinks
+          .map(
+            (issue) =>
+              `${issue.relation === "close" ? "Closes" : "Related to"} ${issueUrls.get(issue.number)}`,
+          )
+          .join("\n");
+        const approved = await confirmDialog({
+          title: t("workspace.git.actions.createPr.previewTitle"),
+          message: `${proposal.title}\n\n${proposal.draft ? t("workspace.git.actions.createPr.draftState") : t("workspace.git.actions.createPr.readyState")}\n\n${proposal.body}${issueSummary ? `\n\n${issueSummary}` : ""}`,
+          confirmLabel: t("workspace.git.actions.createPr.confirmCreate"),
+        });
+        if (!approved) return;
+        await store.createPr({ ...target, proposalId: proposal.id, issueLinks });
+        toast.show(toasts("createPr.success", "failedCreatePr").success, { variant: "success" });
+      } catch (error) {
+        reportError(error, toasts("createPr.success", "failedCreatePr").failure);
+      } finally {
+        release();
+      }
+    }
     function report(operation: Promise<void>, { success, failure }: OperationToasts) {
       void operation
         .then(() => toast.show(success, { variant: "success" }))
@@ -313,10 +389,7 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
         report(store.commitAndPush(target), toasts("commitAndPush.success", "failedCommitAndPush")),
       commitPushAndCreatePr: () => {
         void persistShipDefault("pr");
-        report(
-          store.commitPushAndCreatePr(target),
-          toasts("commitPushAndCreatePr.success", "failedCommitPushAndCreatePr"),
-        );
+        void startPr(true);
       },
       fetch: () => report(store.fetch(target), toasts("fetch.success", "failedFetch")),
       pull: () => report(store.pull(target), toasts("pull.success", "failedPull")),
@@ -328,7 +401,7 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
       sync: () => report(store.sync(target), toasts("sync.success", "failedSync")),
       createPr: () => {
         void persistShipDefault("pr");
-        report(store.createPr(target), toasts("createPr.success", "failedCreatePr"));
+        void startPr(false);
       },
       viewPr: () => {
         if (prStatus?.url) {
@@ -365,6 +438,7 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
     persistShipDefault,
     prStatus?.url,
     pushSuccessKey,
+    prPreviewSupported,
     reportError,
     serverId,
     t,
@@ -380,7 +454,7 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
       handler: () => void,
     ) {
       return {
-        disabled: actionsDisabled || isBusy,
+        disabled: actionsDisabled || preparing || isBusy,
         status: statuses[actionId] ?? "idle",
         icon,
         handler,
@@ -407,6 +481,12 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
       sync: operation("sync", GIT_ACTION_ICONS.sync, handlers.sync),
       "create-pr": operation("create-pr", prIcon, handlers.createPr),
       // Opening a page changes nothing, so it waits for no operation.
+      "watch-pr": {
+        disabled: actionsDisabled,
+        status: "idle",
+        icon: prIcon,
+        handler: () => openWatch?.(),
+      },
       "view-pr": {
         disabled: actionsDisabled,
         status: "idle",
@@ -437,11 +517,12 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
         handlers.mergeFromBase,
       ),
     };
-  }, [actionsDisabled, handlers, isBusy, prIcon, statuses]);
+  }, [openWatch, preparing, actionsDisabled, handlers, isBusy, prIcon, statuses]);
 
   const gitActions = useMemo<GitActions>(() => {
     const presentation = getForgePresentation(forge);
     return buildGitActions({
+      watchAvailable: Boolean(openWatch),
       ...readCheckoutFacts(gitStatus),
       isGit,
       githubFeaturesEnabled,
@@ -465,10 +546,11 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
     githubFeaturesEnabled,
     isGit,
     prStatus,
+    openWatch,
     runtime,
     shipDefault,
     supportsRemoteOps,
   ]);
 
-  return { gitActions, branchLabel, isGit };
+  return { watchDialog, gitActions, branchLabel, isGit };
 }

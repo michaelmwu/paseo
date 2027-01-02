@@ -9,7 +9,19 @@ import type {
 } from "../agent-sdk-types.js";
 import type { DeliveryKeys } from "../timeline/index.js";
 
+/** A slash and a name start a command. A path such as /tmp/build.log is plain text. */
+export function isCommandPrompt(prompt: AgentPromptInput): boolean {
+  const first = typeof prompt === "string" ? prompt : prompt[0];
+  if (typeof first !== "string" && first?.type !== "text") return false;
+  const text = typeof first === "string" ? first : first.text;
+  return /^\/[^\s/]+(\s|$)/.test(text.trim());
+}
+
 const agentIdSchema = z.string().min(1);
+const hostInstructionSourceSchema = z.object({
+  kind: z.literal("host-instruction"),
+  serverId: z.string().min(1),
+});
 const changeRequestSourceSchema = z.object({
   kind: z.literal("change-request-update"),
   url: z.url({ protocol: /^https?$/ }),
@@ -32,8 +44,10 @@ export const agentPromptSourceSchema = z.discriminatedUnion("kind", [
   changeRequestSourceSchema,
   agentMessageSourceSchema,
   agentNotificationSourceSchema,
+  hostInstructionSourceSchema,
 ]);
 const markedSourceSchema = z.discriminatedUnion("kind", [
+  hostInstructionSourceSchema,
   changeRequestSourceSchema,
   agentMessageSourceSchema,
   agentNotificationSourceSchema,
@@ -114,6 +128,7 @@ function markerAttributes(message: AgentMessage): Array<[string, string]> {
     if (source.serverId) attributes.push(["source-server-id", source.serverId]);
     if (source.title) attributes.push(["source-agent-title", source.title]);
   }
+  if (source?.kind === "host-instruction") attributes.push(["source-server-id", source.serverId]);
   if (source?.kind === "agent-notification") attributes.push(["event", source.event]);
   if (source?.kind === "change-request-update") attributes.push(["source-url", source.url]);
   attributes.push(["length", String(message.text.length)]);
@@ -383,6 +398,15 @@ function projectAgentMessage(
     return { ...item, text: message.text, clientMessageId: message.id };
   }
   switch (source.kind) {
+    case "host-instruction":
+      return {
+        type: "tool_call",
+        callId: `paseo-host-instruction:${message.id}`,
+        name: "host_instruction",
+        status: "completed",
+        error: null,
+        detail: { type: "plain_text", text: message.text, icon: "bot" },
+      };
     case "schedule":
       return {
         type: "tool_call",
